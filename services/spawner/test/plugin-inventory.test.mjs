@@ -53,7 +53,7 @@ test("inventory covers exported expert packs and crop script without publishing 
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, bytes);
   };
-  for (const plugin of profileDirs()) {
+  for (const plugin of profileDirs("study-experts")) {
     const manifest = JSON.parse(readFileSync(join(root, "plugins", plugin, "package.json")));
     for (const file of ["package.json", "cordis.patch.yml", manifest.main, manifest.exports?.["./client"]].filter(Boolean))
       put(join(out, plugin, file), "fixture");
@@ -61,7 +61,7 @@ test("inventory covers exported expert packs and crop script without publishing 
   for (const file of ["packs", "inspect.mjs"]) {
     cpSync(join(root, "plugins/study-experts", file), join(out, "study-experts", file), { recursive: true });
   }
-  const experts = buildInventory(out).plugins.find(p => p.packageName === "dsh-study-experts");
+  const experts = buildInventory(out, "study-experts").plugins.find(p => p.packageName === "dsh-study-experts");
   const roles = experts.files.filter(f => f.path.startsWith("packs/") && f.path.endsWith(".md"));
   assert.equal(roles.length, 7);
   assert.ok(roles.every(f => f.kind === "data" && !f.content && f.sha256));

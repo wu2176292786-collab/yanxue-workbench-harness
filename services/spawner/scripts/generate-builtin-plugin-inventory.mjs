@@ -117,9 +117,9 @@ function walk(root, exported = false) {
   return files
 }
 
-export function buildInventory(exportRoot) {
+export function buildInventory(exportRoot, profile = 'study-lite') {
   const plugins = []
-  for (const dirName of profileDirs()) {
+  for (const dirName of profileDirs(profile)) {
     const dir = join(repoRoot, 'plugins', dirName)
     if (!existsSync(dir)) throw new Error(`插件目录不存在：${dir}`)
     const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))

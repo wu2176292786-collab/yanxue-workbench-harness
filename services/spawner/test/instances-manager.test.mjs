@@ -196,6 +196,53 @@ describeDb("instance lifecycle (fake runtime)", () => {
     }
   });
 
+  test("canary uses isolated project service and disjoint credentials, rollback restores the original route", async () => {
+    const target = await makeUser("canaryTest01");
+    const other = await makeUser("canaryTest02");
+    const base = "http://study-pilot:8896";
+    const secret = "x".repeat(48);
+    const overrides = { ...pin(target), YX_INSTANCE_CANARY_STUDY_API_BASE: base, YX_INSTANCE_CANARY_TENANT_SECRET: secret };
+    const { manager, runtime, keys, config } = await makeManager(overrides);
+    await manager.ensureInstance(target);
+    await manager.ensureInstance(other);
+    const [test] = runtime.createsForTenant(target.tenantId);
+    const [normal] = runtime.createsForTenant(other.tenantId);
+    const scoped = { ...config.instances, tenantTokenSecret: secret };
+    assert.equal(test.spec.env.YX_STUDY_API_BASE, base);
+    assert.equal(normal.spec.env.YX_STUDY_API_BASE, config.instances.studyApiBase);
+    assert.equal(verifyTenantToken(test.spec.env.YX_TENANT_TOKEN, scoped).sub, target.tenantId);
+    assert.equal(verifyTenantToken(normal.spec.env.YX_TENANT_TOKEN, scoped), null);
+    assert.equal(verifyTenantToken(test.spec.env.YX_TENANT_TOKEN, config.instances), null);
+    assert.ok(!JSON.stringify(test.spec.env).includes(secret));
+    const inspect = runtime.inspect.bind(runtime);
+    runtime.inspect = async id => {
+      const info = await inspect(id);
+      if (id === test.id) {
+        info.imageId = test.spec.image;
+        Object.assign(info.labels,test.spec.labels,{"yx.tenant-token-file":"1"});
+      }
+      return info;
+    };
+    const writes = [];
+    runtime.replaceTenantToken = async (id,value) => writes.push({id,value});
+    const expiry = verifyTenantToken(test.spec.env.YX_TENANT_TOKEN, scoped).exp;
+    await manager.renewTenantTokens(expiry * 1000);
+    assert.equal(writes[0].id,test.id);
+    assert.equal(verifyTenantToken(writes[0].value, scoped,expiry).sub,target.tenantId);
+    assert.equal(verifyTenantToken(writes[0].value,config.instances,expiry),null);
+    await manager.stopInstance(target.userId);
+    const restored = await restartManager(manager, runtime, keys, pin(target, "b"));
+    await restored.ensureInstance(target);
+    const last = runtime.createsForTenant(target.tenantId).at(-1);
+    assert.equal(last.spec.env.YX_STUDY_API_BASE, config.instances.studyApiBase);
+    assert.equal(last.spec.volumeName, test.spec.volumeName);
+    assert.equal(runtime.createsForTenant(other.tenantId).length, 1);
+    for (const invalid of [{YX_INSTANCE_CANARY_TENANT_SECRET: TENANT_SECRET}, {YX_INSTANCE_CANARY_USER_ID: ""},
+      {YX_INSTANCE_CANARY_STUDY_API_BASE: ""}, {YX_INSTANCE_CANARY_STUDY_API_BASE: "http://study-backend:8896"}]) {
+      assert.throws(() => makeConfig({...overrides, ...invalid}), /YX_INSTANCE_CANARY_/);
+    }
+  });
+
   test("a canary never claims a mismatched prewarm instance even at capacity", async () => {
     const target = await makeUser("canaryWarm01");
     const { manager, runtime, config } = await makeManager({

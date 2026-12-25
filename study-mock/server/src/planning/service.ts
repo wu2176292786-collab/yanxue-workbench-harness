@@ -129,6 +129,8 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
     let dirty = false;
     for (const id of itineraryOp.remove) {
       checkCourseLock(current, id);
+      if (actor === 'agent' && doc.itinerary.some(item => item.itemId === id && item.kind === 'course'))
+        throw new HttpError(403, 'course_delete_confirmation', '删除课程需要用户本人确认。');
       const before = doc.itinerary.length;
       doc.itinerary = doc.itinerary.filter((item) => item.itemId !== id);
       dirty ||= doc.itinerary.length !== before;
@@ -144,7 +146,10 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
         continue;
       }
       if (actor === 'agent' || next.kind !== 'course') checkCourseLock(current, next.itemId);
-      recordCourseFields(doc.itinerary[index], next, actor, courseDraft, restricted, savedFields);
+      const before = doc.itinerary[index];
+      if (actor === 'agent' && before && next.kind !== before.kind && (next.kind === 'course' || before.kind === 'course'))
+        throw new HttpError(403, 'course_kind_confirmation', '变更课程类型需要用户本人确认。');
+      recordCourseFields(before, next, actor, actor === 'agent', restricted, savedFields);
       if (index >= 0) { if (same(doc.itinerary[index], next)) continue; doc.itinerary[index] = next; } else doc.itinerary.push(next);
       dirty = true;
       } catch (error) {

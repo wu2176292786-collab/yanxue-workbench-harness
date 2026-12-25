@@ -220,6 +220,7 @@ export interface Snapshot {
   requirements: Record<string, RequirementField>
   itinerary: ItineraryItem[]
   venues?: {
+    startAt: string; endAt: string
     itemId: string; name: string; date: string | null; capacity: number | null; availability: Availability
     attending: number | null; incomplete: boolean; conflictingLimits?: boolean; reason: string | null; basis?: string | null
   }[]

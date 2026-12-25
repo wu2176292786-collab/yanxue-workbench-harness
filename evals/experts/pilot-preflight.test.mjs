@@ -29,8 +29,9 @@ test('EXP-09 本地预检：签名提醒、独立副本、教师改章保护和�
   const { MemoryAuthStore } = await import('../../study-mock/server/src/auth/store.ts')
   const { LocalStorageDriver } = await import('../../study-mock/server/src/storage/index.ts')
   const { LogSmsSender } = await import('../../study-mock/server/src/auth/sms.ts')
+  let projectStore
   const start = () => buildApp({
-    projectStore: new JsonlProjectStore(join(dir, 'projects.jsonl')),
+    projectStore: projectStore = new JsonlProjectStore(join(dir, 'projects.jsonl')),
     planningStore: new JsonlPlanningStore(join(dir, 'planning.jsonl')),
     storage: new LocalStorageDriver(),
     authStore: new MemoryAuthStore(),
@@ -60,6 +61,9 @@ test('EXP-09 本地预检：签名提醒、独立副本、教师改章保护和�
   }
   await call('GET', '/api/workspace/draft-reminders', undefined, 403, false)
   await call('GET', '/api/workspace/draft-reminders')
+  const { pairedProjects } = await import('./paired-projects.mjs')
+  const pairs = await pairedProjects(call, projectStore)
+  assert.equal(pairs.rows.filter(r=>r.state.blocked).length,10)
   const snapshots = new Map()
   const pair = plan().find(q => q.id === 'handbook-designer-05')
   for (const { run } of pair.runs) {
@@ -93,5 +97,6 @@ test('EXP-09 本地预检：签名提醒、独立副本、教师改章保护和�
   }
   await app.close()
   app = start()
+  await pairs.verify()
   for (const [path, book] of snapshots) assert.deepEqual(await call('GET', path), book)
 })

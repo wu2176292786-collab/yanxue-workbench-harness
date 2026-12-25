@@ -18,8 +18,8 @@ export function patchProjection(source) {
   // A route with incremental tool updates can reintroduce previous declarations.
   // For an expert, project a fresh list from the current step without historical deltas.
   const call = 'projectToolUpdates(projectedMessages, resolvedOptions.tools, modelInfo.toolUpdate, resolvedOptions.toolHistory)'
-  source = replaceOnce(source, 'const projectedTools = ' + call, 'const projectedTools = expert ? projectToolUpdates(projectedMessages, expert.tools) : ' + call)
-  return replaceOnce(source, 'messages: projectedMessages,', 'messages: projectedMessages, ...expert ? {toolHistory: undefined} : {},')
+  source = replaceOnce(source, 'const projectedTools = ' + call, 'const projectedTools = projection?.tools ? projectToolUpdates(projectedMessages, projection.tools) : ' + call)
+  return replaceOnce(source, 'messages: projectedMessages,', 'messages: projectedMessages, ...projection?.tools ? {toolHistory: undefined} : {},')
 }
 
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -54,6 +54,9 @@ export function patchAdmission(source) {
       } catch (error) {
         throw new RemoteError("gateway/bad-request", error.message, {});
       }
+    } else if (source.kind === "user") {
+      const projectId = this.ctx.bail("study-experts/bound-project", {sessionId:agent.session.id});
+      if (projectId) source = {...source, studyExpertProjectId:projectId};
     }
     ${anchor}`)
 }

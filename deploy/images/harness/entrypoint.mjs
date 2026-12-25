@@ -413,6 +413,8 @@ async function installPlugins(catalog) {
 
 async function applyPlatformConfig() {
   const fetched = await fetchCatalog()
+  const { assertExpertCatalog } = await import('./plugin-controls.mjs')
+  assertExpertCatalog(profileManifest, fetched)
   const catalog = fetched ?? FALLBACK_CATALOG
   try {
     mkdirSync(PLATFORM_DIR, { recursive: true, mode: 0o700 })

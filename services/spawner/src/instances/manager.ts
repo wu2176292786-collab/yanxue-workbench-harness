@@ -331,8 +331,11 @@ export class InstanceManager {
           }
           const tenantId = await this.repo.renewableOwner(id, userId, containerId);
           if (!tenantId || tenantId !== row.tenant_id || this.shuttingDown) return;
+          const config = this.projectConfig(row);
+          if (Boolean(config.pilot) !== (info.labels["yx.study-pilot"] === "1") ||
+              (config.pilot && info.imageId !== this.instances.canary?.imageId)) throw Error("pilot scope changed");
           const { token, claims } = signTenantToken({
-            tenantId, instanceId: id, config: this.instances, nowSeconds: Math.floor(nowMs / 1000),
+            tenantId, instanceId: id, config, nowSeconds: Math.floor(nowMs / 1000),
           });
           await replace(containerId, token);
           this.scheduleRenewal(id, containerId, claims.exp);
@@ -797,13 +800,27 @@ export class InstanceManager {
     else this.activeConnections.set(instanceId, next);
   }
 
+  private projectConfig(row: InstanceRow) {
+    const pin = this.instances.canary;
+    const pilot = pin && pin.userId === row.user_id ? pin.pilot : undefined;
+    return { ...this.instances, pilot, ...(pilot && {
+      studyApiBase: pilot.studyApiBase, tenantTokenSecret: pilot.tenantTokenSecret,
+    }) };
+  }
+
   // The last browser socket may close as soon as approval returns. Ask the authoritative
   // tenant sheet before idle recycling or a rolling refresh, including after a Spawner restart.
   private async studioBusy(row: InstanceRow): Promise<boolean> {
     if (!this.instances.studioBackground || !row.tenant_id) return false;
-    const { token } = signTenantToken({ tenantId: row.tenant_id, instanceId: row.id, config: this.instances });
+    const config = this.projectConfig(row);
     try {
-      const response = await fetch(new URL("/api/studio/background/pending", this.instances.studyApiBase), {
+      if (config.pilot) {
+        const info = row.container_id && await this.runtime.inspect(row.container_id);
+        if (!info || info.labels["yx.study-pilot"] !== "1" ||
+            info.imageId !== this.instances.canary?.imageId) return true;
+      }
+      const { token } = signTenantToken({ tenantId: row.tenant_id, instanceId: row.id, config });
+      const response = await fetch(new URL("/api/studio/background/pending", config.studyApiBase), {
         headers: { authorization: `Bearer ${token}`, "x-yx-actor": "agent" },
         redirect: "error", signal: AbortSignal.timeout(3000),
       });
@@ -966,10 +983,11 @@ export class InstanceManager {
       const authority = this.publicAuthority(host);
       await this.runtime.ensureVolume(volume);
       const key = await this.getKey(user.userId, current);
+      const config = this.projectConfig(row);
       const { token: tenantToken, claims } = signTenantToken({
         tenantId: user.tenantId,
         instanceId: current.id,
-        config: this.instances,
+        config,
       });
 
       const container = await this.runtime.create({
@@ -979,7 +997,11 @@ export class InstanceManager {
         tenantId: user.tenantId,
         volumeName: volume,
         publicHost: authority,
-        env: this.buildTenantEnv(current.id, host, user.tenantId, tenantToken, key.key),
+        ...(config.pilot && { labels: { "yx.study-pilot": "1" } }),
+        env: {
+          ...this.buildTenantEnv(current.id, host, user.tenantId, tenantToken, key.key),
+          ...(config.pilot && { YX_STUDY_API_BASE: config.studyApiBase, YX_EXPERT_PILOT_BINDINGS: config.pilot.bindings }),
+        },
       });
 
       current = await this.repo.updateStatus(current.id, "booting", {

@@ -358,3 +358,24 @@ test('方案建议和手册分章在七天边界停止补写，仅提示待核�
     assert.doesNotMatch(result.text, /已保存|已采纳|已发送|95 人|观察桥梁/)
   }
 })
+
+test('同一课程提交属性重排不改变批次及回执摘要，数组顺序及正文改变可区分', async () => {
+  const check = async (args: object) => {
+    let url = ''
+    const run = fixture(async (target, init) => {
+      if (init?.method === 'GET') url = String(target)
+      return Response.json({projectId:'p_1', revision:8, unverified:true})
+    })
+    await run(args)
+    assert.match(url, /course-check\/update:.*digest=[a-f0-9]{64}$/)
+    assert.doesNotMatch(decodeURI(url), /湿地|植物/)
+    return url
+  }
+  const first = {kind:'course', title:'湿地', activity:'记录'}
+  const second = {kind:'course', title:'植物'}
+  const original = await check({...draft(), itinerary:{upsert:[first,second]}})
+  assert.equal(await check({itinerary:{upsert:[{title:'湿地',activity:'记录',kind:'course'},second]},
+    expectedRevision:7, projectId:'p_1'}), original)
+  assert.notEqual(await check({...draft(), itinerary:{upsert:[second,first]}}), original)
+  assert.notEqual(await check({...draft(), itinerary:{upsert:[{...first,title:'湿地二'},second]}}), original)
+})

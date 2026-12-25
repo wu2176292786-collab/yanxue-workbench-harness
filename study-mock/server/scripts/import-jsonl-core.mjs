@@ -23,7 +23,7 @@ import {
   OUT_OF_SCOPE,
   REPLAYERS,
   MONEY_SCAN_FILES,
-  ImportDataError,
+  ImportDataError, replayCourseData,
   readJsonlLines,
 } from './import-jsonl-replay.mjs';
 import {
@@ -67,6 +67,8 @@ export const REQUIRED_MIGRATIONS = [
   '015_context_hub.sql',
   '016_project_visual.sql',
   '017_planning_history.sql',
+  '018_course_receipts.sql',
+  '019_course_drafts.sql',
 ];
 
 function sha256File(path) {
@@ -228,6 +230,7 @@ export async function importJsonlToPg(opts) {
   // 「当时的原值」只在没有矛盾时才有资格保留，矛盾本身就是损坏证据。
   const projectsData = domainData['projects.jsonl'] ?? { projects: [] };
   const planningData = domainData['planning.jsonl'] ?? { plannings: [] };
+  const course = replayCourseData(sourceDir, projectsData.projects, planningData);
   const visualData = domainData['visual.jsonl'] ?? { visuals: [] };
   const projectTenantById = new Map(projectsData.projects.map((p) => [p.record.projectId, typeof p.record.tenantId === 'string' ? p.record.tenantId : null]));
   {
@@ -328,6 +331,8 @@ export async function importJsonlToPg(opts) {
       stats.get('workspaces').expected = ws.workspaces.length;
       stats.get('workspace_members').expected = ws.members.length;
       stats.get('workspace_invites').expected = ws.invites.length;
+      stats.get('planning_course_receipts').expected = course.receipts.length;
+      stats.get('course_drafts').expected = course.drafts.length;
       stats.get('project_planning').expected = planningData.plannings.length;
       stats.get('project_planning_history').expected = planningData.plannings.reduce((n, p) => n + p.history.length, 0);
       stats.get('context_entities').expected = contextData.rows.length;
@@ -352,7 +357,7 @@ export async function importJsonlToPg(opts) {
       await pgWrite('templates', () => writeTemplates(client, templatesData.templates, stats));
       await pgWrite('assets', () => writeAssets(client, assetsData.folders, assetsData.assets, stats));
       await pgWrite('workspaces', () => writeWorkspaces(client, ws.workspaces, ws.members, ws.invites, stats));
-      await pgWrite('project_planning', () => writePlanning(client, planningData.plannings, stats));
+      await pgWrite('project_planning', () => writePlanning(client, planningData.plannings, stats, course));
       await pgWrite('context_entities', () => writeContext(client, contextData.rows, stats));
       await pgWrite('project_visual', () => writeVisual(client, visualData.visuals, projectTenantById, stats, anomalyCount));
 
@@ -381,6 +386,8 @@ export async function importJsonlToPg(opts) {
       expectedKeys.set('workspaces', ws.workspaces.map((w) => [w.id]));
       expectedKeys.set('workspace_members', ws.members.map((m) => [m.workspaceId, m.userId]));
       expectedKeys.set('workspace_invites', ws.invites.map((i) => [i.id]));
+      expectedKeys.set('planning_course_receipts', course.receipts.map(r => [r.projectId,r.receipt.batch]));
+      expectedKeys.set('course_drafts', course.drafts.map(r => [r.draft.taskId]));
       expectedKeys.set('project_planning', planningData.plannings.map((p) => [p.projectId]));
       expectedKeys.set('project_planning_history', planningData.plannings.flatMap((p) => p.history.map((h) => [p.projectId, String(h.revision)])));
       expectedKeys.set('context_entities', contextData.rows.map((r) => [r.scope, r.kind, r.id]));

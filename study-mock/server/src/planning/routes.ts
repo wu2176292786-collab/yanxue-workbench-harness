@@ -200,8 +200,20 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     try {
       result = await fn(current, body, actorOf(req), project);
     } catch (error) {
-      if (batch && batch.owner !== 'local' && body.dryRun !== true && error instanceof CourseConfirmationRequired) {
-        await keepSuggestion(store().drafts, batch, current, body, error.restricted, now());
+      if (body.dryRun !== true && error instanceof CourseConfirmationRequired) {
+        // Ordinary course edits can be reviewed too, but never turn mixed business
+        // operations into a partial suggestion or grant expert-only actions.
+        let suggestion = batch;
+        if (!suggestion && key && body.itinerary && actorOf(req) === 'agent') {
+          try {
+            checkCourseDraft(body, current.itinerary);
+            suggestion = courseBatch(req, project, { ...body, courseProjectId: project.projectId }, key);
+          } catch (invalid) {
+            if (!(invalid instanceof HttpError)) throw invalid;
+          }
+        }
+        if (suggestion && suggestion.owner !== 'local')
+          await keepSuggestion(store().drafts, suggestion, current, body, error.restricted, now());
       }
       throw error;
     }

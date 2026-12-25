@@ -16,7 +16,10 @@
  * Number.MAX_SAFE_INTEGER。浮点、科学计数、超出精度的原始文本一律整批拒绝，
  * 绝不静默舍入（9007199254740993 在 JSON.parse 里会变成 …992）。
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { replayDraft } from '../src/planning/course-draft-store.ts';
 import { normalizeTemplateRecord } from '../src/templates/model.ts';
 
 /** 七个业务 JSONL 文件名（telemetry.jsonl 是独立埋点流，明确不在导入范围）。 */
@@ -458,6 +461,7 @@ export function replayWorkspaces({ file, lines }) {
 export function replayPlanning({ file, lines }) {
   const docs = new Map();
   const versions = new Map();
+  const receipts = new Map(), decisions = new Map();
   const noopCounts = new Map();
   const noop = (what) => noopCounts.set(what, (noopCounts.get(what) ?? 0) + 1);
 
@@ -468,6 +472,8 @@ export function replayPlanning({ file, lines }) {
       if (!docs.has(entry.projectId)) noop('delete_without_planning');
       docs.delete(entry.projectId);
       versions.delete(entry.projectId);
+      receipts.delete(entry.projectId);
+      decisions.delete(entry.projectId);
       continue;
     }
     if (entry.kind === 'put') {
@@ -486,6 +492,24 @@ export function replayPlanning({ file, lines }) {
       if (!Number.isSafeInteger(doc.updatedAt)) {
         fail(file, line, 'invalid_record', '策划文档缺少 updatedAt 或不是整数毫秒');
       }
+      if (entry.receipt !== undefined) {
+        const r = entry.receipt;
+        const saved = receipts.get(entry.projectId) ?? new Map();
+        if (!isObject(r) || r.actor !== 'agent' || ![r.scope,r.owner,r.batch,r.digest].every(nonempty) ||
+            !/^[a-f0-9]{64}$/.test(r.digest) || r.savedRevision !== doc.revision || r.expectedRevision !== doc.revision-1 ||
+            r.savedAt !== doc.updatedAt || saved.has(r.batch)) fail(file,line,'invalid_record','课程保存回执无效或重复');
+        saved.set(r.batch,r);
+        receipts.set(entry.projectId,saved);
+      }
+      if (entry.accepted !== undefined) {
+        const a = entry.accepted;
+        const index = decisions.get(entry.projectId) ?? new Map();
+        if (!isObject(a) || !nonempty(a.version) || (a.next !== undefined && !nonempty(a.next)) ||
+            !Array.isArray(a.ids) || !a.ids.every(nonempty) || index.has(a.version))
+          fail(file,line,'invalid_record','草稿采纳记录无效或重复');
+        index.set(a.version,a);
+        decisions.set(entry.projectId,index);
+      }
       docs.set(entry.projectId, doc);
       const versionMap = versions.get(entry.projectId) ?? new Map();
       versionMap.set(doc.revision, { revision: doc.revision, updatedBy: doc.updatedBy ?? null, updatedAt: doc.updatedAt, doc });
@@ -501,7 +525,7 @@ export function replayPlanning({ file, lines }) {
     const history = [...versionMap.values()].sort((a, b) => a.revision - b.revision);
     out.push({ projectId, doc, history });
   }
-  return { plannings: out, noopCounts };
+  return { plannings: out, noopCounts, receipts, decisions };
 }
 
 // ---------------------------------------------------------------- context
@@ -617,3 +641,59 @@ export const REPLAYERS = {
   'context.jsonl': replayContext,
   'visual.jsonl': replayVisual,
 };
+
+const nonempty = v => typeof v === 'string' && v.trim().length > 0;
+
+// The private side files are current state, never append their contents to planning history.
+export function replayCourseData(dir, projects, planning, now = Date.now()) {
+  const receipts = [], drafts = [], tasks = new Set();
+  const byId = new Map(projects.map(p => [p.record.projectId,p.record]));
+  const latest = new Map(planning.plannings.map(p => [p.projectId,p.doc.revision]));
+  const invalid = () => fail('planning.jsonl',null,'invalid_record','草稿或回执无法关联项目、归属或版本');
+  function check({projectId,scope,owner}) {
+    const p = byId.get(projectId);
+    if (!p || !nonempty(owner) || scope !== (p.workspaceId ? 'workspace:'+p.workspaceId : owner) ||
+        !(owner === 'local' || (owner.startsWith('user:') && nonempty(owner.slice(5)) &&
+          (p.workspaceId || p.userId === owner.slice(5))) || (p.tenantId && owner === 'tenant:'+p.tenantId))) invalid();
+  }
+  for (const [projectId, entries] of planning.receipts ?? []) {
+    for (const receipt of entries.values()) {
+      check({projectId,scope:receipt.scope,owner:receipt.owner});
+      receipts.push({projectId,receipt});
+    }
+  }
+  for (const file of readdirSync(dir,{withFileTypes:true})) {
+    if (!file.name.startsWith('planning.jsonl.') || !file.name.endsWith('.drafts')) continue;
+    if (!file.isFile()) invalid();
+    let rows;
+    try { rows = JSON.parse(readFileSync(join(dir,file.name),'utf8')); } catch { invalid(); }
+    if (!Array.isArray(rows) || !rows.length) invalid();
+    for (const row of rows) {
+      if (!isObject(row)) invalid();
+      check(row);
+      const {projectId,draft:d} = row;
+      const hash = createHash('sha256').update(projectId).digest('hex');
+      if (file.name !== 'planning.jsonl.'+hash+'.drafts' || !isObject(d) || !nonempty(d.taskId) || tasks.has(d.taskId)) invalid();
+      tasks.add(d.taskId);
+      if ('closed' in d) {
+        if (d.closed !== true || Object.keys(d).length !== 2) invalid();
+      } else {
+        if (!nonempty(d.version) || !Number.isSafeInteger(d.baseRevision) || !Number.isSafeInteger(d.editedAt) ||
+            d.baseRevision < 0 || d.baseRevision > (latest.get(projectId) ?? 0) ||
+            !Number.isSafeInteger(d.expiresAt) || d.expiresAt <= d.editedAt ||
+            (d.shares !== undefined && (!Array.isArray(d.shares) || !d.shares.every(s =>
+              isObject(s) && nonempty(s.userId) && Number.isSafeInteger(s.updatedAt)))) ||
+            ('changes' in d ? !Array.isArray(d.changes) || !d.changes.length || !/^[a-f0-9]{64}$/.test(d.digest) ||
+              !d.changes.every(c=>isObject(c) && nonempty(c.id) && 'original' in c && 'proposed' in c)
+              : !isObject(d.values) || !isObject(d.original) || !Number.isSafeInteger(d.day) || d.day < 1)) invalid();
+        if (!replayDraft(row,(id,version)=>planning.decisions.get(id)?.get(version))) continue;
+        if (d.expiresAt <= now) {
+          if (!('changes' in d)) continue;
+          row.draft = {taskId:d.taskId,closed:true};
+        }
+      }
+      drafts.push(row);
+    }
+  }
+  return {receipts,drafts};
+}

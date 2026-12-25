@@ -26,3 +26,19 @@ export function applyBuiltinPluginControls(profilePackage, catalog) {
   }
   return removed.sort()
 }
+
+// A pilot cannot attest a downloaded override by its name or version alone.
+export function assertExpertCatalog(profile, catalog, env = process.env) {
+  const required = ['experts', 'material-design', 'planning', 'execution-canvas', 'manual'].map(n => 'dsh-study-' + n)
+  const bundles = profile.dsh?.profile?.bundles ?? []
+  if (!bundles.includes('dsh-study-experts')) return
+  if (!catalog || !Array.isArray(catalog.plugins)) throw new Error('无法验证试点插件目录')
+  for (const name of required) {
+    if (!profile.dependencies?.[name] || !bundles.includes(name) || catalog.disabledPlugins?.includes(name))
+      throw new Error('试点插件缺失或已停用 ' + name)
+    if (catalog.plugins.some(p => p.name === name || p.replacesBuiltin === name))
+      throw new Error('试点插件被替换 ' + name)
+  }
+  if (env.YX_EXPERT_PROFILE !== 'study-experts' || env.YX_STUDY_API_BASE !== 'http://study-pilot:8896' ||
+      !env.YX_TENANT_TOKEN?.trim()) throw new Error('试点镜像必须使用隔离服务和独立租户凭据')
+}

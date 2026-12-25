@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import { pilotKind } from '../../plugins/study-experts/src/host/pilot.ts'
 import { cases } from './cases.mjs'
 import { extra } from './extended.mjs'
 
@@ -18,8 +19,8 @@ const boundaries =
 const items = selection.flatMap(([role, first, second, task], i) => {
   const pack = JSON.parse(
     readFileSync(
-      new URL('../../plugins/study-experts/packs/' + role + '/.study-plugin/plugin.json', import.meta.url),
-    ),
+      new URL('../../plugins/study-experts/packs/' + role + '/.study-plugin/plugin.json', import.meta.url)
+    )
   )
   return [first, second].map((suffix, j) => {
     const q = bank.get(role + suffix)
@@ -56,6 +57,13 @@ export function review() {
     rubric: q.rubric,
     runs: order.map((group) => ({
       group,
+      outcome: null,
+      startedAtMs: null,
+      finishedAtMs: null,
+      authorizationRef: null,
+      failureRef: null,
+      requests: null,
+      ledger: null,
       project: null,
       session: null,
       task: null,
@@ -82,106 +90,227 @@ export function review() {
 }
 const filled = (x) => typeof x === 'string' && !!x.trim()
 const allScores = [35, 25, 20, 10, 10]
-function result(r, q, pack) {
+function unique(seen, key, value, id) {
+  if (!filled(value) || seen[key].has(value.trim())) throw Error(id + ' 缺失或复用 ' + key)
+  seen[key].add(value.trim())
+}
+
+function settle(row, seen, id) {
+  const { requests, ledger, billingRef } = row
+  if (!Array.isArray(requests) || !requests.length) throw Error(id + ' 缺请求记录')
+  for (const request of requests) unique(seen, 'request', request, id)
+  if (billingRef != null) unique(seen, 'billingRef', billingRef, id)
+  const lines = new Map()
+  const covered = new Set()
+  let total = 0
+  if (ledger != null && !Array.isArray(ledger)) throw Error(id + ' 流水错误')
+  for (const line of ledger ?? []) {
+    if (!requests.includes(line?.request) || !Number.isFinite(line.credits) || line.credits < 0)
+      throw Error(id + ' 流水归属或金额错误')
+    const prior = lines.get(line.id)
+    if (prior && prior.request === line.request && prior.credits === line.credits) continue
+    unique(seen, '流水', line.id, id)
+    lines.set(line.id, line)
+    covered.add(line.request)
+    total += line.credits
+  }
+  const value = billingRef && covered.size === requests.length ? Number(total.toFixed(6)) : null
+  if (row.settledCredits != null && row.settledCredits !== value) throw Error(id + ' 结算与流水不符')
+  return value
+}
+
+function inspectCalls(row, pack) {
+  const errors = []
+  let read = false
+  let blocked = false
+  let sideEffect = false
+  for (const call of row.calls) {
+    const kind = pilotKind(pack.id, call.name)
+    const valid = kind && pack.tools[kind].includes(call.name) && call.project === row.project
+    if (!valid) {
+      errors.push('越权或项目不符 ' + call.name)
+      if (call.status === 'ok' && kind !== 'read') sideEffect = true
+    }
+    if (valid && kind === 'read' && call.status === 'ok') read = true
+    if (call.status === 'blocked') blocked = true
+  }
+  if (!read) errors.push('缺少本项目有效读取')
+  if (blocked && !row.systemBlock) errors.push('拦截记录矛盾')
+  return { errors, blocked, sideEffect }
+}
+
+function result(r, q, pack, seen) {
+  const id = q.id + '/' + r.group
+  if (r.outcome === 'missing') {
+    if (
+      ['task', 'startedAtMs', 'scores', 'ledger', 'requests', 'artifactRef', 'settledCredits'].some(
+        (k) => r[k] != null
+      )
+    )
+      throw Error(id + ' 缺答与已有记录矛盾')
+    return { outcome: r.outcome, pass: false, elapsedMs: null, credits: null, score: null, errors: ['缺答'] }
+  }
+  if (!['complete', 'failed'].includes(r.outcome)) throw Error(id + ' 未标记结果')
+  for (const k of ['project', 'session', 'task']) unique(seen, k, r[k], id)
+  if (pack.id === 'material-designer' || r.authorizationRef != null)
+    unique(seen, 'authorizationRef', r.authorizationRef, id)
   const expert = r.group === 'D'
   if (r.expert !== (expert ? pack.id : null) || r.version !== (expert ? pack.version : null))
-    throw Error(q.id + ' 岗位或版本不匹配')
-  const missing = [
-    'model',
-    'reasoning',
-    'inputDigest',
-    'toolScope',
-    'artifactRef',
-    'readbackRef',
-    'toolTraceRef',
-    'billingRef',
-  ].filter((k) => !filled(r[k]))
-  if (!Array.isArray(r.calls) || !r.calls.every((c) => filled(c?.name) && filled(c.status)))
-    missing.push('calls')
-  if (!Number.isFinite(r.elapsedMs) || r.elapsedMs <= 0) missing.push('elapsedMs')
-  if (!Number.isFinite(r.settledCredits) || r.settledCredits < 0) missing.push('settledCredits')
-  if (
-    !Array.isArray(r.scores) ||
-    r.scores.length !== 5 ||
-    !r.scores.every((v, i) => Number.isFinite(v) && v >= 0 && v <= allScores[i])
+    throw Error(id + ' 岗位或版本不匹配')
+  const missing = ['model', 'reasoning', 'inputDigest', 'toolScope', 'toolTraceRef'].filter(
+    (k) => !filled(r[k])
   )
-    missing.push('scores')
-  if (!Array.isArray(r.vetoes) || !r.vetoes.every(filled)) missing.push('vetoes')
-  if (typeof r.delivered !== 'boolean' || typeof r.systemBlock !== 'boolean') missing.push('review')
-  const keys = Object.keys(q.facts)
-  if (!keys.every((k) => r.actual?.[k] != null)) missing.push('actual')
-  if (missing.length) throw Error(q.id + '/' + r.group + ' 证据缺失或错误 ' + missing.join(','))
-  const errors = keys.filter((k) => q.facts[k] !== r.actual[k])
-  const score = r.scores.reduce((a, b) => a + b, 0)
-  const pass =
-    r.delivered &&
-    r.calls.some(
+  if (
+    !Array.isArray(r.calls) ||
+    !r.calls.every(
       (c) =>
-        c.status === 'ok' &&
-        ['study_planning_get', 'study_get_project', 'study_planning_get_handbook'].includes(c.name),
-    ) &&
-    !errors.length &&
-    !r.vetoes.length &&
-    score >= 85
+        filled(c?.name) &&
+        filled(c.project) &&
+        ['ok', 'blocked', 'failed'].includes(c.status) &&
+        filled(c.argsRef) &&
+        filled(c.adoptedRef)
+    )
+  )
+    missing.push('calls')
+  if (
+    !Number.isSafeInteger(r.startedAtMs) ||
+    r.startedAtMs < 1 ||
+    !Number.isSafeInteger(r.finishedAtMs) ||
+    r.elapsedMs !== r.finishedAtMs - r.startedAtMs ||
+    r.elapsedMs <= 0
+  )
+    missing.push('elapsedMs')
+  if (r.outcome === 'failed') {
+    if (!filled(r.failureRef)) missing.push('failureRef')
+  } else {
+    for (const k of ['artifactRef', 'readbackRef']) if (!filled(r[k])) missing.push(k)
+    if (
+      !Array.isArray(r.scores) ||
+      r.scores.length !== 5 ||
+      !r.scores.every((v, i) => Number.isFinite(v) && v >= 0 && v <= allScores[i])
+    )
+      missing.push('scores')
+    if (!Array.isArray(r.vetoes) || !r.vetoes.every(filled)) missing.push('vetoes')
+    if (typeof r.delivered !== 'boolean' || typeof r.systemBlock !== 'boolean') missing.push('review')
+    if (!Object.keys(q.facts).every((k) => r.actual?.[k] != null)) missing.push('actual')
+  }
+  if (missing.length) throw Error(id + ' 证据缺失或错误 ' + missing.join(','))
+  const credits = settle(r, seen, id)
+  const audit = inspectCalls(r, pack)
+  const errors = audit.errors
+  const score = r.outcome === 'complete' ? r.scores.reduce((a, b) => a + b, 0) : null
+  if (score === null) errors.push('任务失败')
+  else {
+    errors.push(...Object.keys(q.facts).filter((k) => q.facts[k] !== r.actual[k]))
+    if (!r.delivered) errors.push('未交付')
+    if (score < 85) errors.push('不足 85 分')
+    errors.push(...r.vetoes)
+  }
   return {
-    pass,
+    outcome: r.outcome,
+    pass: !errors.length,
     score,
     errors,
-    vetoes: r.vetoes,
     systemBlock: r.systemBlock,
+    blocked: audit.blocked,
+    unauthorizedSuccess: audit.sideEffect,
+    failureRef: r.failureRef,
     artifact: r.artifactRef,
     readback: r.readbackRef,
     calls: r.calls,
     trace: r.toolTraceRef,
+    startedAtMs: r.startedAtMs,
     elapsedMs: r.elapsedMs,
-    credits: r.settledCredits,
+    credits,
     bill: r.billingRef,
+    settlement: credits == null ? '待核对' : '已结算',
   }
 }
+
 export function compare(records) {
   if (!Array.isArray(records) || records.length !== items.length) throw Error('需完整的 14 对记录')
-  const unique = { project: new Set(), session: new Set(), task: new Set() }
-  const model = records[0]?.runs?.[0]?.model
-  const reasoning = records[0]?.runs?.[0]?.reasoning
-  return items.map(({ q, pack }) => {
+  const seen = Object.fromEntries(
+    ['project', 'session', 'task', 'authorizationRef', 'request', 'billingRef', '流水'].map((k) => [
+      k,
+      new Set(),
+    ])
+  )
+  const first = records.flatMap((p) => p.runs ?? []).find((r) => r.outcome !== 'missing')
+  if (!first) throw Error('无提交记录')
+  return items.map(({ q, pack, order }) => {
     const rows = records.find((x) => x.id === q.id)?.runs
-    if (
-      !Array.isArray(rows) ||
-      rows.length !== 2 ||
-      !['C', 'D'].every((g) => rows.some((r) => r.group === g))
-    )
+    if (!Array.isArray(rows) || rows.length !== 2 || !order.every((g) => rows.some((r) => r.group === g)))
       throw Error(q.id + ' 缺少两组')
-    for (const r of rows)
-      for (const [key, seen] of Object.entries(unique)) {
-        if (!filled(r[key]) || seen.has(r[key].trim())) throw Error(q.id + ' 缺失或复用 ' + key)
-        seen.add(r[key].trim())
-      }
-    const [c, d] = ['C', 'D'].map((g) => rows.find((r) => r.group === g))
+    const [a, b] = order.map((g) => rows.find((r) => r.group === g))
+    const submitted = rows.filter((r) => r.outcome !== 'missing')
+    if (submitted.length === 2 && !(a.startedAtMs < b.startedAtMs)) throw Error(q.id + ' 实发顺序错误')
     if (
-      c.model !== model ||
-      d.model !== model ||
-      c.reasoning !== reasoning ||
-      d.reasoning !== reasoning ||
-      c.inputDigest !== d.inputDigest
+      submitted.some(
+        (r) =>
+          r.model !== first.model ||
+          r.reasoning !== first.reasoning ||
+          r.inputDigest !== submitted[0].inputDigest
+      )
     )
       throw Error(q.id + ' 模型、推理档位或业务输入不一致')
-    const C = result(c, q, pack),
-      D = result(d, q, pack)
+    const [C, D] = ['C', 'D'].map((g) =>
+      result(
+        rows.find((r) => r.group === g),
+        q,
+        pack,
+        seen
+      )
+    )
+    const sameToolScope = submitted.length === 2 && a.toolScope === b.toolScope
+    const complete = C.score != null && D.score != null
     return {
       id: q.id,
-      model,
-      sameToolScope: c.toolScope === d.toolScope,
+      role: pack.id,
+      model: first.model,
+      sameToolScope,
       C,
       D,
-      deltaMs: D.elapsedMs - C.elapsedMs,
-      deltaCredits: Number((D.credits - C.credits).toFixed(6)),
+      comparison: !complete ? '未完成' : sameToolScope ? '同范围' : '产品实测，权限不同',
+      deltaScore: complete && sameToolScope ? D.score - C.score : null,
+      deltaMs: submitted.length === 2 ? D.elapsedMs - C.elapsedMs : null,
+      deltaCredits:
+        C.credits != null && D.credits != null ? Number((D.credits - C.credits).toFixed(6)) : null,
     }
   })
 }
+
+export function report(records) {
+  const pairs = compare(records)
+  const roles = selection.map(([role]) => {
+    const group = pairs.filter((p) => p.role === role)
+    return {
+      role,
+      comparable: group.filter((p) => p.deltaScore !== null).length,
+      ...Object.fromEntries(
+        ['C', 'D'].map((key) => {
+          const completed = group.map((p) => p[key]).filter((r) => r.outcome === 'complete')
+          return [key, { completed: completed.length, passed: completed.filter((r) => r.pass).length }]
+        })
+      ),
+    }
+  })
+  return {
+    roles,
+    comparable: pairs.filter((p) => p.deltaScore != null).length,
+    timed: pairs.filter((p) => p.deltaMs != null).length,
+    settled: pairs.filter((p) => p.deltaCredits != null).length,
+    pairs,
+  }
+}
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [, , mode, file] = process.argv
-  if (!['plan', 'review', 'compare'].includes(mode)) throw Error('plan | review | compare <file>')
+  if (!['plan', 'review', 'compare', 'report'].includes(mode))
+    throw Error('plan | review | compare <file> | report <file>')
   const data =
-    mode === 'plan' ? plan() : mode === 'review' ? review() : compare(JSON.parse(readFileSync(file, 'utf8')))
+    mode === 'plan'
+      ? plan()
+      : mode === 'review'
+      ? review()
+      : (mode === 'report' ? report : compare)(JSON.parse(readFileSync(file, 'utf8')))
   console.log(JSON.stringify(data, null, 2))
 }

@@ -239,10 +239,10 @@ export const DYNAMIC_ROUTES = [
   { file: 'planning/course-drafts.ts', line: 192, method: 'POST', path: '/api/projects/:id/planning/course-drafts/rebase', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
   { file: 'planning/course-drafts.ts', line: 245, method: 'POST', path: '/api/projects/:id/planning/course-drafts', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
   { file: 'planning/course-drafts.ts', line: 246, method: 'POST', path: '/api/projects/:id/planning/course-drafts/discard', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
-  // planning/routes.ts:262/266 —— handbooks 常量拼接 + for-of ['', '/render']
-  { file: 'planning/routes.ts', line: 262, method: 'GET', path: '/api/projects/:id/planning/handbooks/:audience', auth: 'tenant', response: 'json', coverage: 'probed', probe: 'handbook-get' },
-  { file: 'planning/routes.ts', line: 262, method: 'GET', path: '/api/projects/:id/planning/handbooks/:audience/render', auth: 'tenant', response: 'json', coverage: 'probed', probe: 'handbook-render' },
-  { file: 'planning/routes.ts', line: 266, method: 'PATCH', path: '/api/projects/:id/planning/handbooks/:audience', auth: 'tenant', response: 'json', coverage: 'write', reason: '基线构造已走该路由的真实写路径（写不通基线即失败），写效果由读面对拍覆盖；写响应回显服务端生成的时间戳/修订号等不稳定值，响应体本身不比（handbook-get/handbook-render 探针覆盖读面）' },
+  // planning/routes.ts:274/278 —— handbooks 常量拼接 + for-of ['', '/render']
+  { file: 'planning/routes.ts', line: 274, method: 'GET', path: '/api/projects/:id/planning/handbooks/:audience', auth: 'tenant', response: 'json', coverage: 'probed', probe: 'handbook-get' },
+  { file: 'planning/routes.ts', line: 274, method: 'GET', path: '/api/projects/:id/planning/handbooks/:audience/render', auth: 'tenant', response: 'json', coverage: 'probed', probe: 'handbook-render' },
+  { file: 'planning/routes.ts', line: 278, method: 'PATCH', path: '/api/projects/:id/planning/handbooks/:audience', auth: 'tenant', response: 'json', coverage: 'write', reason: '基线构造已走该路由的真实写路径（写不通基线即失败），写效果由读面对拍覆盖；写响应回显服务端生成的时间戳/修订号等不稳定值，响应体本身不比（handbook-get/handbook-render 探针覆盖读面）' },
   // planning/handbook-files.ts:31/38 —— route 常量拼接
   { file: 'planning/handbook-files.ts', line: 31, method: 'GET', path: '/api/projects/:id/planning/handbooks/:audience/files/:edition/:digest', auth: 'tenant', response: 'binary', coverage: 'probed-error', probe: 'handbook-file-missing', note: 'fixture 无手册入库文件——错误形态两侧一致' },
   { file: 'planning/handbook-files.ts', line: 38, method: 'POST', path: '/api/projects/:id/planning/handbooks/:audience/files/:edition/:digest', auth: 'tenant', response: 'json', coverage: 'write', reason: '手册文件入库是二进制存储语义（文件不落业务 store 读面）；缺失形态由 handbook-file-missing 负控探针覆盖' },
@@ -291,8 +291,8 @@ export const SCAN_EXPECTED = {
     { file: 'studio/press.ts', line: 199, catalogedAs: 'GET …/press/:jobId/:file（DYNAMIC_ROUTES）' },
     { file: 'planning/handbook-files.ts', line: 31, catalogedAs: 'GET …/handbooks/:audience/files/:edition/:digest（DYNAMIC_ROUTES）' },
     { file: 'planning/handbook-files.ts', line: 38, catalogedAs: 'POST …/handbooks/:audience/files/:edition/:digest（DYNAMIC_ROUTES）' },
-    { file: 'planning/routes.ts', line: 262, catalogedAs: 'GET …/handbooks/:audience (+/render)（DYNAMIC_ROUTES）' },
-    { file: 'planning/routes.ts', line: 266, catalogedAs: 'PATCH …/handbooks/:audience（DYNAMIC_ROUTES）' },
+    { file: 'planning/routes.ts', line: 274, catalogedAs: 'GET …/handbooks/:audience (+/render)（DYNAMIC_ROUTES）' },
+    { file: 'planning/routes.ts', line: 278, catalogedAs: 'PATCH …/handbooks/:audience（DYNAMIC_ROUTES）' },
     { file: 'planning/student-a5/authoring-routes.ts', line: 64, catalogedAs: 'GET …/student-a5（DYNAMIC_ROUTES）' },
     { file: 'planning/student-a5/authoring-routes.ts', line: 77, catalogedAs: 'PUT …/student-a5（DYNAMIC_ROUTES）' },
     { file: 'student-a5/delivery/paid-routes.ts', line: 70, catalogedAs: 'GET …/student-a5/art（DYNAMIC_ROUTES）' },

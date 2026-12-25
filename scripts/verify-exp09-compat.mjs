@@ -29,7 +29,10 @@ test('EXP-09 仅在临时副本复原原镜像两份脚本，验证文字路由�
   execFileSync('git', ['apply', '--whitespace=error', join(root, 'docs/ops/exp-09-wuliang-compat.patch')], { cwd, env })
   for (const [name, expected] of Object.entries(hashes)) {
     const path = join(dir, name)
-    assert.equal(createHash('sha256').update(readFileSync(path)).digest('hex'), expected, name)
+    // Verify the historical routing bytes separately from the new catalog check.
+    const original = readFileSync(path, 'utf8').replace(
+      "  const { assertExpertCatalog } = await import('./plugin-controls.mjs')\n  assertExpertCatalog(profileManifest, fetched)\n", '')
+    assert.equal(createHash('sha256').update(original).digest('hex'), expected, name)
     execFileSync(process.execPath, ['--check', path])
   }
   const { routeProfile, normalizeRoutedBase, composeProfilePatch, extractUserLayer } =

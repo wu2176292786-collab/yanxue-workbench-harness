@@ -34,3 +34,6 @@ plugins/*/*.tgz
 **/*.pyc
 experiments/
 deck-studio/
+!docs/ops/exp-09-wuliang-compat.patch
+.tmp/
+.scratch/

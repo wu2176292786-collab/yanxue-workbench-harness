@@ -114,6 +114,10 @@ function validCourseReceipt(snap: any, expected: number) {
     (snap.savedRevision === undefined || snap.savedRevision === snap.revision)
 }
 
+export const courseDigest = (body: unknown) => createHash('sha256').update(JSON.stringify(body, (_, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value)).digest('hex')
+
 export function apply(ctx: Context, config: Config = {}): void {
   const base = config.studyApiBase ?? process.env.YX_STUDY_API_BASE ?? 'http://127.0.0.1:8896'
   // confirmMode 以前控制「覆盖已确认内容」的审批弹窗。那条路已经取消（已确认的内容只能由用户在工作台里改），
@@ -441,7 +445,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       }
       if (course) args = structuredClone(args)
       const guard = course ? draftGuard(exec, args) : undefined
-      const body = { ...updateBody(args), idempotencyKey: idempotencyKey('update', args),
+      const body = { ...updateBody(args), idempotencyKey: course ? 'update:' + courseDigest(args).slice(0, 40) : idempotencyKey('update', args),
         ...(course ? { courseDraft: true, courseProjectId: args.projectId, courseReason: args.courseReason } : {}) }
       // 同版预查可提前拦截越权。版本已前进时仅服务端能核对原批次，绝不升级依据版本。
       let stale = false
@@ -480,9 +484,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         let evidence
         try {
           // 用与服务端相同的规范化摘要核对原请求。正文不进入 URL、会话回执或执行画布。
-          const digest = createHash('sha256').update(JSON.stringify(body, (_, value) =>
-            value && typeof value === 'object' && !Array.isArray(value)
-              ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value)).digest('hex')
+          const digest = courseDigest(body)
           evidence = await call('GET', path + '/course-check/' + body.idempotencyKey + '?digest=' + digest, undefined, exec)
         } catch (error) {
           if (!(error instanceof TransportError)) throw error

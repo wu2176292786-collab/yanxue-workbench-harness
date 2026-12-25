@@ -1,3 +1,4 @@
+import { pilotKind, type PilotBinding } from './pilot.ts'
 import { z } from 'zod'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
@@ -6,7 +7,7 @@ import { createCatalog } from './catalog.ts'
 
 export { createCatalog }
 
-interface Message { id: string; role: string; source: { kind: string; rpcId?: string; studyExpertProjectId?: string | null } }
+interface Message { content?: readonly { type: string; text?: string }[]; id: string; role: string; source: { kind: string; rpcId?: string; studyExpertProjectId?: string | null } }
 interface Request { signal: AbortSignal; sessionId: string; messages: readonly Message[]; tools?: readonly {name: string}[] }
 interface Session { id: string }
 interface Agent { session: Session }
@@ -76,24 +77,40 @@ function parseSelection(sessionId: string, rpcId: string) {
 
 // A checkpoint can mix roles and replace the original user messages. Remember that
 // this session used experts even after compaction, and only replay attributable turns.
-function projectHistory(messages: readonly Message[], current: BindingState['current']) {
+function projectHistory(messages: readonly Message[], current: BindingState['current'], moved: boolean) {
   const scope = (rpcId?: string) => rpcId?.startsWith('study-expert/') ? rpcId.slice(0, rpcId.lastIndexOf('/')) : undefined
   const active = scope(current?.source.rpcId)
   let visible = false
-  return messages.filter(({role, source}) => {
-    if (role === 'system' || role === 'developer') return true
+  return messages.flatMap((message): Message[] => {
+    const {role, source} = message
+    if (role === 'system' || role === 'developer') return [message]
     if (source.kind === 'user') {
       visible = scope(source.rpcId) === active &&
         (source.studyExpertProjectId ?? null) === (current?.projectId ?? null)
-      return true
+      // Keep only authored text outside the live project and role. Never edit the log.
+      if (visible && !moved && (current?.projectId || message.id === current?.id)) return [message]
+      const content = message.content?.filter(block => block.type === 'text')
+        .map(({text}) => ({type:'text', text}))
+      return content?.length ? [{...message, content}] : []
     }
     if (source.kind === 'compact-checkpoint') visible = false
-    return visible
+    return visible ? [message] : []
   })
 }
 
 export const inject = ['llm', 'tools', 'sessionProjections', 'webServer']
-export async function apply(ctx: Host, config?: {directory?: string}) {
+export async function apply(ctx: Host, config?: {directory?: string; pilot?: PilotBinding[]}) {
+  const pilot: PilotBinding[] | undefined = process.env.YX_EXPERT_PROFILE === 'study-experts'
+    ? JSON.parse(process.env.YX_EXPERT_PILOT_BINDINGS || '[]') : config?.pilot
+  if (process.env.YX_EXPERT_PROFILE === 'study-experts' || pilot) {
+    const rows = z.array(z.object({
+      session:z.string().min(1), project:z.string().min(1), rpc:z.string().min(1), expires:z.number().int(),
+      role:z.enum(['material-designer','cost-estimator','resource-coordinator','planning-designer',
+        'course-designer','handbook-designer','safety-reviewer']), expert:z.string().nullable(),
+    }).strict()).max(28).parse(pilot)
+    for (const key of ['session','project','rpc'] as const)
+      if (new Set(rows.map(b => b[key])).size !== rows.length) throw Error('评测配置存在重复授权')
+  }
   const catalog = createCatalog(config?.directory)
   const refresh = () => catalog.refresh(message => (ctx.logger ?? console).warn('study-experts: ' + message))
   refresh()
@@ -162,7 +179,31 @@ export async function apply(ctx: Host, config?: {directory?: string}) {
       return unavailable
     }
   }
+  function pilotRole(session: Session) {
+    const message = tasks.stateOf(session).current
+    const role = currentTask(session)?.pack.card.id ?? null
+    const match = pilot?.find(b => b.session === session.id)
+    if (match && message?.projectId && match.project === message.projectId &&
+        message.source.rpcId && message.source.rpcId === match.rpc &&
+        match.expert === role && (!role || match.role === role) &&
+        Number.isSafeInteger(match.expires) && match.expires > Date.now() &&
+        !projectHasChanged(session.id, message.projectId)) return match.role
+  }
+  function pilotDenial(agent: Agent | undefined, name: string, args: unknown) {
+    if (!pilot) return
+    const error = '评测任务未授权此操作。'
+    if (!agent || !offered.get(agent.session)?.has(name)) return error
+    const session = agent.session
+    const role = pilotRole(session)
+    const kind = role && pilotKind(role, name)
+    if (!kind || !args || typeof args !== 'object' || 'requestUnlock' in args) return error
+    if (kind !== 'generate' && (!('projectId' in args) ||
+        args.projectId !== tasks.stateOf(session).current?.projectId)) return error
+    if (ctx.bail('study-experts/authorize-tool', {sessionId:session.id,name,args,kind}) !== true) return error
+  }
   ctx.tools.guard(({agent, name, arguments:args}) => {
+    const blocked = pilotDenial(agent, name, args)
+    if (blocked) return blocked
     if (!agent) return
     const task = currentTask(agent.session)
     if (task) return denied(agent, task, name, args)
@@ -170,15 +211,23 @@ export async function apply(ctx: Host, config?: {directory?: string}) {
   // 恢复只重发已授权的请求。工具执行期间仍需核对原消息、岗位工具和工作台项目。
   ctx.on('study-experts/draft-task', ({agent, name, args}) => {
     const task = currentTask(agent.session)
-    if (task && !denied(agent, task, name, args)) return task.message.id
+    if (task && !pilotDenial(agent, name, args) && !denied(agent, task, name, args)) return task.message.id
   })
   ctx.on('study-experts/project', ({signal, sessionId, messages, tools:requestTools = []}) => {
     const session = sessions.get(signal)
     if (!session) return
     const state = tasks.stateOf(session)
-    if (!state.hasExpert) return
-    const history = projectHistory(messages, state.current)
+    if (!pilot && !state.hasExpert && !messages.some(m => m.source.studyExpertProjectId ||
+        (m.source.kind === 'user' && m.id !== state.current?.id && m.content?.some(b => b.type !== 'text')))) return
+    const moved = projectHasChanged(sessionId, state.current?.projectId)
+    const history = projectHistory(messages, state.current, moved)
     const task = currentTask(session)
+    if (pilot) {
+      const role = session.id === sessionId && pilotRole(session)
+      requestTools = role ? requestTools.filter(tool => pilotKind(role, tool.name)) : []
+      offered.set(session, new Set(requestTools.map(tool => tool.name)))
+      if (!task) return {messages:history, tools:requestTools}
+    }
     if (!task) return {messages:history}
     const {message, pack} = task
     if (session.id !== sessionId ||
@@ -188,7 +237,6 @@ export async function apply(ctx: Host, config?: {directory?: string}) {
     const {card, instructions, manifest} = pack
     const allowed = new Set(Object.values(manifest.tools).flat())
     const installed = ctx.events.dispatch('bail', ['study-experts/authorize-tool']).length > 0
-    const moved = projectHasChanged(sessionId, message.projectId)
     const project = moved ? projectChanged : message.projectId
       ? '当前任务关联的项目编号为 ' + JSON.stringify(message.projectId) + '，只能使用此编号。'
       : '当前未关联项目，可先咨询。如需保存，请用户在工作台关联项目后重新发送。'

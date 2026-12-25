@@ -249,10 +249,11 @@ function ItemCard({ item, ctx, onEdit, disabled }: { disabled: boolean; item: It
       {ctx.snap.venues?.filter(v => v.itemId === item.itemId).map(v => {
         const status = !v.attending || !v.capacity ? '容量待核实' : v.attending > v.capacity ? '容量不足'
           : v.conflictingLimits ? '容量依据不一致，请核实' : '容量满足'
-        return <div key={v.name} className="sp-callout">
-          <b>{v.name} · {v.date || '日期待核实'}</b>
+        return <div key={v.name + v.startAt} className="sp-callout">
+          <b>{v.name} · {v.date || '日期待核实'} {v.startAt}–{v.endAt}</b>
           <p>{v.attending ? `同时入场${v.incomplete ? '至少' : ''} ${v.attending} 人` : '入场人数待核实'}
             {' · '}{status}{v.capacity && `（${v.conflictingLimits ? '较低上限' : '上限'} ${v.capacity} 人）`}
+            {v.attending && v.capacity && v.attending > v.capacity ? `，超出${v.incomplete ? '至少' : ''} ${v.attending - v.capacity} 人` : null}
             {' · '}{v.availability === 'confirmed' ? '档期已确认' : v.availability === 'unavailable' ? '档期不可用' : '档期待核实'}</p>
           <p>{v.reason || v.basis}</p>
           <button type="button" className="sp-btn small" disabled={disabled} onClick={() => ctx.goto('resources')}>核对场馆</button>

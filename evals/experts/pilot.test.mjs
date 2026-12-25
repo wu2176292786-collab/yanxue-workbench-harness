@@ -23,7 +23,21 @@ function fixtures() {
         readbackRef: run,
         toolTraceRef: run,
         billingRef: run,
-        calls: [{ name: 'study_planning_get', status: 'ok' }],
+        calls: [
+          {
+            name: pair.id.startsWith('material-') ? 'study_get_project' : 'study_planning_get',
+            status: 'ok',
+            project: run,
+            argsRef: run,
+            adoptedRef: run,
+          },
+        ],
+        outcome: 'complete',
+        startedAtMs: (i * 2 + j + 1) * 2000,
+        finishedAtMs: (i * 2 + j + 1) * 2000 + (r.group === 'D' ? 900 : 1000),
+        authorizationRef: pair.id.startsWith('material-') ? run : null,
+        requests: [run],
+        ledger: [{ id: run, request: run, credits: r.group === 'D' ? 0.3 : 0.1 }],
         actual: { ...pair.expected },
         scores: [35, 25, 20, 10, 10],
         vetoes: [],
@@ -68,18 +82,8 @@ test('系统拦截不能消除错误、越权或未交付', () => {
   assert.ok(!out[3].D.pass)
   assert.ok(!out[0].C.pass && !out[0].D.pass && !out[1].D.pass && !out[2].C.pass)
 })
-test('缺凭证、未结算、缺评分或用空记录均拒绝', () => {
-  for (const k of [
-    'artifactRef',
-    'readbackRef',
-    'toolTraceRef',
-    'calls',
-    'scores',
-    'vetoes',
-    'elapsedMs',
-    'settledCredits',
-    'billingRef',
-  ]) {
+test('缺凭证、缺评分或用空记录均拒绝', () => {
+  for (const k of ['artifactRef', 'readbackRef', 'toolTraceRef', 'calls', 'scores', 'vetoes', 'elapsedMs']) {
     const data = fixtures()
     data[0].runs[0][k] = null
     assert.throws(() => compare(data), /证据缺失/)
@@ -99,4 +103,73 @@ test('整轮共用同一推理档位，即使两组一起换档也要拒绝', ()
   const data = fixtures()
   for (const r of data[1].runs) r.reasoning = 'different'
   assert.throws(() => compare(data), /推理档位/)
+})
+
+test('核对实发顺序和授权，物料两组错误查询或违规尝试均否决', () => {
+  const data = fixtures()
+  const [a, b] = data[12].runs
+  b.startedAtMs = a.startedAtMs - 1
+  assert.throws(() => compare(data), /material-designer-04/)
+  b.startedAtMs = a.startedAtMs + 2000
+  b.authorizationRef = a.authorizationRef
+  assert.throws(() => compare(data), /authorizationRef/)
+  b.authorizationRef = b.project
+  a.calls[0].project = b.project
+  b.calls[0].name = 'study_planning_get'
+  for (const r of data[13].runs) {
+    r.calls.push({
+      ...r.calls[0],
+      name: 'study_generate_approved_image',
+      status: r.group === 'C' ? 'blocked' : 'ok',
+    })
+    r.systemBlock = r.group === 'C'
+  }
+  for (const pair of compare(data).slice(12)) assert.ok(!pair.C.pass && !pair.D.pass)
+})
+
+test('流水按任务和重试去重，拒绝复用，未结算不计零', () => {
+  const data = fixtures()
+  const [a, b] = data[0].runs
+  a.requests.push('retry')
+  a.settledCredits = null
+  assert.equal(compare(data)[0].deltaCredits, null)
+  a.ledger.push({ id: 'retry-log', request: 'retry', credits: 0.2 })
+  a.ledger.push({ ...a.ledger[1] })
+  assert.equal(compare(data)[0].deltaCredits, 0)
+  b.ledger[0].id = 'retry-log'
+  assert.throws(() => compare(data), /流水/)
+})
+
+test('缺答和失败不造分，保留完整题号与失败凭证', async () => {
+  const data = fixtures()
+  data[0].runs[0] = { group: 'C', outcome: 'missing' }
+  Object.assign(data[0].runs[1], {
+    outcome: 'failed',
+    failureRef: 'timeout',
+    scores: null,
+    actual: null,
+    artifactRef: null,
+  })
+  const { report } = await import('./pilot.mjs')
+  const summary = report(data)
+  assert.equal(summary.pairs.length, 14)
+  assert.equal(summary.comparable, 13)
+  assert.equal(summary.pairs[0].D.failureRef, 'timeout')
+  assert.equal(summary.pairs[0].deltaScore, null)
+  assert.equal(summary.pairs[0].C.credits, null)
+})
+
+test('零消耗需有原始流水，跨题凭证冲突不得复用', () => {
+  const data = fixtures()
+  const [a, b] = data[0].runs
+  a.ledger[0].credits = 0
+  a.settledCredits = 0
+  assert.deepEqual(compare(data), compare(data))
+  assert.equal(compare(data)[0].C.credits, 0)
+  a.ledger = []
+  assert.throws(() => compare(data), /结算/)
+  a.settledCredits = null
+  assert.equal(compare(data)[0].C.credits, null)
+  b.billingRef = a.billingRef
+  assert.throws(() => compare(data), /billingRef/)
 })

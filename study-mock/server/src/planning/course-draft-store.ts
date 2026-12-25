@@ -39,6 +39,24 @@ export interface CourseDraftStore {
 
 export interface AcceptedSuggestion { version: string; next?: string; ids: string[] }
 
+// Shared with the read-only importer. A pending side file may predate a committed decision.
+export function replayDraft(row: DraftScope & { draft: Stored },
+  accepted: (projectId: string, version: string) => AcceptedSuggestion | undefined): boolean {
+  if (!openDraft(row.draft)) return true;
+  if (!('changes' in row.draft)) return !accepted(row.projectId, row.draft.version);
+  const draft = row.draft;
+  const seen = new Set<string>();
+  for (;;) {
+    const receipt = accepted(row.projectId, draft.version);
+    if (!receipt) return true;
+    if (seen.has(draft.version)) throw new Error('草稿采纳版本存在循环');
+    seen.add(draft.version);
+    if (!receipt.next) { row.draft = closeBatch(draft); return true; }
+    draft.version = receipt.next;
+    draft.changes = draft.changes.filter(c => !receipt.ids.includes(c.id));
+  }
+}
+
 // 和 JSONL 项目一样用于单进程。同步比较后原子替换，避免把旧正文留在追加日志中。
 export function fileDrafts(path: string,
   accepted: (projectId: string, version: string) => AcceptedSuggestion | undefined): CourseDraftStore {
@@ -47,18 +65,7 @@ export function fileDrafts(path: string,
   const read = (file: string): Row[] => existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
   // 项目追加成功后可能来不及替换草稿。读取和比较版本时均回放已确认的采纳。
   function pending(file: string) {
-    return read(file).filter(row => {
-      if (!openDraft(row.draft)) return true;
-      if (!('changes' in row.draft)) return !accepted(row.projectId, row.draft.version);
-      const draft = row.draft;
-      for (;;) {
-        const receipt = accepted(row.projectId, draft.version);
-        if (!receipt) return true;
-        if (!receipt.next) { row.draft = closeBatch(draft); return true; }
-        draft.version = receipt.next;
-        draft.changes = draft.changes.filter(c => !receipt.ids.includes(c.id));
-      }
-    });
+    return read(file).filter(row => replayDraft(row, accepted));
   }
   function write(file: string, rows: Row[]) {
     if (!rows.length) return unlinkSync(file);

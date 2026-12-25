@@ -576,3 +576,41 @@ test('同场馆多份有效依据不能解除已核实的限额与不可用档�
   const pending = await send('PATCH', '', { resources: { upsert: [{ resourceId: b.resourceId, availability: 'confirmed' }] } });
   assert.equal(pending.json().quality.courseChecks[0].kind, 'pending');
 });
+
+test('分时限额按证据边界生效，即使该时刻无人新入场也阻止整批保存', async () => {
+  const { send, submit, snap, row } = await courseProject();
+  const group = { location: '候鸟馆', groupEvidence: '排班表', groupSize: 60 };
+  const venue = { name: '候鸟馆', category: 'base', availability: 'confirmed', venueDate: '2027-04-12',
+    venueValidUntil: '2099-12-31', evidenceRef: '分时预约' };
+  const res = await send('PATCH', '', { itinerary: { upsert: [
+    { itemId: row.itemId, ...group, startAt:'09:00', endAt:'10:00', groupId:'甲' },
+    { day:1, startAt:'09:30', endAt:'10:30', title:'观鸟', ...group, groupId:'乙' },
+  ] }, resources: { upsert: [{ ...venue, capacity:'160' },
+    { ...venue, venueStart:'09:30', venueEnd:'10:00', capacity:'80' }] } });
+  assert.equal(res.statusCode, 200);
+  const before = await snap();
+  const blocked = await submit({ itemId:row.itemId, assessment:'认鸟' });
+  assert.equal(blocked.statusCode, 409);
+  assert.match(blocked.json().message, /09:30–10:00.*120 人.*80 人.*40 人/);
+  assert.equal((await snap()).revision, before.revision);
+  const later = await send('PATCH', '', { resources:{ upsert:[{ resourceId:before.resources[1].resourceId, venueStart:'09:45' }] } });
+  assert.ok(later.json().quality.courseChecks.some(c => c.kind === 'block' && c.expert.startAt === '09:45' && c.expert.required === 120));
+});
+
+test('普通助手缺少专家标记也不能覆盖教师字段、改类型或删除课程', async () => {
+  const { send, snap, row } = await courseProject();
+  const { itemId } = row;
+  await send('PATCH', '', { itinerary: { upsert: [{ itemId, startAt:'09:00', objective:'老师确认' }] } });
+  const before = await snap();
+  for (const itinerary of [
+    { upsert:[{ itemId, startAt:'09:30', objective:'替换', assessment:'不应部分保存' }] },
+    { upsert:[{ itemId, kind:'transfer' }] },
+    { remove:[itemId] },
+  ]) {
+    const res = await send('PATCH', '', { itinerary }, AGENT);
+    assert.ok([403,409].includes(res.statusCode), String(res.statusCode));
+    assert.deepEqual((await snap()).itinerary, before.itinerary);
+  }
+  const ok = await send('PATCH', '', { itinerary:{ upsert:[{itemId, assessment:'交观察表'}] } }, AGENT);
+  assert.equal(ok.statusCode, 200);
+});

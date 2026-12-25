@@ -247,6 +247,30 @@ describeDb("instance proxy (HTTP + WS + SSE)", () => {
     });
   }
 
+  test("reminder proof binds authenticated owner and replaces client headers", async t => {
+    const prior = process.env.YX_BROWSER_PROOF_KEY;
+    const key = randomBytes(32).toString("hex");
+    process.env.YX_BROWSER_PROOF_KEY = key;
+    t.after(() => {
+      if (prior === undefined) delete process.env.YX_BROWSER_PROOF_KEY;
+      else process.env.YX_BROWSER_PROOF_KEY = prior;
+    });
+    const url = "/study/api/workspace/draft-reminders";
+    const container = runtime.activeContainers().find(item => item.spec.tenantId === alice.tenantId);
+    const proof = async (site) => {
+      await proxyGet(alice,url,{"sec-fetch-site":site,"x-yx-browser-proof":"forged"});
+      return container.requests.filter(r => r.url === url).at(-1).headers["x-yx-browser-proof"];
+    };
+    assert.equal(await proof("cross-site"),undefined);
+    const signed = await proof("same-origin");
+    assert.match(signed,/^[0-9]{10}\.[a-f0-9]{32}\.[a-f0-9]{64}$/);
+    assert.ok(!JSON.stringify(container.spec.env).includes(key));
+    if (process.env.YX_EXP09_INTEGRATION === "1") {
+      const { checkReminder } = await import("../../../evals/experts/proxy-reminder.mjs");
+      await checkReminder(t, container.spec.env.YX_TENANT_TOKEN, TENANT_SECRET, signed, () => proof("same-origin"));
+    }
+  });
+
   test("proxies the page with server-side page cookie and strips browser cookies", async () => {
     const response = await proxyGet(alice, "/", { "x-yx-learning-admin-key": "untrusted" });
     assert.equal(response.status, 200);

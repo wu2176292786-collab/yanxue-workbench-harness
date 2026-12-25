@@ -61,6 +61,8 @@ const TABLE_PKS = {
   workspaces: 'id',
   workspace_members: 'workspace_id, user_id',
   workspace_invites: 'id',
+  planning_course_receipts: 'project_id, batch',
+  course_drafts: 'task_id',
   project_planning: 'project_id',
   project_planning_history: 'project_id, revision',
   context_entities: 'scope, kind, id',
@@ -897,3 +899,48 @@ describe('CLI：退出码、schema 矛盾拒绝、开关严格解析、输出脱
   assert.ok(!noUser.stderr.includes('13800001999'), '错误输出不得回显手机号形态的用户 id');
   assert.ok(!noUser.stderr.includes('u_imp_owner'), '错误输出不得回显用户 id');
 });
+
+describe('课程副本导入两次后保留原回执、部分采纳与私有草稿，拒绝无法关联的草稿', async t => {
+  const { PostgresPlanningStore } = await import('../src/planning/store.ts')
+  const { createHash } = await import('node:crypto')
+  const dir = mkdtempSync(join(tmpdir(), 'yx-import-course-'))
+  const { schemaName: schema, db: pool, drop } = await freshSchema('course')
+  t.after(drop)
+  t.after(() => rmSync(dir, {recursive:true,force:true}))
+  writeSnapshotDir(dir)
+  const projectId = 'p_imp_main'
+  const file = join(dir, 'planning.jsonl')
+  const lines = readFileSync(file,'utf8').trim().split('\n').map(s=>JSON.parse(s))
+  for (const row of lines.slice(0,3)) row.doc.revision += 6
+  const key = { projectId, owner:'tenant:t_alpha',scope:'workspace:ws_imp_team' }
+  const receipt = { owner:key.owner,scope:key.scope,actor:'agent',batch:'course-test-01',digest:'a'.repeat(64),
+    expectedRevision:7,savedRevision:8,savedAt:lines[1].doc.updatedAt }
+  lines[1].receipt = receipt
+  lines[2].accepted = {version:'old',next:'current',ids:['one']}
+  writeFileSync(file,encode(lines))
+  const side = file+'.'+createHash('sha256').update(projectId).digest('hex')+'.drafts'
+  const now = Date.now()
+  const draft = { taskId:'course-1',version:'manual',baseRevision:7,day:1,itemId:null,values:{title:'观鸟'},original:{},editedAt:now,expiresAt:now+604800000 }
+  const proposal = { taskId:'course-2',version:'old',baseRevision:7,digest:'b'.repeat(64),reason:'观察',
+    changes:['one','two'].map(id=>({id,itemId:'it_1',field:'objective',original:'旧',proposed:id,title:'课程',label:'目标'})),
+    editedAt:now,expiresAt:draft.expiresAt }
+  const sideRows = [draft,proposal,{taskId:'course-3',closed:true},{...proposal,taskId:'expired',version:'expired',editedAt:1,expiresAt:604800001}]
+  writeFileSync(side,JSON.stringify(sideRows.map(draft=>({...key,draft}))))
+  const run = () => importJsonlToPg({sourceDir:dir,databaseUrl:TEST_URL,schema,log:silence})
+  await seedUsers(pool, TRUSTED_USERS)
+  await run()
+  await run()
+  const store = new PostgresPlanningStore(pool)
+  assert.deepEqual(await store.courseReceipt(projectId,receipt.batch),receipt)
+  const { replayCourse } = await import('../src/planning/course-receipt.ts')
+  const latest = await store.get(projectId)
+  const evidence = replayCourse(await store.courseReceipt(projectId,receipt.batch),receipt,projectId,latest.revision)
+  assert.deepEqual(evidence,{projectId,revision:9,savedRevision:8,changed:false,replayed:true})
+  assert.deepEqual(await store.get(projectId),latest)
+  assert.deepEqual(await store.drafts.get(key,draft.taskId),draft)
+  assert.deepEqual(await store.drafts.get(key,proposal.taskId),{...proposal,version:'current',changes:proposal.changes.slice(1)})
+  assert.deepEqual(await store.drafts.get(key,'expired'),{taskId:'expired',closed:true})
+  assert.deepEqual(await store.drafts.list({...key,owner:'tenant:t_beta'}),[])
+  writeFileSync(side,JSON.stringify([{...key,projectId:'orphan',draft}]))
+  await assert.rejects(run(), /草稿/)
+})

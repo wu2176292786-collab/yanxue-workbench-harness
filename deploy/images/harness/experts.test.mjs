@@ -32,7 +32,7 @@ const versionOf = id => official.find(c => c.id === id).version
 const { SessionCommandController } = await use('dsh-api-session-controller')
 const {LlmAdapter, LlmError, createUserMessage} = await use('dsh-llm')
 
-async function harness(t, expectedErrors = [], failures = 0, {enabled = true, directory, calls = [], replies = []} = {}) {
+async function harness(t, expectedErrors = [], failures = 0, {enabled = true, directory, pilot, calls = [], replies = []} = {}) {
   const ctx = new Context()
   const handles = [], requests = [], errors = []
   t.after(async () => {
@@ -51,7 +51,7 @@ async function harness(t, expectedErrors = [], failures = 0, {enabled = true, di
     assert.equal(policy, 'required')
     return {kind:'allow', peer}
   })
-  if (enabled) await ctx.plugin(plugin, {directory}).inertia
+  if (enabled) await ctx.plugin(plugin, {directory, pilot}).inertia
   let cards = official
   async function refresh() {
     const url = ctx.webServer.getOrigin() + catalogPath
@@ -152,9 +152,12 @@ test('两个项目同时发送，模型分别收到本会话的历史、专家�
   })
 })
 
-test('study-lite 同时启用专家客户端与宿主，发送请求必须经过版本匹配的接入层', async () => {
+test('仅灰度镜像同时启用专家客户端与宿主，发送请求必须经过版本匹配的接入层', async () => {
   const { profileDirs } = await import('../../../services/spawner/scripts/study-plugins.mjs')
-  assert.ok(profileDirs().includes('study-experts'))
+  assert.ok(!profileDirs().includes('study-experts'))
+  const pilot = profileDirs('study-experts')
+  assert.ok(pilot.includes('study-experts'))
+  assert.deepEqual(pilot.filter(name => name !== 'study-experts'), profileDirs())
   const { readFileSync } = await import('node:fs')
   const { patchClient, patchController } = await import('./patch-experts.mjs')
   for (const [pkg, patch] of [['dsh-client-ui-conversation',patchClient],['dsh-api-session-controller',patchController]]) {
@@ -648,4 +651,131 @@ test('方案策划师只在本项目提建议，用户采纳后切换手册设�
     assert.equal(await history(), count + 1)
     assert.equal((await api('GET', '/api/projects/' + otherId + '/planning')).revision, 0)
   })
+})
+
+test('旧项目附件不随手写文字进入另一项目或普通会话，原记录保留', async t => {
+  const {ctx, open, requests} = await harness(t)
+  let project = 'p1'
+  ctx.on('study-experts/bound-project', () => project)
+  const a = await open('files')
+  a.workbench.summon('cost-estimator')
+  const attachment = {id:'private-1', name:'甲报价.pdf'}
+  a.agent.followup(createUserMessage({
+    source:{kind:'user', rpcId:a.workbench.submission('files') + crypto.randomUUID(), studyExpertProjectId:project},
+    content:[{type:'text',text:'看报价'}, {type:'image',attachment}, {type:'file',attachment}],
+  }))
+  await a.agent.whenIdle()
+  await a.prompt('再核对')
+  assert.match(JSON.stringify(requests.at(-1).messages), /private-1/)
+  project = 'p2'
+  await a.prompt('只看乙')
+  a.workbench.remove('files')
+  await a.prompt('普通问答')
+  for (const r of requests.slice(-2)) {
+    assert.doesNotMatch(JSON.stringify(r.messages), /private-1|甲报价/)
+    assert.ok(r.history.includes('看报价'))
+  }
+  assert.match(JSON.stringify(a.agent.session.deriveMessages()), /private-1/)
+})
+
+for (const expert of [null, 'material-designer']) test('评测两组仅允许指定项目和任务，批准或重绑也不放行 ' + expert, async t => {
+  const session = expert ? 'D' : 'C', project = 'p' + session
+  const rpc = expert ? 'study-expert/v1/D/material-designer/' + versionOf(expert) + '/once' : 'once'
+  const blocked = ['study_generate_approved_image','purchase','approve','send','archive','shell','retry']
+  const get = 'study_get_project'
+  const batch = [[get,{projectId:project}], [get,{projectId:'other'}], ...blocked.map(n=>[n,{projectId:project,rowId:'pm_valid'}])]
+  const {ctx,open,requests} = await harness(t, [], 0, {
+    pilot:[{session,project,rpc,expert,role:'material-designer',expires:Date.now()+60000}],
+    calls:[batch,null,batch,null,batch],
+  })
+  let linked = project
+  ctx.on('study-experts/bound-project', () => linked)
+  ctx.on('study-experts/authorize-tool', () => true)
+  const executions = registerTools(ctx,[get,...blocked])
+  const a = await open(session)
+  await a.prompt('只核对状态',rpc)
+  assert.deepEqual(requests[0].tools,[get])
+  assert.deepEqual(executions,[[get,expert ?? undefined]])
+  linked = 'other'
+  await a.prompt('改绑',rpc+'2')
+  await (await open(session+'2')).prompt('未授权')
+  assert.equal(executions.length,1)
+})
+
+test('课程字段与教学章节契约，两端分别判权，批次摘要跨端一致', async () => {
+  const {authorizeTool} = await import('../../../plugins/study-material-design/src/expert-policy.ts')
+  const {courseBatch, checkCourseDraft} = await import('../../../study-mock/server/src/planning/course-receipt.ts')
+  const {courseDigest} = await import('../../../plugins/study-planning/src/host/index.ts')
+  const check = (client,server,allowed) => {
+    assert.equal(authorizeTool({name:'study_planning_update',kind:'write',sessionId:'s',
+      args:{projectId:'p1',expectedRevision:7,...client}}, 'p1') === true,allowed)
+    const verify = () => checkCourseDraft(server,[{itemId:'it1',kind:'course'}])
+    if (allowed) assert.doesNotThrow(verify)
+    else assert.throws(verify)
+  }
+  for (const key of ['itemId','day','startAt','endAt','kind','title','location','objective','activity',
+    'assessment','resourceNeeds','risk','source','approved','status']) {
+    const change = {itinerary:{upsert:[{itemId:'it1',kind:'course', ...(!['itemId','kind'].includes(key) && {[key]:'观察'})}]}}
+    check(change,change,!['source','approved','status'].includes(key))
+  }
+  for (const key of ['m05','m07','m08','m11','m12','m01','m06','m99'])
+    check({proposalSections:[{key,content:'观察'}]},{proposal:{sections:{[key]:'观察'}}},
+      !['m01','m06','m99'].includes(key))
+  const payload = {courseProjectId:'p1',itinerary:{upsert:[{title:'中文',risk:null},{title:'乙'}]}}
+  const digest = courseBatch({headers:{'x-yx-actor':'agent'}},{projectId:'p1'},payload,'batch').digest
+  assert.equal(digest,courseDigest({itinerary:{upsert:[{risk:null,title:'中文'},{title:'乙'}]},courseProjectId:'p1'}))
+  payload.itinerary.upsert.reverse()
+  assert.notEqual(digest,courseDigest(payload))
+})
+
+test('七岗同题轮换，28 个独立任务执行指定读取，跨项目和生图零执行', async t => {
+  const {plan} = await import('../../../evals/experts/pilot.mjs')
+  const {bindRuns} = await import('../../../evals/experts/paired-projects.mjs')
+  const inputs = plan().flatMap(q=>q.runs.map(r=>({id:q.id,run:r.run,prompt:q.prompt,projectId:'p_'+crypto.randomUUID().replaceAll('-','')})))
+  const pilot = bindRuns(inputs,new Map(inputs.map(r=>[r.run,crypto.randomUUID()])),Date.now()+60000)
+  const image = 'study_generate_approved_image'
+  const calls = []
+  const {ctx,open,requests} = await harness(t, [], 0, {pilot,calls})
+  const executed = registerTools(ctx,[read,'study_get_project',image])
+  ctx.on('study-experts/bound-project',({sessionId})=>pilot.find(b=>b.session===sessionId)?.project)
+  const {authorizeTool} = await import('../../../plugins/study-material-design/src/expert-policy.ts')
+  ctx.on('study-experts/authorize-tool',r=>authorizeTool(r,pilot.find(b=>b.session===r.sessionId)?.project))
+  for (const [i,b] of pilot.entries()) {
+    const get = b.role==='material-designer'?'study_get_project':read
+    calls.push([[get,{projectId:b.project}],[get,{projectId:pilot[i^1].project}],[image,{projectId:b.project,rowId:'pm_allowed'}]])
+    const a = await open(b.session)
+    await a.prompt(inputs[i].prompt,b.rpc)
+    assert.equal(executed.length,i+1)
+    assert.deepEqual(executed.at(-1),[get,b.expert??undefined])
+    assert.deepEqual(requests.at(-1).tools,[get])
+  }
+})
+
+for (const expert of [null,'handbook-designer']) test('失败后改绑，重试时原草稿和新项目都不可写 '+expert, async t => {
+  const session='retry',rpc=expert?'study-expert/v1/retry/'+expert+'/'+versionOf(expert)+'/task':'task'
+  const pilot=[{session,project:'p1',rpc,expert,role:'handbook-designer',expires:Date.now()+60000}]
+  const {ctx,open,requests} = await harness(t,['网络中断'],1,{pilot,calls:[[write,[write,{projectId:'p2'}]]]})
+  let project='p1'
+  ctx.on('study-experts/bound-project',()=>project)
+  ctx.on('study-experts/authorize-tool',()=>true)
+  const executed = registerTools(ctx,[write])
+  const a=await open(session)
+  await a.prompt('写草稿',rpc)
+  project='p2'
+  await a.retry()
+  assert.deepEqual(requests[0].tools,[write])
+  assert.deepEqual(requests[1].tools,[])
+  assert.deepEqual(executed,[])
+})
+
+for (const expert of [null,'handbook-designer']) test('分配给本任务的草稿可写，失效后不执行 '+expert, async t => {
+  const binding = (session,expires) => ({session,project:session,expires,role:'handbook-designer',expert,
+    rpc:expert?'study-expert/v1/'+session+'/'+expert+'/'+versionOf(expert)+'/once':'once-'+session})
+  const pilot = [binding('p1',Date.now()+60000),binding('p2',Date.now()-1)]
+  const {ctx,open} = await harness(t,[],0,{pilot,calls:[[write],null,[[write,{projectId:'p2'}]]]})
+  ctx.on('study-experts/bound-project',({sessionId})=>sessionId)
+  ctx.on('study-experts/authorize-tool',()=>true)
+  const executed = registerTools(ctx,[write])
+  for (const b of pilot) await (await open(b.session)).prompt('写草稿',b.rpc)
+  assert.deepEqual(executed,[[write,expert??undefined]])
 })
