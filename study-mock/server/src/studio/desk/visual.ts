@@ -5,6 +5,7 @@ import type { AssetRef } from './items.ts';
 import type { Brief } from './brief.ts';
 
 export interface Direction {
+  scene?: 'river' | 'lights' | 'nature';
   template: 'ridge' | 'orbit' | 'folio';
   name: string;
   title: string;
@@ -20,18 +21,16 @@ export interface Direction {
 export function directions({fields}: Brief): Direction[] {
   const title = fields.theme.value || fields.name.value;
   const subtitle = [fields.school.value, fields.location.value, fields.activityDate.value].filter(Boolean).join(' · ');
-  const where = fields.location.value || title;
-  const subject = fields.courses.value.split('、')[0] || title;
   return [
-    {template:'ridge', name:'听山观水', title, subtitle, font:'serif', palette:palettes.ridge,
-      composition:'左上留白', motif:'山水与飞鸟', hierarchy:'大宋体题名',
-      reason:'以层叠山水引出「'+where+'」的探索路线，留白让活动主题从远处也清晰。'},
-    {template:'orbit', name:'星夜漫游', title, subtitle, font:'sans', palette:palettes.orbit,
-      composition:'下方居中', motif:'星球与轨道', hierarchy:'粗黑体与小字',
-      reason:'用环绕轨道表现「'+subject+'」的发现过程，适合强调观察与提问。'},
-    {template:'folio', name:'古城拾影', title, subtitle, font:'serif', palette:palettes.folio,
-      composition:'中轴对称', motif:'城门与瓦檐', hierarchy:'宋体题签与落款',
-      reason:'为「'+title+'」设计一页纪念册，城门框景突出集体出行的仪式感。'},
+    {template:'ridge', scene:'river', name:'海河漫游', title, subtitle, font:'serif', palette:palettes.ridge,
+      composition:'左上题名', motif:'钟楼与游船', hierarchy:'大宋体配小字',
+      reason:'游船沿河穿过新旧建筑，适合用「'+title+'」串起沿途见闻。'},
+    {template:'orbit', scene:'lights', name:'津夜寻光', title, subtitle, font:'sans', palette:palettes.orbit,
+      composition:'聚焦光环', motif:'弯月与摩天轮', hierarchy:'粗黑体配金色副题',
+      reason:'让灯火和倒影围住「'+title+'」，适合在远处一眼认出活动主题。'},
+    {template:'folio', scene:'nature', name:'自然笔记', title, subtitle, font:'serif', palette:['#174e3a','#397548','#f8f6df'],
+      composition:'两侧框景', motif:'叶脉与白鹭', hierarchy:'宋体题签与落款',
+      reason:'用叶脉细节和水鸟姿态为「'+title+'」留下一页观察记录，适合引导学生写生。'},
   ];
 }
 

@@ -67,22 +67,26 @@ test('来源海报仅同步勾选的标题，拒绝改日期、空选和已锁�
   await send('undoStyleBatch',undo,409);
 });
 
-test('仅套古城配色保留听山的构图和字体，保存再导出的 PNG 使用校准色板',async t=>{
+for (const [name,palette,paper,ink,accent] of [
+  ['古城海报',['#fff0cd','#f3b467','#9c392b'],[156,57,43],[255,240,205],[243,180,103]],
+  ['自然笔记主视觉',['#174e3a','#397548','#f8f6df'],[248,246,223],[23,78,58],[57,117,72]],
+]) test('仅套'+name+'配色保留听山的构图和字体，保存再导出的 PNG 使用校准色板',async t=>{
   const {get,send,add,app,A,url}=await setup(t);
   const target=await add('poster');
   const {brief}= (await get()).json();
   await send('confirmVisual',{briefVersion:brief.version,template:'folio',previousVersion:1,reference:null,logo:null});
-  const {state}=await send('applyStyleBatch',{source:{version:2},fields:['palette'],targets:[target]});
+  const source=name==='古城海报'?await add('poster','folio'):{version:2};
+  const {state}=await send('applyStyleBatch',{source,fields:['palette'],targets:[target]});
   const design=state.items[0].versions[2].design;
   assert.equal(design.template,'ridge');
-  assert.deepEqual(design.palette,['#fff0cd','#f3b467','#9c392b']);
+  assert.deepEqual(design.palette,palette);
   const next=await send('saveDraft',{...target,version:2,design:{...design,title:'探访古城'}});
   const res=await app.inject({url:url+'/sample',headers:A,method:'POST',
     payload:{...target,version:3,revision:next.revision,actorId:next.access.actorId}});
   assert.equal(res.statusCode,200);
   const {data,info}=await sharp(res.rawPayload).removeAlpha().raw().toBuffer({resolveWithObject:true});
-  assert.deepEqual([...data.subarray(0,3)],[156,57,43]);
+  assert.deepEqual([...data.subarray(0,3)],paper);
   const pixels=data.subarray(0,Math.floor(info.height*0.3)*info.width*3);
-  assert.ok(pixels.includes(Buffer.from([255,240,205])));
-  assert.ok(pixels.includes(Buffer.from([243,180,103])));
+  assert.ok(pixels.includes(Buffer.from(ink)));
+  assert.ok(pixels.includes(Buffer.from(accent)));
 });

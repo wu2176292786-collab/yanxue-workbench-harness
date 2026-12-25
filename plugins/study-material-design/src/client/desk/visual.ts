@@ -2,6 +2,7 @@ import type { DeskDoc } from './api.ts'
 import type { AssetRef } from './items.ts'
 
 export interface Direction {
+  scene?: 'river' | 'lights' | 'nature';
   template: 'ridge' | 'orbit' | 'folio';
   name: string;
   title: string;

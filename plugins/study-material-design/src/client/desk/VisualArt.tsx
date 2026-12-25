@@ -1,8 +1,18 @@
+import { River, Lights, Nature } from './VisualScenes.tsx'
 import type { Direction } from './visual.ts'
 
 const clip = (s:string,n:number) => Array.from(s).length > n ? Array.from(s).slice(0,n-1).join('')+'…' : s
 
-export function VisualArt({direction:d}: {direction:Direction}) {
+export function VisualArt({direction:d,wide=false}: {direction:Direction;wide?:boolean}) {
+  // 历史版本没有 scene，仍按确认时的旧插画展示。
+  if (!d.scene) return <OriginalArt direction={d}/>
+  const Scene = {river:River,lights:Lights,nature:Nature}[d.scene]
+  return <svg viewBox={wide?'0 0 640 220':'0 0 640 360'} role="img" aria-label={d.name+' · '+d.title+' '+d.subtitle+' · '+d.motif}>
+    <Scene wide={wide} title={clip(d.title,12)} subtitle={clip(d.subtitle,26)}/>
+  </svg>
+}
+
+function OriginalArt({direction:d}: {direction:Direction}) {
   const [ink, accent, paper] = d.palette
   const ridge = d.template === 'ridge', orbit = d.template === 'orbit'
   const x = ridge ? 24 : 180, y = ridge ? 76 : orbit ? 172 : 52
