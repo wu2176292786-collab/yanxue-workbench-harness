@@ -48,3 +48,7 @@
 - 用 `node evals/experts/pilot.mjs review` 重新生成空表。outcome 取 complete、failed 或 missing。无需捏造缺答的任务与成绩。失败给出 failureRef，提交前被拒时 requests 为空。实发记录用 startedAtMs 和 finishedAtMs 记录毫秒时间，elapsedMs 须等于两者之差。物料授权用独立的 authorizationRef。
 - calls 的每一项记录项目代号 project、工具名 name、状态 status（ok、blocked、failed）、脱敏参数引用 argsRef 和最终采用值或未采用证据 adoptedRef。授权状态、工具结果以及真实副作用必须回读核实，不根据一段文字推断。
 - requests 收录原始请求和重试编号。ledger 的每笔记录填 id、request、credits，billingRef 引用脱敏凭证。缺流水、凭证或仍未结算时保留 null，不能填入估算积分。运行 `node evals/experts/pilot.mjs report <复核记录.json>` 输出逐题差值、七岗完成与合格计数、质量可比数、耗时及结算有效数。工具或字段权限不同只做产品实测，质量差值为 null。
+
+## 2026-12-24 合并后复验
+
+PR #48 已合并为 `3c256d8`。此后的本地实现与复核见[隔离复验记录](../../ops/2026-12-24-exp-09-recheck.md)。合成项目通过 10/14 题的输入检查，4 题缺少可独立回读的业务依据。未批准放行，未变更任何线上实例，未发起真实模型请求。生产对照仍为 0/14 对。
