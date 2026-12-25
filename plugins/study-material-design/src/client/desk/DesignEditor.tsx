@@ -1,3 +1,4 @@
+import {textLayers} from './transfer.ts'
 import {supportsFit} from './framing.ts'
 import {FitOptions} from './FitOptions.tsx'
 import {DesignAssistant} from './DesignAssistant.tsx'
@@ -105,9 +106,9 @@ export function DesignEditor({item,draft,editor,remove}:{item:DeskItem;draft:Dra
           <button type="button" key={layer} onClick={()=>editor.select(layer)} aria-pressed={editor.layer===layer}>{layerNames[layer]}</button>)}
       </div>
       {chat.open ? <DesignAssistant key={item.id} item={item} design={design} editor={editor} disabled={disabled}/> : <>
-        {(['title','activity','date'] as const).map(layer=>
+        {textLayers.map(layer=>
           <label key={layer}>{layerNames[layer]}
-            <input id={'md-input-'+layer} disabled={disabled} maxLength={200} value={design[layer] ?? ''}
+            <textarea rows={layer==='body'?3:1} id={'md-input-'+layer} disabled={disabled} maxLength={200} value={design[layer] ?? ''}
               onFocus={()=>editor.select(layer)} onChange={e=>editor.update({...design,[layer]:e.target.value})}
               placeholder={'填写'+layerNames[layer]}/>
           </label>)}

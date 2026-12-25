@@ -27,6 +27,7 @@ function by(stamp:Stamp) {
 
 function differences(before:Design, after:Design) {
   const fields:Record<string,string> = {
+    subtitle:'副标题', body:'正文', coast:'插图主题', palette:'配色',
     title:'主标题', background:'底图', fit:'底图排法', activity:'活动名', date:'日期', logo:'标识', template:'模板', styles:'图层样式',
   }
   const keys = new Set([...Object.keys(before), ...Object.keys(after)] as (keyof Design)[])

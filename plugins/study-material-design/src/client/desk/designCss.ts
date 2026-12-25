@@ -28,7 +28,8 @@ export const designCss = `
 
 .md-inspector :is(input,select),.md-templates select{padding:7px 8px;height:34px}
 .md-inspector label{gap:4px}
-.md-inspector .md-tabs{gap:3px}
+.md-inspector label>textarea{box-sizing:border-box;width:100%;resize:vertical;font:inherit;padding:7px 8px;border:1px solid var(--md-line);background:var(--md-paper);color:inherit;border-radius:8px}
+.md-inspector .md-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px}
 .md-inspector .md-tabs button{padding:6px 3px}
 .md-properties,.md-templates{display:grid;gap:9px;min-width:0;border:0;border-top:1px solid var(--md-line);padding:10px 0 0;margin:0}
 .md-properties legend{font-weight:bold;color:var(--md-accent);padding:0 6px 0 0}
