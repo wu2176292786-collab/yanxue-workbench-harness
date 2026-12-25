@@ -7,6 +7,7 @@
 | [spawner-instance.md](spawner-instance.md) | Spawner ↔ 用户实例 | TASK-1.1、1.2、3.3、3.4、4.1、4.2 | M1、M3、M4、M6 | v0.2 已回填 SPIKE-01/02，待评审 |
 | [instance-gateway.md](instance-gateway.md) | 实例 ↔ 模型网关 | TASK-2.1、2.2、2.3、2.5 | M1、M2、M5、M6 | v0.2 已回填 SPIKE-04 容器实测，待评审 |
 | [instance-backend.md](instance-backend.md) | 实例 ↔ 研学后端 | TASK-5.1、5.2 | M5、M6 | v0.2 已核对 SPIKE，待评审 |
+| [exp-09-pilot.md](exp-09-pilot.md) | 调度器、实例与隔离项目服务 | EXP-09 | EXP-09 | 待交叉评审 |
 
 > 评审入口：[REVIEW-NOTES.md](REVIEW-NOTES.md) —— 逐条列出契约现状、实测依据与需要主控拍板的决策项。
 
