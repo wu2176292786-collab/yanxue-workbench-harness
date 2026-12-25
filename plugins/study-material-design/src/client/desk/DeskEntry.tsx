@@ -170,6 +170,10 @@ export function DeskEntry({ select, children }: Props) {
       return next
     } catch (err) {
       if (!signal.aborted && err instanceof ApiError && [401, 403, 404].includes(err.status)) fail()
+      if ((command==='submitBatch' || command==='approveGeneration') && err instanceof ApiError && err.status===409) {
+        // 仅重读报价状态，绝不重发批准或派单。
+        await reload().catch(()=>{})
+      }
       throw err
     }
   }

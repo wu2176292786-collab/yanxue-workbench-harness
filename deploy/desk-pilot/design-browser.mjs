@@ -1,6 +1,8 @@
 // DESK_TEST_TOOLS 指向装有 playwright、esbuild 的测试工具目录。
 // 仅模拟宿主的挂载、跳转和当前项目指针，设计台的读写由临时研学服务处理。
 import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {once} from 'node:events'
 import {createRequire} from 'node:module'
 import {resolve} from 'node:path'
 import {freshDesk} from '../../study-mock/server/test/desk-fixture.mjs'
@@ -8,7 +10,6 @@ import {freshDesk} from '../../study-mock/server/test/desk-fixture.mjs'
 const require = createRequire(resolve(process.env.DESK_TEST_TOOLS ?? '.', 'package.json'))
 const {chromium} = require('playwright')
 const {build} = require('esbuild')
-const origin = 'http://127.0.0.1:4081'
 const defaultShell = `import {createRoot} from 'react-dom/client'
 import {useState} from 'react'
 import {DeskEntry} from './src/client/desk/DeskEntry.tsx'
@@ -31,9 +32,25 @@ const buildShell = contents => build({
 
 const bundle = await buildShell(defaultShell)
 
-export async function designBrowser(t, {actor = 'A', focused = true, prepare, shell, ...options} = {}) {
+export async function designBrowser(t, {actor = 'A', focused = true, prepare, shell, resultDownloads = false, ...options} = {}) {
   const x = await freshDesk(t, options)
   await prepare?.(x)
+  let origin = 'http://127.0.0.1:4081'
+  if (resultDownloads) {
+    // Chrome 的原生下载不走 page.route，仅向本机开放当前隔离项目的模拟结果。
+    const prefix='/study'+x.url+'/results/'
+    const server=createServer(async(req,res)=>{
+      if(req.method!=='GET' || !req.url.startsWith(prefix) || !/^[a-f0-9-]{36}$/.test(req.url.slice(prefix.length))) {
+        return res.writeHead(404).end()
+      }
+      const file=await x.app.inject({url:req.url.slice('/study'.length),headers:x[actor]})
+      res.writeHead(file.statusCode,file.headers).end(file.rawPayload)
+    })
+    server.listen(0,'127.0.0.1')
+    await once(server,'listening')
+    t.after(()=>{server.closeAllConnections();server.close()})
+    origin='http://127.0.0.1:'+server.address().port
+  }
   const client = shell ? await buildShell(await shell(x)) : bundle
   const browser = await chromium.launch({channel: 'chrome', headless: true})
   const errors = []

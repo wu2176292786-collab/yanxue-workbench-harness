@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { GenerationJobs } from './GenerationJobs.tsx'
 import { useDesk } from './context.tsx'
-import { current, dimensions, editable, itemLabel, items, itemSize } from './items.ts'
+import { current, dimensions, editable, itemLabel, items, itemSize, statusLabel } from './items.ts'
 import { incompatible, quotes, type Mode, type Quote, type QuotePreset } from './quotes.ts'
 import { FormatAdvice } from './FitOptions.tsx'
 import { visuals } from './visual.ts'
@@ -67,18 +67,21 @@ export function QuotePanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:
     }
     const blocked = item && (!editable(item) || !version || dirty[id])
     const {selected,useReference} = choice
+    const skip = mode==='batch' && !!blocked && !selected
+    const unavailable = item && (item.status==='locked' || item.status==='review') ? statusLabel(doc,item) : '请先保存可编辑版本'
     const model = text ? 'copy' : choice.model
     const quantity = text ? 1 : choice.quantity
     const ref = mode==='batch' && useReference
-    const reason = blocked ? '请先保存可编辑版本' : text ? (generation.textPrice?'':'暂时无法报价') : ref && !visual?.reference ? '缺少已确认的参考图' :
+    const reason = blocked ? unavailable : text ? (generation.textPrice?'':'暂时无法报价') : ref && !visual?.reference ? '缺少已确认的参考图' :
       incompatible(models.find(m=>m.id===model),ratio,ref) ||
       (!Number.isInteger(quantity) || quantity<1 || quantity>10 ? '请选择 1–10 张' : '')
     const line = {itemId:item?.id ?? null,version,model,quantity,useReference:ref}
     return {line,selected,reason,ui:<div key={id} className="md-tools">
-      <label>{item && <input type={mode==='single'||text?'radio':'checkbox'} checked={selected}
+      <label>{item && <input type={mode==='single'||text?'radio':'checkbox'} checked={selected} disabled={skip}
         onChange={e=>update({selected:e.target.checked})}/>} {name}
         <small>{item?'第 '+version+' 版 · '+dimensions(item):'1536 × 1024 px'}</small>
       </label>
+      {skip && <small>{unavailable}，已跳过</small>}
       {selected && text && <small>{reason || '1 条模拟文案建议 · '+generation.textPrice+' 测试积分 · 仅提供示例，不读取对话或稿件文字'}</small>}
       {selected && !text && <>
         <FormatAdvice item={item}/>

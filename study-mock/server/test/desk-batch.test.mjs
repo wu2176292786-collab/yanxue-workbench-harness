@@ -28,7 +28,8 @@ async function setup(t,rowId) {
 }
 
 test('只能提交整份已批准清单，重复并发请求取回同一批任务',async t=>{
-  const {post,request,revision,B}=await setup(t);
+  const {post,request,revision,B,open,read}=await setup(t);
+  await open().ready();
   assert.equal((await post(revision,'submitBatch',request,B)).statusCode,403);
   for(const lineIds of [[],request.lineIds.slice(1),request.lineIds.toReversed()]) {
     assert.equal((await post(revision,'submitBatch',{...request,lineIds})).statusCode,409);
@@ -38,8 +39,17 @@ test('只能提交整份已批准清单，重复并发请求取回同一批任�
   for(const res of responses) {
     assert.equal(res.statusCode,200,res.body);
     assert.deepEqual(res.json().state.jobs.map(j=>j.lineId),request.lineIds);
-    assert.deepEqual(res.json().state.jobs,responses[0].json().state.jobs);
+    assert.deepEqual(res.json().state.jobs.map(j=>j.id),responses[0].json().state.jobs.map(j=>j.id));
   }
+  for(let i=0;i<80 && (await read()).state.jobs.some(j=>j.status!=='succeeded');i++) await wait(50);
+  const replay=await post(revision,'submitBatch',request);
+  assert.equal(replay.statusCode,200,replay.body);
+  const {state,generation}=replay.json();
+  assert.deepEqual(state.jobs.map(j=>j.id),responses[0].json().state.jobs.map(j=>j.id));
+  assert.deepEqual(state.testDispatches.map(d=>d.lineId),request.lineIds);
+  assert.deepEqual(state.testLedger.map(l=>l.lineId),request.lineIds);
+  assert.deepEqual(state.testLedger.map(l=>l.amount),[2,3,5,3]);
+  assert.equal(generation.balance,87);
 });
 
 test('重启后无人在线仍逐项完成，派单前取消不收费，失败释放预留，超时保留待核实',async t=>{
@@ -116,3 +126,26 @@ test('后台派单重新读取清单，关联行移除后停止原批',async t=>
   assert.equal(state.jobs[0].status,'cancelled');
   assert.equal(state.testDispatches,undefined);
 });
+
+for (const [change,update,cap] of [
+  ['缩小范围',lines=>lines.slice(0,3),10],
+  ['调换模型且总价相同',([first,second,...rest])=>[{...first,model:'tone'},{...second,model:'ink'},...rest],13],
+  ['增加一张',([first,...rest])=>[{...first,quantity:2},...rest],15],
+]) {
+  test('重新报价时'+change+'，旧批准失效，新清单未经确认不可派单',async t=>{
+    const {batch,run,post,request,read}=await setup(t);
+    const {state,revision}=await run('quoteGeneration',{...batch,lines:update(batch.lines)});
+    const [old,next]=state.quotes;
+    assert.equal(old.status,'expired');
+    assert.equal(next.status,'pending');
+    assert.equal(next.cap,cap);
+    for(const payload of [request,{quoteId:next.id,lineIds:next.lines.map(l=>l.id),entry:'desk'}]){
+      assert.equal((await post(revision,'submitBatch',payload)).statusCode,409);
+    }
+    const after=await read();
+    assert.deepEqual(after.state.jobs??[],[]);
+    assert.deepEqual(after.state.testDispatches??[],[]);
+    assert.deepEqual(after.state.testLedger??[],[]);
+    assert.equal(after.generation.balance,100);
+  });
+}
