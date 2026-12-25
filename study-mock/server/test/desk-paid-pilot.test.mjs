@@ -292,7 +292,10 @@ test('0.4.18 含字报价绑定逐项原文，拒绝隐私、隐藏字段和改�
   assert.equal((await approve()).statusCode,409);
   assert.equal((await approve({kind:'all',words:{title:'改字'}})).statusCode,409);
   assert.deepEqual(await claim(),{});
-  for (let i=0;i<2;i++) assert.equal((await approve(pictureText)).statusCode,200);
+  assert.equal((await approve({...pictureText,extra:true})).statusCode,409);
+  const reversed = {words:{date:pictureText.words.date,title:pictureText.words.title},kind:'all'};
+  assert.equal((await approve(reversed)).statusCode,200);
+  assert.equal((await approve(pictureText)).statusCode,200);
   assert.equal((await claim()).id,q.id);
   assert.deepEqual(await claim(),{});
 });
@@ -325,7 +328,7 @@ test('三稿三账单整库迁移后，逐稿认证回读、原文下载和跨�
       insert.run(task.id,id,JSON.stringify(task),'合成记录',receipt,Buffer.from('结果-'+id));
     }
   } finally { db.close(); }
-  async function readAll(server) {
+  async function readAll(server, firstRevision = 2) {
     const docs = [];
     for (const {id,url} of projects) {
       const response = await f.signed(url,undefined,server);
@@ -338,7 +341,7 @@ test('三稿三账单整库迁移后，逐稿认证回读、原文下载和跨�
       assert.equal(projectId,id);
       assert.equal(access.role,'owner');
       assert.equal(access.actorId,tenant);
-      assert.equal(revision,2);
+      assert.equal(revision,id===f.projectId ? firstRevision : 2);
       assert.ok(updatedAt>0);
       assert.equal(paid.history.length,1);
       assert.equal(paid.history[0].id,'job-'+id);
@@ -369,21 +372,40 @@ test('三稿三账单整库迁移后，逐稿认证回读、原文下载和跨�
   let current;
   try { current = await readAll(next); }
   finally { await next.close(); }
-  const verify = (reads) => spawnSync('python3',['-B','-c',`
+  const restored = join(f.dir,'restored.sqlite');
+  const verify = (reads, rollback=false, before=previous, paths=[f.source,f.target]) => spawnSync('python3',['-B','-c',`
 import json, sys
 from pathlib import Path
-from exp12_recovery import verify_stopped_migration
+from exp12_recovery import recover_t04, verify_stopped_migration
 try:
-    verify_stopped_migration(Path(sys.argv[1]), Path(sys.argv[2]), **json.load(sys.stdin))
+    args = list(map(Path, sys.argv[1:]))
+    check = recover_t04 if len(args) == 3 else verify_stopped_migration
+    check(*args, **json.load(sys.stdin))
 except ValueError:
     sys.exit(1)
-`, f.source, f.target], {
+`, ...paths, ...(rollback ? [restored] : [])], {
     cwd:fileURLToPath(new URL('../../../deploy/cloud/',import.meta.url)),
-    input:JSON.stringify({tenant,previous,current:reads}), encoding:'utf8',
+    input:JSON.stringify({tenant,previous:before,current:reads}), encoding:'utf8',
   });
   const checked = verify(current);
   assert.equal(checked.status,0,checked.stderr);
+  function reject(result, message) {
+    assert.equal(result.status,1,message);
+    assert.equal(result.stderr,'');
+    assert.equal(existsSync(restored),false);
+  }
+  const job = rows => rows[0].desk.paid.history[0];
   for (const mutate of [
+    rows => rows[0].project.name='changed',
+    rows => job(rows).item='other',
+    rows => job(rows).version++,
+    rows => job(rows).version=true,
+    rows => job(rows).mode='base',
+    rows => job(rows).id='wrong',
+    rows => delete rows[1].desk.paid.history,
+    rows => delete rows[0].downloads,
+    rows => rows[2].desk.paid.history.push({...job(rows)}),
+    ...['item','version','mode','sent','created','actual','result'].map(field => rows => delete job(rows)[field]),
     rows => rows.pop(),
     rows => rows[0].project.tenantId='t_bbbbbbbbbbbbbbbb',
     rows => rows[0].desk.access.role='viewer',
@@ -395,9 +417,45 @@ except ValueError:
   ]) {
     const bad = structuredClone(current);
     mutate(bad);
-    const rejected = verify(bad);
-    assert.equal(rejected.status,1,String(mutate));
-    assert.equal(rejected.stderr,'');
+    reject(verify(bad),String(mutate));
+    reject(verify(bad,true),String(mutate));
   }
+
+  // 两侧同时少一笔，即使两次读取也都少同一笔，仍不得发布文件。
+  const missing = [f.source,f.target].map((input,i) => {
+    const path = join(f.dir,'incomplete-'+i+'.sqlite');
+    writeFileSync(path,readFileSync(input),{flag:'wx'});
+    const db = new DatabaseSync(path);
+    try { db.prepare('DELETE FROM desk_paid WHERE id=?').run(job(current).id); }
+    finally { db.close(); }
+    return path;
+  });
+  const omit = records => {
+    const clone = structuredClone(records);
+    clone[0].desk.paid.history = [];
+    clone[0].downloads = {};
+    return clone;
+  };
+  reject(verify(omit(current),true,omit(previous),missing),'two settlements');
+  const editing = f.buildApp(f.deps);
+  let latest;
+  try {
+    const saved = await f.signed(f.url,{revision:2,command:'saveDraft',payload:{
+      itemId:f.item,version:1,design:{title:'切换后保存',background:null},
+    }},editing);
+    assert.equal(saved.statusCode,200);
+    latest = await readAll(editing,3);
+  } finally { await editing.close(); }
+  const afterEdit = readFileSync(f.target);
+  reject(verify(current,true),'stale latest evidence');
+  reject(verify(latest),'edited version during migration');
+  const rollback = verify(latest,true);
+  assert.equal(rollback.status,0,rollback.stderr);
+  delete env.YX_DESK_TENANT_MODE;
+  env.YX_DESK_DB = restored;
+  const recovered = f.buildApp(f.deps);
+  try { assert.deepEqual(await readAll(recovered,3),latest); }
+  finally { await recovered.close(); }
   assert.deepEqual(readFileSync(f.source),original);
+  assert.deepEqual(readFileSync(f.target),afterEdit);
 });

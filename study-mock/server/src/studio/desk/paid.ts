@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from 'node:util';
 import {permitsLettering,pictureKeys,pictureLabels,wordsFrom,validWords,type PictureText} from './pictureText.ts';
 import {textRisks} from './privacy.ts';
 import {approveItem,consumeItem,type Batch,type ApprovalInput} from './desk-approval.ts';
@@ -199,7 +200,8 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
       if(!['quoted','queued'].includes(task.status))deny('已派单，不能取消，请核对结果');
       task.status='cancelled';save(task);return;
     }
-    if(JSON.stringify(task.pictureText)!==JSON.stringify(payload.pictureText))deny('请重新核对本次入画文字');
+    if((payload.pictureText!==undefined&&!validWords(payload.pictureText))||
+       !isDeepStrictEqual(task.pictureText,payload.pictureText))deny('请重新核对本次入画文字');
     if(payload.topic!==undefined&&payload.topic!==topic)deny('设计要求已变化，请取消原报价后重新核价');
     if(cmd!=='paidConfirm'||payload.cap!==task.cap||payload.model!==task.model||payload.version!==task.version||
        payload.item!==task.item||payload.consent!==true||payload.privacyChecked!==true)deny('请逐项确认版本、发送内容与费用上限');

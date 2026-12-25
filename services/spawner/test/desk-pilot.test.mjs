@@ -136,6 +136,7 @@ for (const version of ["0.4.12", "0.4.17", "0.4.18"]) test(`desktop ${version} s
   assert.deepEqual(scoped.plugins[0], { name, version, url: config.platform.internalBaseUrl + pilotPath });
   assert.deepEqual(scoped.plugins[1], globalCatalog.plugins[1]);
   assert.deepEqual(await (await get(catalogPath, reader)).json(), globalCatalog);
+  assert.equal((await get(pilotPath, reader)).status, 404);
   assert.equal((await get(pilotPath, common)).status, 404);
   assert.equal((await get(pilotPath, "unknown")).status, 404);
   assert.equal((await get(globalPath)).status, 404);
