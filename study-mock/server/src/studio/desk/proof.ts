@@ -134,7 +134,9 @@ export function proof(ctx:Source, item:DeskItem, v=current(item), print?:PrintIn
     }
   }
   if (design.background) {
-    add('unknown','image-text','background','请人工核对底图内文字、日期、叠字对比度及禁出信息');
+    add('unknown','image-text','background',design.pictureText?
+      '请对照原文，逐字核实图片中的汉字、日期、裁切和是否多字。系统未识别图片中的文字。':
+      '请人工核对底图内文字、日期、叠字对比度及禁出信息');
     const asset = ctx.assets.find(a=>a.id===design.background?.id && a.version===design.background.version &&
       a.ownerId===design.background.ownerId);
     const material = MATERIAL_BY_ID.get(item.materialId);
@@ -144,9 +146,9 @@ export function proof(ctx:Source, item:DeskItem, v=current(item), print?:PrintIn
       const frame=frameFor(item,design);
       const plan=frame && placement(item,design.fit,frame);
       const original=originalFrame(item,design) ?? asset;
-      const ppi = plan?.ppi ?? Math.min(original.width/size.w,original.height/size.h)*(size.unit==='cm'?2.54:25.4);
+      const ppi = plan?.ppi ?? (design.pictureText?Math.max:Math.min)(original.width/size.w,original.height/size.h)*(size.unit==='cm'?2.54:25.4);
       if (ppi<material.minPpi) add('advice','resolution','background',
-        (plan?.split?'两端插画约 ':'铺满后约 ')+Math.floor(ppi)+' PPI，建议换用至少 '+material.minPpi+' PPI 的底图，制版需另检');
+        (design.pictureText?'完整放置后约 ':plan?.split?'两端插画约 ':'铺满后约 ')+Math.floor(ppi)+' PPI，建议换用至少 '+material.minPpi+' PPI 的底图，制版需另检');
       const spec = item.materialId==='banner' && bannerSpec(item.sizeIndex);
       if (spec && plan?.split && design.fit!=='inset' && ppi>=75 && frame && (frame.w<spec.trimW || frame.h<spec.trimH))
         add('advice','full-size','background','大幅排法仍需 '+spec.trimW+' × '+spec.trimH+' 像素的画面，可改选两端小幅插画');

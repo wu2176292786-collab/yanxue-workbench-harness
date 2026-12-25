@@ -1,3 +1,4 @@
+import { printed } from './pictureText.ts';
 import { HttpError } from '../../errors.ts';
 import { appendVersion, assertEditable, current, getItem, items, readDesign, type DeskItem } from './items.ts';
 import { activityLine, projectFacts, usesFact, type Facts } from './factBindings.ts';
@@ -14,7 +15,7 @@ export function changesFor(ctx:Source,item:DeskItem) {
   const latest = projectFacts(ctx.brief);
   return (Object.keys(latest) as (keyof Facts)[]).flatMap(key=>{
     if (!usesFact(item,v.design,key) || old[key]===latest[key]) return [];
-    const layer = key==='activityDate' ? 'date' : key==='headcount' ? 'quantity' : 'activity';
+    const layer:'date'|'quantity'|'activity' = key==='activityDate' ? 'date' : key==='headcount' ? 'quantity' : 'activity';
     const value = layer==='quantity' ? String(item.quantity) : v.design[layer]!;
     const before = layer==='activity' ? activityLine(old) : old[key];
     const after = layer==='activity' ? activityLine(latest) : latest[key];
@@ -49,6 +50,9 @@ export const factCommands: DeskCommands = {
       throw new HttpError(409,'manual_edit','当前件有手改，请逐件确认是否替换');
     if (action==='keep' && !manual) throw new HttpError(409,'no_manual_edit','当前件没有手改');
     const design={...current(item).design};
+    if (changes.some(c=>!(c.conflict && action==='keep') && c.layer!=='quantity' &&
+        printed(design,c.layer) && c.after!==c.value))
+      throw new HttpError(409,'image_words_fixed','日期或活动名已画入图片。请先改用无字底图并保存，再同步资料。');
     for (const c of changes) {
       if (c.conflict && action==='keep') continue;
       if (c.layer==='quantity') {

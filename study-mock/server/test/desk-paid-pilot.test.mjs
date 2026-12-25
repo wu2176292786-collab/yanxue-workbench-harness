@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { pilot } from './desk-pilot-fixture.mjs';
@@ -44,7 +44,7 @@ async function fixture(t) {
     assert.equal(options.headers.authorization, 'Bearer ' + billing);
     const {id} = JSON.parse(options.body);
     return Response.json(id ? {receipt:'fixture-' + id, charge:0.0144, input:1000, output:50}
-      : {available:50, rates:{'MiniMax-M3.1-Flash':[12,48]}});
+      : {available:50, rates:{'MiniMax-M3.1-Flash':[12,48],'gpt-image-2.6-flare':[10]}});
   });
   const f = await pilot(t);
   const source = env.YX_DESK_DB, target = join(f.dir,'tenant.sqlite');
@@ -266,4 +266,196 @@ test('重复的派单、嵌套金额或复核回执字段均使迁移中止，�
     .run(id,Date.now(),'{"status":"closed","cost":{"receipt":"other","receipt":"r1","charge":0.0144}}');
   assert.equal(f.migrate().status,1);
   assert.equal(existsSync(f.target),false);
+});
+
+
+test('0.4.18 含字报价绑定逐项原文，拒绝隐私、隐藏字段和改字，确认重试最多领取一次', async t => {
+  const f = await fixture(t);
+  const quote = pictureText => f.post(2,'paidQuote',{item:f.item,version:1,mode:'base',topic:'海河晨光',pictureText});
+  for (const words of [{title:'学生',subtitle:'姓名：小春'}, {title:'13',body:'9123',activity:'45678'},
+    {title:'海河',body:'内部成本 23'}, {title:'海河',extra:'未展示'}, {title:'海河',date:'139-1234-5678'},
+    {title:'海河',body:'长'.repeat(149)}, {title:[]}, {subtitle:'无标题'}]) {
+    assert.equal((await quote({kind:'all',words})).statusCode,400);
+  }
+  assert.equal((await quote({kind:'heading',words:{title:'海河',body:'隐藏'}})).statusCode,400);
+  assert.equal((await f.get()).json().paid.history.length,0);
+  const pictureText = {kind:'all',words:{title:'沿着海河读天津',date:'2027-04-16'}};
+  const doc = (await quote(pictureText)).json();
+  assert.equal(doc.paid.lettering,true);
+  const q = doc.paid.history[0];
+  assert.deepEqual(q.pictureText,pictureText);
+  for (const word of Object.values(pictureText.words)) assert.equal(q.prompt.split(word).length,2);
+  const approve = words => f.post(2,'paidConfirm',{item:f.item,version:1,id:q.id,model:q.model,cap:q.cap,
+    privacyChecked:true,consent:true,pictureText:words});
+  const claim = async () => (await service(f.app,f.A,'claim',worker)).json();
+  assert.deepEqual(await claim(),{});
+  assert.equal((await approve()).statusCode,409);
+  assert.equal((await approve({kind:'all',words:{title:'改字'}})).statusCode,409);
+  assert.deepEqual(await claim(),{});
+  assert.equal((await approve({...pictureText,extra:true})).statusCode,409);
+  const reversed = {words:{date:pictureText.words.date,title:pictureText.words.title},kind:'all'};
+  assert.equal((await approve(reversed)).statusCode,200);
+  assert.equal((await approve(pictureText)).statusCode,200);
+  assert.equal((await claim()).id,q.id);
+  assert.deepEqual(await claim(),{});
+});
+
+test('三稿三账单整库迁移后，逐稿认证回读、原文下载和跨租户拒绝', async t => {
+  const f = await fixture(t);
+  const tenant = env.YX_DESK_PILOT_TENANT;
+  const projects = [{id:f.projectId,url:f.url,item:f.item}];
+  for (const name of ['第二份海报','第三份海报']) {
+    const created = await f.app.inject({method:'POST',url:'/api/projects',headers:f.A,payload:{name}});
+    assert.equal(created.statusCode,201);
+    const id = created.json().project.projectId;
+    const url = '/api/projects/'+id+'/studio/desk';
+    const result = await f.signed(url,{command:'createItem',revision:0,payload:{materialId:'poster'}});
+    const item = result.json().state.items[0].id;
+    const saved = await f.signed(url,{command:'saveDraft',revision:1,
+      payload:{itemId:item,version:0,design:{title:name,background:null}}});
+    assert.equal(saved.statusCode,200);
+    projects.push({id,url,item});
+  }
+  await f.app.close();
+  // Insert completed synthetic history only into the closed fixture. No dispatch.
+  const db = new DatabaseSync(f.source);
+  try {
+    const insert = db.prepare('INSERT INTO desk_paid(id,project,task,topic,receipt,output) VALUES(?,?,?,?,?,?)');
+    for (const {id,item} of projects) {
+      const receipt = 'receipt-'+id;
+      const task = {id:'job-'+id,project:id,item,version:1,status:'ready',mode:'text',approvedBy:tenant,
+        created:100,sent:120,actual:0.0144,receipt,evidence:{receipt,charge:0.0144},result:'result-'+id};
+      insert.run(task.id,id,JSON.stringify(task),'合成记录',receipt,Buffer.from('结果-'+id));
+    }
+  } finally { db.close(); }
+  async function readAll(server, firstRevision = 2) {
+    const docs = [];
+    for (const {id,url} of projects) {
+      const response = await f.signed(url,undefined,server);
+      assert.equal(response.statusCode,200);
+      const desk = response.json();
+      const {projectId,access,revision,updatedAt,paid} = desk;
+      const owner = await server.inject({url:'/api/projects/'+id,headers:f.A});
+      assert.equal(owner.statusCode,200);
+      const {project} = owner.json();
+      assert.equal(projectId,id);
+      assert.equal(access.role,'owner');
+      assert.equal(access.actorId,tenant);
+      assert.equal(revision,id===f.projectId ? firstRevision : 2);
+      assert.ok(updatedAt>0);
+      assert.equal(paid.history.length,1);
+      assert.equal(paid.history[0].id,'job-'+id);
+      const result = url+'/results/'+paid.history[0].result;
+      const download = await f.signed(result,undefined,server);
+      assert.equal(download.statusCode,200);
+      assert.equal(download.body,'结果-'+id);
+      const downloads = {[paid.history[0].result]:createHash('sha256').update(download.rawPayload).digest('hex')};
+      for (const path of [url,result]) {
+        const denied = await server.inject(f.request(path,undefined,'t_bbbbbbbbbbbbbbbb'));
+        assert.equal(denied.statusCode,404);
+      }
+      docs.push({project,desk,downloads});
+    }
+    return docs;
+  }
+  const old = f.open();
+  const previous = await readAll(old);
+  await old.close();
+  const original = readFileSync(f.source);
+  const migrated = f.migrate();
+  assert.equal(migrated.status,0,migrated.stderr);
+  const {count,paid,reviews} = JSON.parse(migrated.stdout);
+  assert.deepEqual([count,paid,reviews],[3,3,0]);
+  env.YX_DESK_DB = f.target;
+  env.YX_DESK_TENANT_MODE = 'pilot';
+  const next = f.buildApp(f.deps);
+  let current;
+  try { current = await readAll(next); }
+  finally { await next.close(); }
+  const restored = join(f.dir,'restored.sqlite');
+  const verify = (reads, rollback=false, before=previous, paths=[f.source,f.target]) => spawnSync('python3',['-B','-c',`
+import json, sys
+from pathlib import Path
+from exp12_recovery import recover_t04, verify_stopped_migration
+try:
+    args = list(map(Path, sys.argv[1:]))
+    check = recover_t04 if len(args) == 3 else verify_stopped_migration
+    check(*args, **json.load(sys.stdin))
+except ValueError:
+    sys.exit(1)
+`, ...paths, ...(rollback ? [restored] : [])], {
+    cwd:fileURLToPath(new URL('../../../deploy/cloud/',import.meta.url)),
+    input:JSON.stringify({tenant,previous:before,current:reads}), encoding:'utf8',
+  });
+  const checked = verify(current);
+  assert.equal(checked.status,0,checked.stderr);
+  function reject(result, message) {
+    assert.equal(result.status,1,message);
+    assert.equal(result.stderr,'');
+    assert.equal(existsSync(restored),false);
+  }
+  const job = rows => rows[0].desk.paid.history[0];
+  for (const mutate of [
+    rows => rows[0].project.name='changed',
+    rows => job(rows).item='other',
+    rows => job(rows).version++,
+    rows => job(rows).version=true,
+    rows => job(rows).mode='base',
+    rows => job(rows).id='wrong',
+    rows => delete rows[1].desk.paid.history,
+    rows => delete rows[0].downloads,
+    rows => rows[2].desk.paid.history.push({...job(rows)}),
+    ...['item','version','mode','sent','created','actual','result'].map(field => rows => delete job(rows)[field]),
+    rows => rows.pop(),
+    rows => rows[0].project.tenantId='t_bbbbbbbbbbbbbbbb',
+    rows => rows[0].desk.access.role='viewer',
+    rows => rows[2].desk.revision++,
+    rows => rows[1].desk.state={},
+    rows => rows[1].desk.paid.history[0].actual++,
+    rows => rows[1].downloads=rows[2].downloads,
+    rows => rows[2].downloads[rows[2].desk.paid.history[0].result]='0'.repeat(64),
+  ]) {
+    const bad = structuredClone(current);
+    mutate(bad);
+    reject(verify(bad),String(mutate));
+    reject(verify(bad,true),String(mutate));
+  }
+
+  // 两侧同时少一笔，即使两次读取也都少同一笔，仍不得发布文件。
+  const missing = [f.source,f.target].map((input,i) => {
+    const path = join(f.dir,'incomplete-'+i+'.sqlite');
+    writeFileSync(path,readFileSync(input),{flag:'wx'});
+    const db = new DatabaseSync(path);
+    try { db.prepare('DELETE FROM desk_paid WHERE id=?').run(job(current).id); }
+    finally { db.close(); }
+    return path;
+  });
+  const omit = records => {
+    const clone = structuredClone(records);
+    clone[0].desk.paid.history = [];
+    clone[0].downloads = {};
+    return clone;
+  };
+  reject(verify(omit(current),true,omit(previous),missing),'two settlements');
+  const editing = f.buildApp(f.deps);
+  let latest;
+  try {
+    const saved = await f.signed(f.url,{revision:2,command:'saveDraft',payload:{
+      itemId:f.item,version:1,design:{title:'切换后保存',background:null},
+    }},editing);
+    assert.equal(saved.statusCode,200);
+    latest = await readAll(editing,3);
+  } finally { await editing.close(); }
+  const afterEdit = readFileSync(f.target);
+  reject(verify(current,true),'stale latest evidence');
+  reject(verify(latest),'edited version during migration');
+  const rollback = verify(latest,true);
+  assert.equal(rollback.status,0,rollback.stderr);
+  delete env.YX_DESK_TENANT_MODE;
+  env.YX_DESK_DB = restored;
+  const recovered = f.buildApp(f.deps);
+  try { assert.deepEqual(await readAll(recovered,3),latest); }
+  finally { await recovered.close(); }
+  assert.deepEqual(readFileSync(f.source),original);
+  assert.deepEqual(readFileSync(f.target),afterEdit);
 });

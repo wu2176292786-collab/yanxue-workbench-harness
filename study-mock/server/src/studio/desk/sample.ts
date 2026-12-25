@@ -76,7 +76,8 @@ async function inlineImage(file:string) {
   }
 }
 
-export async function artworkSvg(source:DeliverySource, item:DeskItem) {
+const reviewStrip = 48;
+export async function artworkSvg(source:DeliverySource, item:DeskItem, reserveReviewStrip=false) {
   const {design} = current(item);
   assertAssets(source.ctx,design);
   const urls = new Map<AssetRef,string>();
@@ -84,8 +85,15 @@ export async function artworkSvg(source:DeliverySource, item:DeskItem) {
     if (ref) urls.set(ref,await inlineImage(source.file(ref)));
   }
   const {width,height,root} = artwork(item,design,ref=>urls.get(ref)!);
+  // 图中的中文字没有可供避让的坐标。只在审稿预览中预留提示栏，保持比例，不裁切，不改送印数据。
+  let content=xml(root);
+  if (reserveReviewStrip) {
+    const scale=(height-reviewStrip)/height;
+    content='<rect width="100%" height="100%" fill="#f1f4f4"/><g transform="translate('+
+      (width*(1-scale)/2)+' '+reviewStrip+') scale('+scale+')">'+content+'</g>';
+  }
   return '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="'+width+
-    '" height="'+height+'" viewBox="0 0 '+width+' '+height+'">'+xml(root)+'</svg>';
+    '" height="'+height+'" viewBox="0 0 '+width+' '+height+'">'+content+'</svg>';
 }
 
 export function artworkFont() {
@@ -97,7 +105,8 @@ export function artworkFont() {
 }
 
 export async function samplePng(source:DeliverySource, item:DeskItem) {
-  const svg = await artworkSvg(source,item);
+  const lettered = !!current(item).design.pictureText;
+  const svg = await artworkSvg(source,item,lettered);
   const mark = '仅供审稿 · 禁止送印　'+item.name+' #'+String(item.number).padStart(3,'0')+'　V'+current(item).version;
   const banner = item.materialId==='banner';
   // 只输出受控的类别，校稿说明可能引用尚未上稿的简报、来源和内部批注。
@@ -109,7 +118,12 @@ export async function samplePng(source:DeliverySource, item:DeskItem) {
     .sort((a,b)=>Number(b.level==='error')-Number(a.level==='error'))
     .map(i=>labels[i.code] ?? (i.required?'简报待核实':'排版待核实')))];
   const hint = warnings.length ? '警示 · '+warnings.slice(0,3).join('、')+(warnings.length>3?'等':'') : '请人工核对文字和版面';
-  const stamp = '<g transform="translate(16 10) scale('+(banner?2.3:1)+')" text-anchor="middle" '+
+  const stamp = lettered ?
+    '<g font-family="Source Han Sans CN, PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="700">'+
+    '<rect width="100%" height="'+reviewStrip+'" fill="#10254b"/>'+
+    '<text x="18" y="31" fill="#fff">'+escape(mark)+'</text>'+
+    '<text x="98%" y="31" text-anchor="end" fill="#ffda7d">'+escape(hint)+'</text></g>' :
+    '<g transform="translate(16 10) scale('+(banner?2.3:1)+')" text-anchor="middle" '+
     'font-family="Source Han Sans CN, PingFang SC, Microsoft YaHei, sans-serif" font-size="26" font-weight="700">'+
     '<rect width="740" height="76" rx="8" fill="#10254b" opacity=".96"/>'+
     '<text x="370" y="31" fill="#fff">'+escape(mark)+'</text>'+

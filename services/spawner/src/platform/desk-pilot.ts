@@ -18,7 +18,7 @@ export interface DeskPilot {
   instance: string;
   sha: string;
   token: string;
-  version: typeof version | typeof legacyVersion;
+  version: typeof version | "0.4.18" | typeof legacyVersion;
   paid?: {
     worker: string;
     billing: string;
@@ -51,7 +51,10 @@ export function readPilot(env: ConfigEnv, pin: InstanceConfig["canary"], common:
   if (keys.some(k => !/^[a-f0-9]{64}$/.test(k) || [token, common, sha, gatewayHash].includes(k)) ||
       new Set(keys).size !== keys.length || (gatewayHash !== null && !/^[a-f0-9]{64}$/.test(gatewayHash)) ||
       !/^https?:\/\/[\w.-]+(:\d+)?$/.test(reviewUrl) || reviewUrl !== base) return null;
-  return { ...pilot, version, paid: { worker, billing, review, reviewUrl, gatewayHash } };
+  // Only the cutover overlay supplies an explicit, inventory-checked version.
+  const selected = env.YX_DESK_PILOT_VERSION ?? version;
+  if (selected !== version && selected !== "0.4.18") return null;
+  return { ...pilot, version: selected, paid: { worker, billing, review, reviewUrl, gatewayHash } };
 }
 
 export function scopedToken(header: string | undefined, pilot: DeskPilot) {
@@ -71,7 +74,7 @@ export async function bound(pool: Pool, pilot: DeskPilot, staging = false) {
 }
 
 export function reserved(info: { packageName: string; version: string }) {
-  return info.packageName === name && /^0\.4\.1[2-7]$/.test(info.version);
+  return info.packageName === name && /^0\.4\.1[2-8]$/.test(info.version);
 }
 
 function pathFor(config: SpawnerConfig, pilot: DeskPilot) {
@@ -108,6 +111,9 @@ export function downloadPath(pilot: DeskPilot) {
   return "/internal/desk-pilot/" + pilot.sha + ".tgz";
 }
 
+// Verify a pre-existing package once per digest, not on every catalog poll.
+let inspected: { sha: string; version: string } | undefined;
+
 export function candidate(config: SpawnerConfig, pilot: DeskPilot, source: PlatformCatalog) {
   const rows = source.plugins.filter(plugin => plugin.name === name);
   if (rows.length !== 1 || rows[0]?.version !== previous) return null;
@@ -119,6 +125,12 @@ export function candidate(config: SpawnerConfig, pilot: DeskPilot, source: Platf
     throw e;
   }
   if (digest(bytes) !== pilot.sha) return null;
+  if (inspected?.sha !== pilot.sha) {
+    const info = inspectPluginTarball(bytes);
+    if (!reserved(info)) return null;
+    inspected = { sha: pilot.sha, version: info.version };
+  }
+  if (inspected.version !== pilot.version) return null;
   const path = downloadPath(pilot);
   const url = config.platform.internalBaseUrl + path;
   const plugins = source.plugins.map(row => row.name === name ? { ...row, version: pilot.version, url } : row);

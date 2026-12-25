@@ -8,7 +8,8 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from exp12_recovery import recover_pilot
+from exp12_recovery import recover_pilot, recover_t04
+from hashlib import sha256
 
 
 class Recovery(unittest.TestCase):
@@ -34,20 +35,22 @@ class Recovery(unittest.TestCase):
         recover_pilot(self.before, self.after, self.out, self.tenant,
                       self.receipt(self.first), self.receipt(self.last))
 
-    def migrate_pair(self):
+    def migrate_projects(self, extra=()):
         self.after.unlink()
         self.add_paid_history(source_only=True)
         other = ("p_B", 1, 210, '{"layout":"list","items":[]}')
-        self.owners = [dict(projectId=row[0], tenantId=self.tenant) for row in (self.first, other)]
+        projects = (self.first, other, *extra)
+        self.owners = [dict(projectId=row[0], tenantId=self.tenant) for row in projects]
         self.prev = [dict(self.receipt(row), access=dict(actorId=self.tenant, role="owner"))
-                     for row in (self.first, other)]
-        self.saved = [self.prev[1], dict(self.receipt(self.last), access=self.prev[0]["access"])]
+                     for row in projects]
+        self.saved = [*self.prev[1:], dict(self.receipt(self.last), access=self.prev[0]["access"])]
         root = self.before.parent
         with closing(sqlite3.connect(self.before)) as db, db:
-            db.execute("INSERT INTO desks VALUES(?,?,?,?)", other)
-            for i, project in enumerate((other[0], self.project), 2):
+            db.executemany("INSERT INTO desks VALUES(?,?,?,?)", projects[1:])
+            for i, project in enumerate((other[0], projects[-1][0] if extra else self.project), 2):
                 cost = dict(receipt=f"fixture-{i}", charge=0.0144)
                 task = dict(id=f"job-{i}", project=project, status="ready", approvedBy=self.tenant,
+                            created=90, item=f"item-{i}", version=1, mode="text",
                             sent=120, result=f"result-{i}", receipt=cost["receipt"], evidence=cost, actual=0.0144)
                 db.execute("INSERT INTO desk_paid VALUES(?,?,?,'海河',?,NULL,?)",
                            (task["id"], project, json.dumps(task), task["receipt"], f"text-{i}".encode()))
@@ -60,19 +63,19 @@ class Recovery(unittest.TestCase):
                                          PATH=os.environ["PATH"]))
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
-        self.assertEqual((report["count"], report["paid"], report["reviews"]), (2, 3, 0))
+        self.assertEqual((report["count"], report["paid"], report["reviews"]), (len(projects), 3, 0))
         with closing(sqlite3.connect(self.after)) as db, db:
             db.execute("UPDATE desks SET revision=?,updatedAt=?,state=? WHERE project=?",
                        (*self.last[1:], self.tenant + ":" + self.project))
         return other
 
-    def restore_pair(self):
+    def restore_projects(self):
         recover_pilot(self.before, self.after, self.out, self.tenant, self.prev, self.saved, owners=self.owners)
 
     def test_two_project_migration_and_first_edit_preserve_each_result_in_original_order(self):
-        other = self.migrate_pair()
+        other = self.migrate_projects()
         sources = (self.before.read_bytes(), self.after.read_bytes())
-        self.restore_pair()
+        self.restore_projects()
         with closing(sqlite3.connect(self.out)) as db:
             self.assertEqual(db.execute("SELECT * FROM desks ORDER BY rowid").fetchall(), [self.last, other])
             self.assertEqual(db.execute("SELECT rowid,* FROM desk_paid ORDER BY rowid").fetchall(), self.paid)
@@ -80,20 +83,71 @@ class Recovery(unittest.TestCase):
         self.assertEqual(sources, (self.before.read_bytes(), self.after.read_bytes()))
         self.assertEqual(self.out.stat().st_mode & 0o777, 0o600)
 
+    def test_three_project_cutover_requires_each_owner_and_both_sets_of_receipts(self):
+        third = ("p_C", 2, 260, '{"layout":"grid","items":[]}')
+        other = self.migrate_projects(extra=(third,))
+        before = self.before.read_bytes(), self.after.read_bytes()
+        def reads(records):
+            proof = {}
+            for i, project in enumerate((self.project, other[0], third[0]), 1):
+                result = "file" if i == 1 else f"result-{i}"
+                output = b"image" if i == 1 else f"text-{i}".encode()
+                task = dict(id="job" if i == 1 else f"job-{i}", item=f"item-{i}", version=1,
+                            status="ready", mode="base" if i == 1 else "text", result=result,
+                            created=90, sent=100 if i == 1 else 120, actual=10 if i == 1 else 0.0144)
+                owner = dict(projectId=project, tenantId=self.tenant, status="active", name=f"稿件{i}",
+                             userId=None, workspaceId=None)
+                proof[project] = dict(project=owner, downloads={result: sha256(output).hexdigest()},
+                                      desk=dict(next(r for r in records if r["projectId"] == project),
+                                                paid=dict(history=[task])))
+            return list(proof.values())
+
+        previous, current = reads(self.prev), reads(self.saved)
+        def restore():
+            recover_t04(self.before, self.after, self.out, self.tenant, previous, current)
+
+        with self.assertRaisesRegex(ValueError, "recover_t04"):
+            self.restore_projects()
+        for group in (previous, current):
+            for record in group:
+                for obj, field in [(record, "project"), (record, "desk"), (record, "downloads"),
+                                   (record["desk"]["paid"], "history")]:
+                    value = obj.pop(field)
+                    with self.assertRaises(ValueError):
+                        restore()
+                    obj[field] = value
+                    self.assertFalse(self.out.exists())
+        current.reverse()
+        restore()
+        with closing(sqlite3.connect(self.out)) as db:
+            self.assertEqual(db.execute("SELECT * FROM desks ORDER BY rowid").fetchall(),
+                             [self.last, other, third])
+            self.assertEqual(db.execute("SELECT rowid,* FROM desk_paid ORDER BY rowid").fetchall(), self.paid)
+        self.assertEqual(before, (self.before.read_bytes(), self.after.read_bytes()))
+
+    def test_three_desk_legacy_entry_cannot_bypass_payment_proof(self):
+        self.migrate_projects(extra=(("p_C", 2, 260, '{"layout":"grid","items":[]}'),))
+        for path in (self.before, self.after):
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("DELETE FROM desk_paid WHERE id='job-3'")
+        with self.assertRaises(ValueError):
+            self.restore_projects()
+        self.assertFalse(self.out.exists())
+
     def test_two_independent_edits_and_later_revisions_survive(self):
-        self.migrate_pair()
+        self.migrate_projects()
         second = ("p_B", 3, 400, '{"layout":"grid","items":[{"versions":[1,2]}]}')
         with closing(sqlite3.connect(self.after)) as db, db:
             db.execute("UPDATE desks SET revision=?,updatedAt=?,state=? WHERE project=?",
                        (*second[1:], self.tenant + ":p_B"))
         self.saved[0] = dict(self.receipt(second), access=self.prev[1]["access"])
-        self.restore_pair()
+        self.restore_projects()
         with closing(sqlite3.connect(self.out)) as db:
             self.assertEqual(db.execute("SELECT * FROM desks ORDER BY rowid").fetchall(), [self.last, second])
             self.assertEqual(db.execute("SELECT rowid,* FROM desk_paid ORDER BY rowid").fetchall(), self.paid)
 
     def test_evidence_requires_all_projects_personal_owners_and_authenticated_readbacks(self):
-        self.migrate_pair()
+        self.migrate_projects()
         a, b = self.owners
         second, first = self.saved
         for owners, post in (
@@ -142,6 +196,7 @@ class Recovery(unittest.TestCase):
             """)
             cost = dict(receipt="fixture-1", charge=10)
             task = dict(id="job", project=self.project, status="ready", approvedBy=self.tenant,
+                        created=90, item="item-1", version=1, mode="base",
                         sent=100, result="file", receipt=cost["receipt"], evidence=cost, actual=10)
             db.execute("INSERT INTO desk_paid VALUES(?,?,?,'海河',?,NULL,?)",
                        ("job", key, json.dumps(task), cost["receipt"], b"image"))
@@ -176,7 +231,7 @@ class Recovery(unittest.TestCase):
                              [(raw, None)])
 
     def test_matching_readback_cannot_authorize_a_rewrite_without_new_version_and_time(self):
-        self.migrate_pair()
+        self.migrate_projects()
         for revision, updated_at in ((1, 211), (2, 210), (2, 209)):
             with self.subTest(revision=revision, updated_at=updated_at):
                 with closing(sqlite3.connect(self.after)) as db, db:
@@ -184,7 +239,7 @@ class Recovery(unittest.TestCase):
                                (revision, updated_at, self.tenant + ":p_B"))
                 self.saved[0] = dict(self.saved[0], revision=revision, updatedAt=updated_at, state={})
                 with self.assertRaises(ValueError):
-                    self.restore_pair()
+                    self.restore_projects()
                 self.assertFalse(self.out.exists())
 
     def test_identically_incomplete_or_mistyped_ledgers_are_not_evidence(self):

@@ -13,6 +13,7 @@ export interface LayerStyle {
   font: 'sans' | 'serif';
 }
 export interface Design {
+  pictureText?: import('./pictureText.ts').PictureText;
   coast?: 0|1|2;
   fit?: import('./framing.ts').Fit;
   palette?: [string,string,string];

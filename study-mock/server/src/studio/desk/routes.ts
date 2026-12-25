@@ -303,7 +303,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
           const item=items(basis.state).find(i=>i.id===request?.itemId && !i.removedAt);
           const index=assets.findIndex(a=>a.id===ref.id && a.ownerId===ref.ownerId && a.version===ref.version);
           const row=rows[index];
-          if (row && item && (item.materialId==='banner' || (item.materialId==='handbook' && design.fit!=='cover')) && !originalFrame(item,design)) {
+          if (row && item && (item.materialId==='banner' || (item.materialId==='handbook' && !design.pictureText && design.fit!=='cover')) && !originalFrame(item,design)) {
             const file=ctx.storage.localPath(assetFileUrl(row).slice('/api/files/'.length));
             if (file) {
               measured=await measureFrame(file).catch(()=>undefined);
