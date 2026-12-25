@@ -60,8 +60,10 @@ async function verify(dir, { manifest, images, network, volumes, containers }) {
           await check(403, "/volumes/create", "POST", { Name: g.volume });
           if (g.original) await check(allowed ? 200 : 404, "/containers/" + g.original + "/json");
           const mount = allowed && !g.original;
-          await check(mount ? 201 : 403, "/containers/create?name=yx-inst-" + g.instance, "POST",
-            create({ ...g, tenant: g.tenant ?? "unclaimed" }, config.allowedImages[0], network));
+          for (const image of config.allowedImages) {
+            await check(mount && image === g.image ? 201 : 403, "/containers/create?name=yx-inst-" + g.instance,
+              "POST", create({ ...g, tenant: g.tenant ?? "unclaimed" }, image, network));
+          }
           if (writes !== before + Number(mount)) throw Error();
         }
       } finally {

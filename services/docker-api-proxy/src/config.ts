@@ -110,6 +110,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ProxyConfig {
     try {
       if (owner === legacyOwner || images.some(image => !SHA256_ID.test(image))) throw Error();
       volumeGrants = readGrants(env.YX_PROXY_VOLUME_GRANTS_FILE, owner);
+      if (volumeGrants.some(g => !images.includes(g.image))) throw Error();
     } catch {
       throw new ProxyConfigError("历史数据卷授权清单不合法");
     }

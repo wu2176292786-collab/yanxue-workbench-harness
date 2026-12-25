@@ -74,15 +74,25 @@ class Classification(unittest.TestCase):
         row[0], row[7] = "ready", "disabled"
         self.assertEqual(self.classify(row), "binding_conflict")
 
-    def test_only_active_verified_users_receive_mount_rights(self):
+    @patch.object(audit, "docker", return_value="sha256:" + "a" * 64)
+    def test_only_active_verified_users_receive_mount_rights(self, docker):
         row = ["stopped", inst, "u", tenant, warm, None, True, "active", True]
         vol = {"CreatedAt": "2026-12-25T01:02:03Z", "Labels": None}
-        state = ({}, [row], {warm: vol}, {warm: []})
+        env = {"YX_INSTANCE_IMAGE":"yx-harness:original"}
+        state = (env, [row], {warm: vol}, {warm: []})
         manifest = audit.volume_grants(state, {warm: "adopted"})
         self.assertEqual(manifest["volumes"], [{
             "volume": warm, "instance": inst, "tenant": tenant, "mode": "use",
-            "created": vol["CreatedAt"], "original": None,
+            "created": vol["CreatedAt"], "original": None, "image": "sha256:" + "a" * 64,
         }])
+        pin = "sha256:" + "b" * 64
+        env.update(YX_INSTANCE_CANARY_USER_ID="u", YX_INSTANCE_CANARY_IMAGE_ID=pin,
+                   YX_DESK_PILOT_INSTANCE=inst, YX_DESK_PILOT_TENANT=tenant, YX_STUDENT_A5_PILOT_USER_ID="u")
+        self.assertEqual(audit.volume_grants(state, {warm:"adopted"})["volumes"][0]["image"], pin)
+        for key in ("YX_INSTANCE_CANARY_USER_ID","YX_DESK_PILOT_INSTANCE","YX_DESK_PILOT_TENANT",
+                    "YX_STUDENT_A5_PILOT_USER_ID", "YX_INSTANCE_CANARY_IMAGE_ID"):
+            with self.assertRaises(ValueError):
+                audit.volume_grants(({**env, key:"wrong"}, *state[1:]), {warm:"adopted"})
         row[7] = "disabled"
         self.assertEqual(audit.volume_grants(state, {warm: "adopted"})["volumes"][0]["mode"], "hold")
         with self.assertRaises(ValueError):

@@ -29,6 +29,8 @@ def snapshot(s, b, grants, users, running, default, version):
         raise ValueError("pilot grant")
     held = []
     for g in grants["volumes"]:
+        if g["image"] != (pin if g is assigned else default):
+            raise ValueError("image binding")
         if not g["original"]:
             continue
         if g["mode"] == "hold" and g["tenant"] is None:
@@ -99,6 +101,26 @@ def verify_packages(root, env, rows, pins):
     return package["version"]
 
 
+def data_mounts(mounts, root, kind):
+    parent, = [m for m in mounts if m["Destination"] == root]
+    if parent["Type"] != kind or parent["RW"] is not True:
+        raise ValueError("unexpected data mount")
+    result = []
+    for m in mounts:
+        target = m["Destination"]
+        if target != root and not target.startswith(root + "/"):
+            continue
+        if m["Type"] not in ("bind", "volume") or type(m["RW"]) is not bool:
+            raise ValueError("unexpected mount type")
+        source = m["Name"] if m["Type"] == "volume" else m["Source"]
+        if not source or (m["Type"] == "bind" and not os.path.isabs(source)):
+            raise ValueError("mount source")
+        result.append(dict(type=m["Type"], source=source, target=target, read_only=not m["RW"]))
+    if len(set(m["target"] for m in result)) != len(result):
+        raise ValueError("ambiguous data mount")
+    return sorted(result, key=lambda m: m["target"])
+
+
 def collect(host):
     state = host.inventory()
     classes, stats = host.classify(*state)
@@ -117,7 +139,11 @@ def collect(host):
         if g["original"] and g["mode"] == "use":
             c = json.loads(host.docker("inspect", g["original"]))[0]
             running[g["original"]] = c["Image"], host.environ(c)
-    directory, = [m["Source"] for m in scheduler["Mounts"] if m["Destination"] == s["YX_PLATFORM_DIR"]]
+    if s["YX_PLATFORM_DIR"] != "/etc/yx/agent-config" or b["YX_DATA_DIR"] != "/data":
+        raise ValueError("unexpected data directories")
+    mounts = dict(spawner=data_mounts(scheduler["Mounts"], s["YX_PLATFORM_DIR"], "bind"),
+                  backend=data_mounts(backend["Mounts"], "/data", "volume"))
+    directory = mounts["spawner"][0]["source"]
     query = """BEGIN READ ONLY;
       SELECT json_build_array(package_name,version,tarball_file,replaces_builtin)
       FROM platform_plugins WHERE enabled ORDER BY created_at; COMMIT;"""
@@ -132,6 +158,7 @@ def collect(host):
     for key, container in [("spawner", scheduler), ("backend", backend)]:
         ep = container["NetworkSettings"]["Networks"]["yx-tenant-net"]
         data[key] = dict(ipv4_address=ep["IPAddress"], mac_address=ep["MacAddress"])
+    data["mounts"] = mounts
     data["grantsDigest"] = digest(grants)
     # Compare existing settings without exporting their values. Secret inputs stay on the host.
     data["retained"] = {}

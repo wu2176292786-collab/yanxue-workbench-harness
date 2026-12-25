@@ -76,14 +76,27 @@ class CutoverEvidence(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check()
 
+    def test_inventory_binds_real_volume_name_and_writable_platform_path(self):
+        from exp12_inventory import data_mounts
+        platform = "/etc/yx/agent-config"
+        bind = dict(Type="bind", Source="/host/platform", Destination=platform, RW=True)
+        volume = dict(Type="volume", Name="original", Source="/host/docker/data", Destination="/data", RW=True)
+        self.assertEqual(data_mounts([bind], platform, "bind"), [
+            dict(type="bind", source="/host/platform", target=platform, read_only=False)])
+        self.assertEqual(data_mounts([volume], "/data", "volume"), [
+            dict(type="volume", source="original", target="/data", read_only=False)])
+        for mounts in ([], [volume, volume], [dict(volume, RW=False)], [dict(volume, Type="bind")]):
+            with self.assertRaises(ValueError):
+                data_mounts(mounts, "/data", "volume")
+
     def test_active_user_requires_original_image_pilot_identity_and_separate_catalog(self):
         from exp12_inventory import snapshot
         active = "inst_0123456789abcdef"
         held = "inst_0123456789abcdee"
         grants = {"owner": "yx-cloud", "volumes": [
-            dict(instance=active, tenant="tenant", mode="use", original="active"),
-            dict(instance=held, tenant=None, mode="hold", original="pool"),
-            dict(instance="retired", tenant=None, mode="hold", original=None),
+            dict(instance=active, image="canary", tenant="tenant", mode="use", original="active"),
+            dict(instance=held, image="default", tenant=None, mode="hold", original="pool"),
+            dict(instance="retired", image="default", tenant=None, mode="hold", original=None),
         ]}
         s = dict(YX_INSTANCE_CANARY_USER_ID="user", YX_INSTANCE_CANARY_IMAGE_ID="canary",
                  YX_STUDENT_A5_PILOT_USER_ID="user", YX_DESK_PILOT_TENANT="tenant",
@@ -106,6 +119,9 @@ class CutoverEvidence(unittest.TestCase):
                 snapshot(bad, *args[1:])
         with self.assertRaises(ValueError):
             snapshot(s, b, grants, {active:"other"}, *args[4:])
+        grants["volumes"][1]["image"] = "canary"
+        with self.assertRaises(ValueError):
+            snapshot(*args)
 
 
 if __name__ == "__main__":

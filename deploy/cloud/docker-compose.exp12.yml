@@ -75,3 +75,6 @@ services:
       YX_DESK_PILOT_TENANT: ${YX_DESK_PILOT_TENANT}
       YX_DESK_PILOT_INSTANCE: ${YX_DESK_PILOT_INSTANCE}
       YX_WEB_PROXY_TOKEN: ${YX_PLATFORM_CONFIG_TOKEN}
+      # Both values come from the current backend image and must match the frozen inventory.
+      YX_LEARNING_BETA_OPT_IN: ${YX_EXP12_LEARNING_BETA_OPT_IN:?preserve learning opt-in from live backend}
+      YX_LEARNING_REVIEW_LABELS_JSON: ${YX_EXP12_LEARNING_REVIEW_LABELS_JSON:?preserve review labels from live backend}

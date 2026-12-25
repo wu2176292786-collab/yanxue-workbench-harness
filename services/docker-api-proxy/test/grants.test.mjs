@@ -16,7 +16,9 @@ const image = "sha256:" + "e".repeat(64);
 const original = "a".repeat(64);
 const volume = "yx-tenant-t1-data";
 const created = "2026-12-25T01:02:03Z";
-const entry = { volume, created, instance, tenant, original: null, mode: "use" };
+const pilotImage = "sha256:" + "b".repeat(64);
+const both = { YX_PROXY_ALLOWED_IMAGES: image + " " + pilotImage };
+const entry = { image, volume, created, instance, tenant, original: null, mode: "use" };
 
 async function setup(t) {
   const dir = mkdtempSync(join(tmpdir(), "grant-"));
@@ -77,12 +79,24 @@ test("逐卷授权只允许查看原卷，撤销保留卷名并阻止补空卷",
 
 test("绑定清单拒绝跨主体、重复、无租户授权及全局旧归属", async t => {
   const s = await setup(t);
-  for (const grants of [[entry, entry], [{ ...entry, tenant: "t2" }], [{ ...entry, tenant: null }],
+  for (const grants of [[{...entry, image: undefined}], [{...entry, image: "yx-harness:latest"}],
+    [{...entry, image: pilotImage}], [entry, entry], [{ ...entry, tenant: "t2" }], [{ ...entry, tenant: null }],
     [{ ...entry, volume: "yx-prewarm-inst_ffffffffffffffff-data" }],
     [{ ...entry, original: "partial-id" }], [entry, { ...entry, volume: "yx-prewarm-" + instance + "-data" }]]) {
     await assert.rejects(s.start(grants), /授权/);
   }
   await assert.rejects(s.start([entry], { YX_PROXY_LEGACY_OWNER: owner }), /授权/);
+});
+
+test("同一允许名单内，普通卷与试点卷也不能互换镜像", async t => {
+  const s = await setup(t);
+  for (const [bound, other] of [[image, pilotImage], [pilotImage, image]]) {
+    const api = await s.start([{ ...entry, image: bound }], both);
+    const submit = pin => api("/containers/create?name=yx-inst-" + instance, "POST", create(entry, pin));
+    assert.equal((await submit(other)).status, 403);
+    assert.equal((await submit(bound)).status, 201);
+  }
+  assert.equal(s.writes.length, 2);
 });
 
 test("两类停机卷允许原实例重挂，拒绝认领人变更、另起实例及重复挂载", async t => {
@@ -106,7 +120,7 @@ test("两类停机卷允许原实例重挂，拒绝认领人变更、另起实�
 test("只有已核定的原容器或受管重建容器可见，错误挂载、无授权和重复挂载不可操作", async t => {
   const s = await setup(t);
   const grant = { ...entry, original };
-  const api = await s.start([grant]);
+  const api = await s.start([grant], both);
   const revoke = await s.start([{ ...grant, mode: "hold" }]);
   const endpoint = "/containers/" + original;
   const list = '/containers/json?all=1&filters=' + encodeURIComponent('{"label":{"yx.spawner.managed=true":true}}');
@@ -121,6 +135,9 @@ test("只有已核定的原容器或受管重建容器可见，错误挂载、�
     assert.equal((await (await request(list)).json()).length, 0);
   };
   await denied(revoke);
+  s.container.Image = pilotImage;
+  await denied(api);
+  s.container.Image = image;
   s.mounts.push({ Id: "f".repeat(64) });
   await denied(api);
   s.mounts.pop();
@@ -134,7 +151,7 @@ test("只有已核定的原容器或受管重建容器可见，错误挂载、�
   labels["yx.spawner.historical"] = "true";
   assert.equal((await noOriginal(endpoint + "/json")).status, 200);
   await denied(revoke);
-  s.container.Image = "sha256:" + "c".repeat(64);
+  s.container.Image = pilotImage;
   await denied(api);
   assert.deepEqual(s.writes, []);
 });
