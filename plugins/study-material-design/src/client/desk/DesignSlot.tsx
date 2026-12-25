@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {ArrowRight,CalendarDays,Check,ChevronRight,Clock,Cloud,CloudUpload,Download,Eye,History,LayoutGrid,Layers,List,Palette,PanelLeft,PanelRight,Plus,Printer,Redo2,Scan,ScanLine,SquarePen,Undo2,Wallet,X} from 'lucide-react'
+import {PanelsTopLeft,ArrowRight,CalendarDays,Check,ChevronRight,Clock,Cloud,CloudUpload,Download,Eye,History,LayoutGrid,Layers,List,Palette,PanelLeft,PanelRight,Plus,Printer,Redo2,Scan,ScanLine,SquarePen,Undo2,Wallet,X} from 'lucide-react'
 import {useDesk} from './context.tsx'
 import {items,current,itemLabel,itemStage,recent,statusLabel,dimensions,type DeskItem} from './items.ts'
 import {useDraft} from './useDraft.ts'
@@ -17,6 +17,8 @@ import {PaidPanel,paidStatusLabels} from './PaidPanel.tsx'
 import {QuotePanel} from './QuotePanel.tsx'
 import {DesignPreview} from './DesignPreview.tsx'
 import {Cover,Starter,Swatches} from './Starter.tsx'
+import {Workspace} from './board/Workspace.tsx'
+import {scopeKey} from './board/storage.ts'
 import {DesignEditor} from './DesignEditor.tsx'
 import {Artboard,Zoom} from './Artboard.tsx'
 import {DeskDialog} from './DeskDialog.tsx'
@@ -44,6 +46,19 @@ export function DesignSlot(){
   const reviewButton=useRef<HTMLButtonElement>(null)
   const [drawer,setDrawer]=useState<'left'|'right'|''>('')
   const overview=intent==='overview'
+  const workspace=intent==='workspace'
+  const [board,setBoard]=useState({used:false,blank:0,overview:false})
+  const [fromBoard,setFromBoard]=useState<{id:string;index:number}>()
+  const enterBoard=(blank=false)=>{
+    setBoard({used:true,blank:board.blank+Number(blank),overview})
+    setFromBoard(undefined)
+    open('');setDrawer('');setIntent('workspace')
+  }
+  const navigation=<div className="dw-toggle">
+    <button aria-pressed={!overview&&!workspace} onClick={()=>setIntent('single')}><SquarePen size={15}/>单件编辑</button>
+    <button aria-pressed={overview} onClick={()=>setIntent('overview')}><LayoutGrid size={15}/>整套总览</button>
+    <button aria-label="自由工作区" title="Workspace · 自由摆放、对比和自定义尺寸" aria-pressed={workspace} onClick={()=>{if(!workspace)enterBoard()}}><PanelsTopLeft size={15}/>工作区</button>
+  </div>
   const active=all.find(i=>i.id===id)??recent(doc)??all[0]
   const draft=useDraft(active)
   const openQuote=(next?:QuotePreset)=>{setPreset(next);open('tasks')}
@@ -63,12 +78,13 @@ export function DesignSlot(){
   const choose=(item:DeskItem)=>{
     draft.clearError()
     report('')
+    setFromBoard(undefined)
     select(item.id)
     setIntent('single')
     setDrawer('')
     open('')
   }
-  const close=()=>open('')
+  const close=()=>{setFromBoard(undefined);open('')}
   const properties=(layer:Layer)=>{
     setIntent('single')
     editor.setChat({...editor.chat,open:false,template:false})
@@ -131,7 +147,7 @@ export function DesignSlot(){
   return <section ref={root} className="md-design dw" aria-label="设计工作区"
     onKeyDown={e=>{
       if(e.key==='Escape'&&!document.querySelector('dialog[open]'))setDrawer('')
-      if(overview||e.defaultPrevented||!(e.metaKey||e.ctrlKey)||e.key.toLowerCase()!=='z'||
+      if(workspace||overview||e.defaultPrevented||!(e.metaKey||e.ctrlKey)||e.key.toLowerCase()!=='z'||
         (e.target as Element).closest('input,textarea,select,dialog,[contenteditable]'))return
       e.preventDefault()
       if(e.shiftKey)editor.redo?.();else editor.undo?.()
@@ -139,6 +155,7 @@ export function DesignSlot(){
     <style>{designCss+workspaceCss}</style>
     <header className="md-head">
       {head}
+      {!workspace&&<>
       {active&&<button className="dw-sync" type="button" disabled={!draft.dirty||frozen||draft.conflict||draft.disabled}
         onClick={()=>void draft.save()} title="保存当前草稿" aria-label={!draft.dirty&&!draft.error&&version?'已保存 · 第 '+version+' 版':undefined} role="button">
         {draft.dirty?<CloudUpload size={16}/>:<Cloud size={16}/>}
@@ -147,17 +164,22 @@ export function DesignSlot(){
       <ReviewPanel trigger={reviewButton} selectLayer={properties} active={active} dirty={draft.dirty} frozen={frozen} choose={choose}/>
       {!!active&&<button type="button" className="md-primary dw-export" title="导出交付" aria-label="导出交付" disabled={doc.access.role!=='owner'||frozen}
         onClick={()=>open('export')}><Download size={16}/><span>导出交付</span></button>}
+      </>}
     </header>
     {error&&<div className="dw-warning" role="alert">{error}<button aria-label="关闭提示" onClick={()=>report('')}><X size={14}/></button></div>}
     {active&&(draft.conflict||draft.error||draft.local?.stored===false)&&<div className="dw-warning">
       <DraftNotice item={active} draft={draft} choose={choose}/>{draft.error&&<span role="alert">{draft.error}</span>}
     </div>}
-    {!active?<div className="dw-empty"><div>
+    {board.used&&<Workspace key={scopeKey(doc)} active={workspace} newSheet={board.blank} navigation={navigation}
+      changes={draft.changes} choose={choose} back={()=>setIntent(board.overview?'overview':'single')}
+      begin={preset=>{setFromBoard(preset);open('add')}}/>}
+    {!workspace&&<>{!active?<div className="dw-empty"><div>
       <small>物料设计台　/　{fields?.school.value||'当前项目'}</small>
       <h1>{fields?.name.value||doc.project.name}</h1>
       <p>{[fields?.activityDate.value,fields?.location.value,fields?.headcount.value&&fields.headcount.value+' 人'].filter(Boolean).join('　·　')}</p>
       {doc.access.canWrite?<><button type="button" className="md-primary" onClick={()=>open('set')}><Layers size={18}/>设计一整套<ArrowRight size={17}/></button>
-        <button onClick={()=>open('add')}><Plus size={18}/>只做一件</button><p>先用项目资料排版。使用 AI 生成前会单独报价。</p></>:<p>当前为只读，项目暂无稿件。</p>}
+        <button onClick={()=>open('add')}><Plus size={18}/>只做一件</button>
+        <button aria-label="自由工作区" onClick={()=>enterBoard()}><PanelsTopLeft size={17}/>自由工作区</button><p>先用项目资料排版。使用 AI 生成前会单独报价。</p></>:<p>当前为只读，项目暂无稿件。</p>}
       <button onClick={showFacts}><CalendarDays size={15}/>核对项目信息</button>
       <button onClick={()=>open('visual')}><Palette size={15}/>比较风格</button>
     </div><div className="dw-cover"><Cover title={fields?.name.value||doc.project.name} date={fields?.activityDate.value}/></div></div>:
@@ -175,10 +197,7 @@ export function DesignSlot(){
       <main className="dw-middle">
         <nav className="dw-tools" aria-label="画布工具">
           {!left&&<button aria-label="展开左栏" title="展开物料清单" onClick={toggleLeft}><PanelLeft size={17}/></button>}
-          <div className="dw-toggle">
-            <button aria-pressed={!overview} onClick={()=>setIntent('single')}><SquarePen size={15}/>单件编辑</button>
-            <button aria-pressed={overview} onClick={()=>setIntent('overview')}><LayoutGrid size={15}/>整套总览</button>
-          </div>
+          {navigation}
           {overview?<button aria-label="切换列表网格" title="切换列表网格" onClick={()=>setList(!list)}>{list?<LayoutGrid size={17}/>:<List size={17}/>}</button>:<>
             <button aria-label="撤销修改" title="撤销修改" disabled={!editor.undo} onClick={editor.undo}><Undo2 size={16}/></button>
             <button aria-label="重做修改" title="重做修改" disabled={!editor.redo} onClick={editor.redo}><Redo2 size={16}/></button>
@@ -216,11 +235,12 @@ export function DesignSlot(){
       <small>{!active?'免费建稿':overview?'点选物料继续编辑':draft.disabled?'当前版本只读 · 可在审稿中另存副本':'点选修改属性，双击编辑文字'}</small>
       {active&&<div className="dw-zoom"><Zoom name={overview?'总览':'画布'} zoom={overview?zoom:editor.zoom} setZoom={overview?setZoom:editor.setZoom}/>
         <button title="适合画布" aria-label="适合画布" onClick={()=>overview?setZoom(100):editor.setZoom(100)}><Scan size={16}/></button></div>}
-    </footer>
+    </footer></>}
     {intent==='brief'&&<DeskDialog title="项目信息与物料建议" close={()=>setIntent('single')} suit="dw-wide">
       <BriefSlot/><button className="md-primary" onClick={()=>{setIntent('single');open('set')}} disabled={!doc.access.canWrite}>选择要制作的物料</button>
     </DeskDialog>}
-    {(modal==='add'||modal==='set')&&<Starter kit={modal==='set'} close={close} choose={choose}/>}
+    {(modal==='add'||modal==='set')&&<Starter kit={modal==='set'} close={close} choose={choose} preset={fromBoard}
+      workspace={workspace?undefined:()=>enterBoard(true)}/>}
     {modal==='tasks'&&<DeskDialog title="后台任务与费用" close={close}>
       {doc.paid?<PaidPanel dirty={draft.changes} preset={preset} choose={choose}/>:<QuotePanel preset={preset} dirty={draft.changes}/>}
     </DeskDialog>}

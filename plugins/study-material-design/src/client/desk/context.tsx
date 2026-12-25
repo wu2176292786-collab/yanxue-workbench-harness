@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 import type { DeskDoc } from './api.ts'
 
-export type DeskIntent = 'overview' | 'brief' | 'single' | 'recent' | 'review' | 'delivery'
+export type DeskIntent = 'workspace' | 'overview' | 'brief' | 'single' | 'recent' | 'review' | 'delivery'
 export interface DeskContextValue {
   proposalRowId?: string
   focus: boolean

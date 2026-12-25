@@ -1,5 +1,5 @@
 import {useState} from 'react'
-import {Check,FileText,Flag,IdCard,BookOpen} from 'lucide-react'
+import {Frame,Check,FileText,Flag,IdCard,BookOpen} from 'lucide-react'
 import {useDesk} from './context.tsx'
 import {items,type DeskItem,type Design} from './items.ts'
 import {themes,type Coast,withCoast} from './coast.ts'
@@ -26,15 +26,15 @@ export function Themes({index,change,disabled}:{index?:Coast;change(i:Coast):voi
     </button>)}</div>
 }
 type Field={sizeIndex:number;purpose?:string;count?:string;rowId?:string}
-export function Starter({kit,close,choose}:{kit:boolean;close():void;choose(item:DeskItem):void}) {
+export function Starter({kit,close,choose,workspace,preset}:{kit:boolean;workspace?:()=>void;preset?:{id:string;index:number};close():void;choose(item:DeskItem):void}) {
   const {doc,run,proposalRowId}=useDesk()
   const rows=doc.sheetRows?.filter(r=>!items(doc).some(i=>i.rowId===r.id))??[]
   const suggested=rows.find(r=>r.id===proposalRowId && Object.hasOwn(formatNames,r.materialId))
-  const [selected,setSelected]=useState(kit?kinds.map(([k])=>String(k)):[suggested?.materialId??'poster'])
+  const [selected,setSelected]=useState(kit?kinds.map(([k])=>String(k)):[preset?.id??suggested?.materialId??'poster'])
   const [options,update]=useState<Record<string,Field>>(()=>Object.fromEntries(kinds.map(([id,,use])=>{
     const sizes=sizeOptions(id,doc.longBanner)
     const def=defaultSizeIndex(MATERIAL_BY_ID.get(id)!)
-    return [id,{sizeIndex:sizes.some(s=>s.index===def)?def:sizes[0]?.index,purpose:use[0],rowId:suggested?.materialId===id?suggested.id:undefined}]
+    return [id,{sizeIndex:preset?.id===id?preset.index:sizes.some(s=>s.index===def)?def:sizes[0]?.index,purpose:use[0],rowId:!preset&&suggested?.materialId===id?suggested.id:undefined}]
   })))
   const [theme,setTheme]=useState<Coast>(0)
   const [busy,setBusy]=useState(false)
@@ -62,6 +62,8 @@ export function Starter({kit,close,choose}:{kit:boolean;close():void;choose(item
   return <DeskDialog title={kit?'设计一整套':'添加物料'} close={close} busy={busy} suit="dw-starter">
     <form onSubmit={e=>{e.preventDefault();void save()}}>
       <strong>{doc.project.name}</strong><small>请选择要制作的物料，可多选。这里只创建可编辑的草稿，免费。</small>
+      {workspace&&<button type="button" className="dw-to-board" disabled={busy} onClick={workspace}><Frame size={16}/>自定义尺寸<span>去自由工作区试排 →</span></button>}
+      {preset&&<small className="dw-to-board">沿用画板规格，用项目资料另建草稿。工作区中的图片与排布不会自动带入。</small>}
       <fieldset disabled={busy} className="dw-options">
         {kinds.map(([id,Icon,purposes])=>{
           const value=options[id], checked=selected.includes(id)

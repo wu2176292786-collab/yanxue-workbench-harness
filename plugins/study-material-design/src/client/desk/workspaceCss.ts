@@ -238,4 +238,28 @@ export const workspaceCss=`
   .dw .md-head>.dw-sync,.dw .dw-zoom>button,.dw .dw-tools button[aria-label=安全线]{display:none}
   .dw .dw-tools button{padding:4px}
 }
+
+.dw .dw-to-board{display:flex;align-items:center;gap:8px;justify-content:flex-start;background:var(--dw-tint);color:var(--md-accent);padding:10px 13px;border:none;border-radius:8px}
+.dw .dw-to-board span{margin-left:auto;font-size:12px;font-weight:400}
+.dw .dw-to-board:enabled:hover{box-shadow:inset 0 0 0 1px var(--md-accent);background:var(--dw-tint)}
+.dw .dw-toggle{flex-shrink:0}
+.dw .dw-empty button[aria-label=自由工作区]{padding:14px 18px;font-size:15px}
+@container (min-width:900px) and (max-width:1080px){
+  .dw .dw-tools .dw-toggle svg{display:none}
+  .dw .dw-tools .dw-toggle button{padding-inline:6px}
+  .dw .dw-tools>button{padding:5px}
+}
+@container (min-width:900px) and (max-width:946px){
+  .dw .dw-tools .dw-toggle button{padding-inline:5px;font-size:11px}
+}
+@container (max-width:436px){
+  .dw .dw-tools .dw-toggle button{padding-inline:4px}
+  .dw .dw-tools>button{padding-inline:4px}
+  .dw .dw-tools{padding-inline:4px}
+}
+@container (max-width:379px){
+  .dw .dw-tools button{padding-inline:3px}
+  .dw .dw-tools .dw-toggle button{padding-inline:3px}
+  .dw .dw-toggle{gap:0;padding-inline:1px}
+}
 `
