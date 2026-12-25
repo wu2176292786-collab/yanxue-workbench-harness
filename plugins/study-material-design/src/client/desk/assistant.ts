@@ -1,15 +1,34 @@
-import type {DeskItem,Design} from './items.ts'
+import type {Direction} from './visual.ts'
+import {paletteOf} from './palette.ts'
+import type {DeskDoc} from './api.ts'
+import {findAsset,type DeskItem,type Design} from './items.ts'
 import {changeStyle,layerNames,styleOf,type Layer} from './layout.ts'
 
-export type AssistantIntent = 'preview'|'backgroundQuote'|'textQuote'|'background'|'logo'
-type Answer = {reply:string; next?:Design; intent?:AssistantIntent}
+export type AssistantIntent = 'preview'|'backgroundQuote'|'textQuote'|'background'|'logo'|'palette'
+export type Answer = {reply:string; next?:Design; intent?:AssistantIntent}
 const colors = new Map(Object.entries({
   蓝:'#245bea', 红:'#d83b3b', 绿:'#137879', 黑:'#000000', 白:'#ffffff', 黄:'#fcb650', 橙:'#ee701a', 紫:'#804dc7'
 }))
-const fields = new Map<string,Layer>([['主标题','title'],['标题','title'],['活动名','activity'],['日期','date'],['标识','logo']])
+const fields = new Map<string,Layer>([['主标题','title'],['标题','title'],['副标题','subtitle'],['正文','body'],['活动名','activity'],['日期','date'],['标识','logo']])
+
+export function logoReply(asset:DeskDoc['assets'][number],design:Design,doc:DeskDoc):Answer {
+  const {id,version,ownerId,filename}=asset
+  const before=findAsset(doc,design.logo ?? null)
+  if (before?.id===id) return {reply:'当前已使用该标识。'}
+  return {reply:'标识 · '+(before?.filename ?? '未添加')+' → '+filename,
+    next:{...design,logo:{id,version,ownerId}}}
+}
+
+export function paletteReply({name,palette}:Direction,design:Design):Answer {
+  let next:Design={...design,palette}
+  for (const layer of ['title','subtitle','body','activity','date'] as const) {
+    if (design.styles?.[layer]) next=changeStyle(next,layer,{color:palette[layer==='activity'?1:0]})
+  }
+  return {reply:'本件配色 · '+paletteOf(design).join(' ')+' → '+name+' '+palette.join(' '),next}
+}
 
 // 只执行完整匹配的单条本地指令。报价意向不包含原始输入，也不授权任何操作。
-export function assistantReply(request:string, item:DeskItem, design:Design, layer:Layer):Answer {
+export function assistantReply(request:string, item:DeskItem, design:Design, layer:Layer, doc:DeskDoc):Answer {
   if (/^(?:预览整套|整套预览|套用整套|应用到整套)$/.test(request))
     return {intent:'preview',reply:'整套预览免费。请核对来源和逐件差异，确认前不会改稿。'}
   if (/^(?:重做|重画|生成|重新生成|换个)(?:一张)?(?:新的)?(?:宣传海报|海报|胸牌|手册|条幅)?(?:背景|底图|图片)$/.test(request))
@@ -21,8 +40,22 @@ export function assistantReply(request:string, item:DeskItem, design:Design, lay
   if (/^(?:替换|更换|换)(?:背景|底图|图片|图|标识)$/.test(request))
     return {intent:request.endsWith('标识')?'logo':'background',reply:'请从当前项目选择获准图片，保留其他图层。'}
 
-  const instruction = request.replace(/^放大选中(的)?文字$/,'选中文字放大')
-  const match = /^(?:请)?(?:把)?(主标题|标题|活动名|日期|标识|选中文字|选中的文字)?(放大(?:一点)?|(?:颜色)?(?:改为|改成|换成|设为).+)$/.exec(instruction)
+  const palette=/^(?:请)?(?:换个?配色|更换配色|配色(?:换成|改为|改成)(.+))$/.exec(request)
+  if (palette) {
+    const direction=doc.directions?.find(d=>d.name===palette[1])
+    return direction ? paletteReply(direction,design) : {intent:'palette',reply:'想给当前件换哪组配色？版式和图片会保留。'}
+  }
+  const replacement=/^(?:请)?(?:把)?(?:标识|校徽|机构标识)(?:换成|改为|改成|替换为)\s*(.+)$/.exec(request)
+  if (replacement) {
+    const name=replacement[1].trim()
+    const matches=doc.assets.filter(a=>a.filename===name || a.filename.replace(/\.(?:png|jpe?g)$/i,'')===name)
+    if (matches.length!==1) return {intent:'logo',reply:'请从本项目获准图片中选择一个明确的标识。'}
+    return logoReply(matches[0],design,doc)
+  }
+
+  const instruction = request.replace(/^(?:请)?放大(?:选中的?)?(主标题|标题|副标题|正文|活动名|日期|标识|文字)(一点)?$/,
+    (_,name)=> (name==='文字'?'选中文字':name)+'放大')
+  const match = /^(?:请)?(?:把)?(?:选中的?)?(主标题|标题|副标题|正文|活动名|日期|标识|选中文字|选中的文字)?(放大(?:一点)?|(?:颜色)?(?:改为|改成|换成|设为).+)$/.exec(instruction)
   if (!match) return {reply:'想换掉什么？请选中具体图层，一次提一个要求，例如“标题改为海河探索记”或“换底图”。'}
   const [,subject,action] = match
   const target = fields.get(subject)
@@ -35,13 +68,14 @@ export function assistantReply(request:string, item:DeskItem, design:Design, lay
     if (!design[layer] || (layer==='logo' && subject?.includes('文字'))) return {reply:'请先选中要放大的文字。'}
     const size = Math.min(layer==='logo'?500:200,style.size+8)
     if (style.size>=size) return {reply:name+'已达到大小上限。'}
-    return {reply:name+'已从 '+style.size+' 放大到 '+size+'。',next:changeStyle(design,layer,{size},item)}
+    return {reply:name+'大小 · '+style.size+' → '+size,next:changeStyle(design,layer,{size},item)}
   }
   if (layer==='logo') return {reply:'标识可以放大或替换，不能直接改色。',intent:'logo'}
   const value = action.replace(/^(?:颜色)?(?:改为|改成|换成|设为)/,'').trim()
+  if (/还是|或者|[?？]/.test(value)) return {reply:'想采用哪一个？请只写一项明确的修改。'}
   const color = /^#[a-f0-9]{6}$/i.test(value) ? value.toLowerCase() : colors.get(value.replace(/色$/,''))
-  if (color && design[layer]) return {reply:name+'颜色已设为 '+color+'。',next:changeStyle(design,layer,{color},item)}
+  if (color && design[layer]) return {reply:name+'颜色 · '+style.color+' → '+color,next:changeStyle(design,layer,{color},item)}
   if (color || !target || !value || value.length>200 || /色$|^#|[，,；;]|然后|并且|[并再同时](?:放大|缩小|改|换|生成|删除|重做)/.test(value) || action.startsWith('颜色'))
     return {reply:'请指定文字层和新内容。改色可用“改成蓝色”或六位色值，复杂内容请在编辑属性里填写。'}
-  return {reply:'已修改'+name+'。',next:{...design,[layer]:value}}
+  return {reply:name+' · '+(design[layer] || '未填写')+' → '+value,next:{...design,[layer]:value}}
 }
