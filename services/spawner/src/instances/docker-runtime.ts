@@ -58,6 +58,7 @@ try {
 export interface DockerInspectShape {
   Id: string;
   Image?: string;
+  Mounts?: Array<{ Type?: string; Name?: string; Destination?: string }>;
   State?: { Running?: boolean };
   Config?: { Labels?: Record<string, string> };
   NetworkSettings?: {
@@ -139,6 +140,12 @@ function isNotFound(error: unknown): boolean {
   return text.includes("no such") || text.includes("not found");
 }
 
+// The API proxy hides foreign volumes behind the same 404. It independently
+// verifies ownership before forwarding volume creation or a container mount.
+function isMissingVolume(error: unknown): boolean {
+  return error instanceof Error && /(?:no such volume\b|\bvolume_not_found$)/i.test(error.message.trim());
+}
+
 export class DockerRuntime implements ContainerRuntime {
   private readonly dockerBin: string;
   private readonly options: DockerRuntimeOptions;
@@ -177,7 +184,7 @@ export class DockerRuntime implements ContainerRuntime {
       await this.run(["volume", "inspect", name], 10_000);
       return;
     } catch (error) {
-      if (!isNotFound(error)) { /* 继续尝试创建；创建失败会报真实原因 */ }
+      if (!isMissingVolume(error)) throw safeError(`检查数据卷 ${name}`, error);
     }
     try {
       await this.run([
@@ -201,7 +208,7 @@ export class DockerRuntime implements ContainerRuntime {
       await this.run(["volume", "inspect", name], 10_000);
       return true;
     } catch (error) {
-      if (isNotFound(error)) return false;
+      if (isMissingVolume(error)) return false;
       throw safeError(`检查数据卷 ${name}`, error);
     }
   }
@@ -216,11 +223,15 @@ export class DockerRuntime implements ContainerRuntime {
 
   async create(spec: ContainerSpec): Promise<CreatedContainer> {
     const envFile = join(tmpdir(), `yx-instance-env-${randomBytes(8).toString("hex")}`);
+    // Preserve the prewarm origin on a subsequent cold start. Docker's proxy requires
+    // the volume name to match this exact instance. The manager checks the adoption label against the database.
+    const adopted = spec.tenantId && spec.volumeName === `yx-prewarm-${spec.instanceId}-data`;
     const labels = [
       "yx.spawner.managed=true",
       `yx.spawner.owner=${this.owner()}`,
       `yx.instance-id=${spec.instanceId}`,
-      ...(spec.tenantId ? [`yx.tenant-id=${spec.tenantId}`] : ["yx.prewarm=true"]),
+      ...(adopted ? ["yx.prewarm=true", `yx.adopted-tenant-id=${spec.tenantId}`]
+        : spec.tenantId ? [`yx.tenant-id=${spec.tenantId}`] : ["yx.prewarm=true"]),
       ...Object.entries(spec.labels ?? {}).map(([key, value]) => `${key}=${value}`),
     ];
 
@@ -335,6 +346,7 @@ export class DockerRuntime implements ContainerRuntime {
     return {
       id: details.Id,
       imageId: details.Image,
+      dataVolume: details.Mounts?.find(mount => mount.Destination === "/data" && mount.Type === "volume")?.Name,
       running: details.State?.Running === true,
       endpoint,
       labels: details.Config?.Labels ?? {},

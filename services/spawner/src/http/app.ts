@@ -37,6 +37,7 @@ import type { InstanceManager } from "../instances/manager.ts";
 import type { InstanceProxy } from "../proxy/instance-proxy.ts";
 import type { AdminService } from "../admin/service.ts";
 import type { PlatformService } from "../platform/service.ts";
+import { productionDistribution } from "../platform/production.ts";
 import * as desk from "../platform/desk-pilot.ts";
 import { boundaryFrom, parseMultipart } from "../platform/multipart.ts";
 import { ProbeError, listUpstreamModels, testUpstreamModel } from "../platform/probe.ts";
@@ -1622,8 +1623,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
    * 内网分发接口（2026-12-04）：实例启动时拉 catalog、下载插件包。
    * 只认 Bearer 分发令牌；未配置令牌时整段 404，不暴露任何内容。
    */
-  function distributionAuthorized(req: IncomingMessage): boolean {
-    const expected = config.platform.token;
+  function distributionAuthorized(req: IncomingMessage, expected = config.platform.token): boolean {
     if (!expected) return false;
     const header = req.headers.authorization ?? "";
     const supplied = header.startsWith("Bearer ") ? header.slice(7) : "";
@@ -1643,7 +1643,9 @@ export function createApp(deps: AppDeps): SpawnerApp {
     if (path.startsWith("/internal/credits/")) return false;
     const configured = config.instances.deskPilot;
     const pilot = configured && desk.scopedToken(req.headers.authorization, configured) ? configured : null;
-    const allowed = pilot
+    const profile = config.instances.production;
+    const production = profile && distributionAuthorized(req, profile.catalogToken) ? profile : null;
+    const allowed = production ? req.method === "GET" : pilot
       ? req.method === "GET" && await desk.bound(pool, pilot)
       : distributionAuthorized(req);
     if (!allowed) {
@@ -1662,6 +1664,22 @@ export function createApp(deps: AppDeps): SpawnerApp {
       return true;
     }
     const pluginMatch = /^\/internal\/plugins\/(pp_[0-9a-f]{16})\.tgz$/.exec(path);
+    if (production) {
+      if (path !== "/internal/instance-config" && !pluginMatch) throw new AppError("not_found");
+      const published = platform.readCatalog();
+      if (!published) throw new AppError("service_unavailable");
+      const result = await productionDistribution(production, published, platform, config.platform.internalBaseUrl, pluginMatch?.[1]);
+      if (!pluginMatch) {
+        sendJson(res, 200, result.catalog, { "cache-control": "private, no-store" });
+      } else {
+        if (!result.bytes) throw new AppError("not_found");
+        const headers = { "content-type": "application/gzip", "cache-control": "private, no-store", "content-length": String(result.bytes.length) };
+        applySecurityHeaders(headers, config);
+        res.writeHead(200, headers);
+        res.end(result.bytes);
+      }
+      return true;
+    }
     const pilotDownload = pilot && (pluginMatch || path === desk.downloadPath(pilot));
     if (method === "GET" && (path === "/internal/instance-config" || pilotDownload)) {
       const catalog = platform.readCatalog() ?? (await platform.materialize());

@@ -118,6 +118,9 @@ function projectHistory(messages: readonly Message[], current: BindingState['cur
 
 export const inject = ['llm', 'tools', 'sessionProjections', 'webServer']
 export async function apply(ctx: Host, config?: {directory?: string; pilot?: PilotBinding[]}) {
+  if (process.env.YX_EXPERT_PROFILE === 'study-production' &&
+      (config?.pilot !== undefined || config?.directory !== undefined || process.env.YX_EXPERT_PILOT_BINDINGS !== undefined))
+    throw Error('生产工作台只允许内置专家，不接受试点评测配置')
   const pilot: PilotBinding[] | undefined = process.env.YX_EXPERT_PROFILE === 'study-experts'
     ? JSON.parse(process.env.YX_EXPERT_PILOT_BINDINGS || '[]') : config?.pilot
   if (process.env.YX_EXPERT_PROFILE === 'study-experts' || pilot) {

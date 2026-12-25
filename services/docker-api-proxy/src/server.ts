@@ -232,6 +232,18 @@ export function createProxyServer(options: ProxyServerOptions): Server {
         writeError(res, 403, verdict.code ?? "create_rejected");
         return;
       }
+      // Docker would implicitly create a missing volume, or reuse an existing
+      // foreign one. The validated request contains exactly one /data bind.
+      const create = verdict.body as { Labels: Record<string,string>; HostConfig: { Binds: [string] } };
+      const volumeName = create.HostConfig.Binds[0].split(":")[0]!;
+      const volume = await inspectVolume(config.socketPath, volumeName, config.upstreamTimeoutMs);
+      const binding = volume?.labels["yx.adopted-tenant-id"];
+      if (!volume || volume.name !== volumeName || !ownerMatches(volume.labels, config) ||
+          (binding !== undefined && (!binding || binding !== create.Labels["yx.adopted-tenant-id"]))) {
+        audit(method, logPath, "reject_mount_owner");
+        writeError(res, 403, "mount_unavailable");
+        return;
+      }
       const rewritten = Buffer.from(JSON.stringify(verdict.body), "utf8");
       audit(method, logPath, "allow_create");
       await forward(res, method, `/containers/create?name=${encodeURIComponent(name ?? "")}`, rewritten);
@@ -259,6 +271,13 @@ export function createProxyServer(options: ProxyServerOptions): Server {
         if (!verdict.ok) {
           audit(method, path, `reject_${verdict.code}`);
           writeError(res, 403, verdict.code ?? "volume_rejected");
+          return;
+        }
+        const name = (verdict.body as { Name: string }).Name;
+        const existing = await inspectVolume(config.socketPath, name, config.upstreamTimeoutMs);
+        if (existing && (existing.name !== name || !ownerMatches(existing.labels, config))) {
+          audit(method, path, "reject_volume_collision");
+          writeError(res, 403, "volume_unavailable");
           return;
         }
         audit(method, path, "allow_volume_create");

@@ -121,8 +121,19 @@ const PLATFORM_CONFIG_URL = (process.env.YX_PLATFORM_CONFIG_URL ?? '').trim()
 const PLATFORM_CONFIG_TOKEN = (process.env.YX_PLATFORM_CONFIG_TOKEN ?? '').trim()
 const profileManifest = JSON.parse(readFileSync(join(IMAGE_PROFILE, 'package.json'), 'utf8'))
 const { assertExpertCatalog } = await import('./plugin-controls.mjs')
+const imageMode = readFileSync(new URL('./study-profile', import.meta.url), 'utf8').trim()
+if (imageMode !== process.env.YX_EXPERT_PROFILE) fail('运行配置与镜像版本不一致')
+const production = imageMode === 'study-production'
 const fetched = await fetchCatalog()
 assertExpertCatalog(profileManifest, fetched)
+let productionArchives
+if (production) {
+  const { checkProductionTenant, downloadProductionPlugins, productionBase } = await import('./production.mjs')
+  const file = '/data/tenant/token'
+  await checkProductionTenant(process.env, existsSync(file) ? readFileSync(file, 'utf8').trim() : null)
+  productionArchives = await downloadProductionPlugins(fetched, PLATFORM_CONFIG_TOKEN)
+  imageProfilePatch = productionBase(imageProfilePatch, savedProfilePatch, fetched)
+}
 
 // profile 由镜像提供，但 dsh 每次启动都会重写 <profile>/cordis.yml（Loader 的
 // include 根），所以 profile 目录本身必须可写，不能整体指向只读 /opt。
@@ -133,6 +144,7 @@ assertExpertCatalog(profileManifest, fetched)
 // 指向 /opt 的绝对链接（它们本来就属安装作用域）。
 try { rmSync(PROFILE_LINK, { recursive: true, force: true }) } catch { /* ignore */ }
 cpSync(IMAGE_PROFILE, PROFILE_LINK, { recursive: true })
+if (production) writeFileSync(join(PROFILE_LINK, 'cordis.patch.yml'), imageProfilePatch, { mode: 0o600 })
 
 for (const [name, spec] of Object.entries(profileManifest.dependencies ?? {})) {
   if (typeof spec !== 'string' || !spec.startsWith('link:')) continue
@@ -183,6 +195,7 @@ async function fetchCatalog() {
   if (!PLATFORM_CONFIG_URL || !PLATFORM_CONFIG_TOKEN) return null
   try {
     const response = await fetch(PLATFORM_CONFIG_URL, {
+      ...(production && { redirect: 'error' }),
       headers: { authorization: `Bearer ${PLATFORM_CONFIG_TOKEN}` },
       signal: AbortSignal.timeout(8000),
     })
@@ -191,6 +204,7 @@ async function fetchCatalog() {
     if (!catalog || !Array.isArray(catalog.models)) throw new Error('目录格式不正确')
     return catalog
   } catch (error) {
+    if (production) throw Error('生产实例无法验证平台目录')
     platformLog(`平台配置拉取失败，使用镜像内置模型：${String(error?.message ?? error)}`)
     return null
   }
@@ -373,12 +387,17 @@ async function installPlugins(catalog) {
     if (!name || !/^[A-Za-z0-9@][A-Za-z0-9._:@/-]{0,127}$/.test(name)) continue
     const archive = join(tmpdir(), `yx-plugin-${process.pid}-${installed}.tgz`)
     try {
-      const response = await fetch(plugin.url, {
-        headers: { authorization: `Bearer ${PLATFORM_CONFIG_TOKEN}` },
-        signal: AbortSignal.timeout(15000),
-      })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      const buffer = Buffer.from(await response.arrayBuffer())
+      let buffer
+      if (production) {
+        buffer = productionArchives.get(name)
+      } else {
+        const response = await fetch(plugin.url, {
+          headers: { authorization: `Bearer ${PLATFORM_CONFIG_TOKEN}` },
+          signal: AbortSignal.timeout(15000),
+        })
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        buffer = Buffer.from(await response.arrayBuffer())
+      }
       if (buffer.length === 0 || buffer.length > 20 * 1024 * 1024) throw new Error('包大小异常')
       writeFileSync(archive, buffer, { mode: 0o600 })
       const entries = safeTarEntries(archive)
@@ -394,6 +413,7 @@ async function installPlugins(catalog) {
       const manifestPath = join(destination, 'package.json')
       if (!existsSync(manifestPath)) throw new Error('包内缺少 package.json')
       const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+      if (production && manifest.version !== plugin.version) throw Error('生产插件版本不符')
       if (manifest.name !== name) throw new Error('包名与目录声明不一致')
 
       profilePackage.dependencies[name] = `link:${destination}`
@@ -407,6 +427,7 @@ async function installPlugins(catalog) {
       installed += 1
       platformLog(`已安装分发插件 ${name}@${manifest.version ?? plugin.version ?? ''}`)
     } catch (error) {
+      if (production) throw Error('生产插件安装失败 ' + name)
       platformLog(`分发插件 ${name} 安装失败：${String(error?.message ?? error)}`)
     } finally {
       rmSync(archive, { force: true })
@@ -460,6 +481,8 @@ async function applyPlatformConfig() {
     platformLog(`平台配置已应用：插件 ${plugins} 个`)
     return true
   } catch (error) {
+    if (production && savedProfilePatch) writeFileSync(join(PROFILE_LINK, 'cordis.patch.yml'), savedProfilePatch, { mode: 0o600 })
+    if (production) throw error
     platformLog(`平台配置应用失败，使用镜像内置配置：${String(error?.message ?? error)}`)
     restoreUserPatch(null)
     return false
@@ -467,6 +490,10 @@ async function applyPlatformConfig() {
 }
 
 await applyPlatformConfig()
+if (production) {
+  productionArchives.clear()
+  if (process.env.YX_STUDIO_BACKGROUND !== 'on') delete process.env.YX_PLATFORM_CONFIG_TOKEN
+}
 
 // 默认语言写入 home 层（优先级高于 profile 层）。已有文件说明用户改过设置，
 // 不覆盖，避免重启重置用户选择。

@@ -1,0 +1,34 @@
+# Explicit overlay for matched EXP-10 builds. The default compose stack remains unchanged.
+services:
+  study-backend:
+    environment:
+      NODE_ENV: production
+      YX_DESK_TENANT_MODE: "on"
+      YX_DESK_DB: /data/tenant-desks.sqlite
+      YX_WEB_PROXY_TOKEN: ${YX_INSTANCE_WEB_PROXY_TOKEN:?independent web proxy token required}
+  web-proxy:
+    environment:
+      YX_WEB_PROXY_TOKEN: ${YX_INSTANCE_WEB_PROXY_TOKEN:?independent web proxy token required}
+  docker-api-proxy:
+    environment:
+      YX_PROXY_LEGACY_OWNER: exp10-unowned
+      YX_PROXY_ALLOWED_IMAGES: "${YX_EXP10_DEFAULT_IMAGE_ID:?immutable default required} ${YX_INSTANCE_CANARY_IMAGE_ID:-}"
+  spawner:
+    build:
+      target: study-production
+    volumes:
+      - type: bind
+        source: ${YX_EXP10_RADAR_FILE:?verified radar upgrade required}
+        target: /app/spawner/radar-upgrade/new.txt
+        read_only: true
+        bind:
+          create_host_path: false
+    environment:
+      YX_INSTANCE_IMAGE: ${YX_EXP10_DEFAULT_IMAGE_ID:?immutable default required}
+      YX_INSTANCE_CANARY_USER_ID: ${YX_INSTANCE_CANARY_USER_ID:-}
+      YX_INSTANCE_CANARY_IMAGE_ID: ${YX_INSTANCE_CANARY_IMAGE_ID:-}
+      YX_INSTANCE_PRODUCTION_IMAGE_ID: ${YX_INSTANCE_PRODUCTION_IMAGE_ID:?production image ID required}
+      YX_INSTANCE_PRODUCTION_CATALOG_TOKEN: ${YX_INSTANCE_PRODUCTION_CATALOG_TOKEN:?independent catalog token required}
+      YX_INSTANCE_PRODUCTION_PLUGINS: ${YX_INSTANCE_PRODUCTION_PLUGINS:?verified plugin pins required}
+      YX_INSTANCE_WEB_PROXY_TOKEN: ${YX_INSTANCE_WEB_PROXY_TOKEN:?independent web proxy token required}
+      YX_RADAR_PUBLIC_DAILY: ${YX_RADAR_PUBLIC_DAILY:-off}

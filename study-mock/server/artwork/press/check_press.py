@@ -2,6 +2,8 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
+from unittest.mock import patch
+import dual, worker
 from uuid import uuid4
 
 from render import Rejected, cv, np, vectors, raster, enhance4, load_net
@@ -9,6 +11,26 @@ from worker import cleanup, connect, now, process, TTL
 
 
 class CheckPress(TestCase):
+    def test_dual_heartbeat_and_fallback(self):
+        with TemporaryDirectory() as tmp:
+            db = connect(Path(tmp))
+            with patch.object(worker, 'dual_ready', True):
+                worker.beat(db)
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM worker JOIN dual_worker USING(id,heartbeat)').fetchone()[0], 1)
+            with patch.object(worker, 'dual_ready', False):
+                worker.beat(db)
+                self.assertIsNone(db.execute('SELECT * FROM dual_worker').fetchone())
+                self.assertIsNotNone(db.execute('SELECT * FROM worker').fetchone())
+            db.close()
+
+    def test_reject_bad_dual_orders_before_loading_weights(self):
+        spec = dict(mmW=12000, mmH=1000, width=35451, height=2971, dpi=75, bleed=3, dualTop=276, compensate=True)
+        src = np.zeros((724, 2172, 3), np.uint8)
+        for change in [dict(dualTop=-1), dict(dualTop=544), dict(bleed=5), dict(dpi=150),
+                       dict(width=35452), dict(compensate=False)]:
+            with self.subTest(change=change), self.assertRaises(Rejected):
+                dual.raster(src, {**spec, **change}, None, lambda _: None, Rejected)
+
     def test_vector_safety(self):
         spec = dict(trimW=100, trimH=100, lines=1, scrims=0)
         self.assertEqual(len(vectors('<svg><path d="M 10 10 L 50 20 L 60 60 Z"/></svg>', spec)), 1)

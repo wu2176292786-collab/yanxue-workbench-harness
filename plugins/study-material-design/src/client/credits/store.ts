@@ -7,7 +7,6 @@
  */
 import { useEffect, useState } from 'react'
 import {
-  CreditsRequestError,
   fetchCreditPricing,
   fetchCreditSummary,
   fetchCreditTransactions,
@@ -29,7 +28,7 @@ interface Snapshot {
 let snapshot: Snapshot = { status: 'idle', bundle: null, error: '', pricing: null, fetchedAt: 0 }
 const listeners = new Set<(next: Snapshot) => void>()
 let inFlight: Promise<void> | null = null
-let pollTimer: ReturnType<typeof setInterval> | null = null
+let loadingLedger = false
 
 function emit(): void {
   for (const listener of listeners) listener(snapshot)
@@ -41,22 +40,41 @@ function set(patch: Partial<Snapshot>): void {
 }
 
 async function load(): Promise<void> {
-  if (inFlight) return inFlight
-  set({ status: snapshot.bundle ? 'ready' : 'loading', error: '' })
-  inFlight = (async () => {
-    try {
-      const bundle = await fetchCreditSummary()
-      set({ status: 'ready', bundle, error: '', fetchedAt: Date.now() })
-    } catch (error) {
-      const creditError = error as CreditsRequestError
-      set({
-        status: creditError?.unavailable === true ? 'unavailable' : 'error',
-        error: (error as Error)?.message ?? '积分服务暂时不可用',
-      })
-    } finally {
-      inFlight = null
+  if (inFlight) {
+    // 从概览快速切入明细时，已有的摘要请求不包含流水。
+    if (ledgerListeners.size && !loadingLedger) {
+      await inFlight
+      if (ledgerListeners.size) return load()
     }
-  })()
+    return inFlight
+  }
+  loadingLedger = ledgerListeners.size > 0
+  if (!snapshot.bundle) set({ status: 'loading', error: '' })
+  if (loadingLedger && ledger.status === 'idle') setLedger({ status: 'loading' })
+  const signal = AbortSignal.timeout(12_000)
+  inFlight = Promise.allSettled([
+    fetchCreditSummary(signal),
+    loadingLedger ? fetchCreditTransactions(20, signal) : null,
+  ] as const).then(([balance, rows]) => {
+    // 等同一轮的两项读取结束后再通知界面。某一项失败不阻断另一项。
+    if (balance.status === 'fulfilled') {
+      set({ status: 'ready', bundle: balance.value, error: '', fetchedAt: Date.now() })
+    } else {
+      set({
+        status: balance.reason?.unavailable === true ? 'unavailable' : 'error',
+        error: balance.reason?.message ?? '积分服务暂时不可用',
+      })
+    }
+    if (!ledgerListeners.size) return
+    if (rows.status === 'rejected') {
+      setLedger({ status: 'error', error: rows.reason?.message ?? '积分明细暂时不可用' })
+    } else if (rows.value !== null) {
+      setLedger({ status: 'ready', entries: rows.value, error: '' })
+    }
+  }).finally(() => {
+    inFlight = null
+    loadingLedger = false
+  })
   return inFlight
 }
 
@@ -81,21 +99,33 @@ export function useCredits(): Snapshot {
   return value
 }
 
-/** 订阅方存在时才轮询；余额变化不需要秒级，60 秒足够。 */
+// 多个积分入口共用一组定时器和可见性监听。仅在明细展开时加快轮询。
+let pollUsers = 0
+export function watchCreditUpdates(): () => void {
+  if (++pollUsers === 1) {
+    document.addEventListener('visibilitychange', refreshVisible)
+    schedulePoll()
+  }
+  return () => {
+    if (--pollUsers === 0) {
+      document.removeEventListener('visibilitychange', refreshVisible)
+      schedulePoll()
+    }
+  }
+}
+
+let pollTimer: ReturnType<typeof setInterval> | undefined
+function schedulePoll(): void {
+  clearInterval(pollTimer)
+  if (pollUsers) pollTimer = setInterval(refreshVisible, ledgerListeners.size ? 10_000 : 60_000)
+}
+
+function refreshVisible(): void {
+  if (!document.hidden) void load()
+}
+
 export function useCreditsAutoRefresh(): void {
-  useEffect(() => {
-    if (pollTimer === null) {
-      pollTimer = setInterval(() => {
-        if (listeners.size > 0 && !document.hidden) void load()
-      }, 60_000)
-    }
-    return () => {
-      if (listeners.size === 0 && pollTimer !== null) {
-        clearInterval(pollTimer)
-        pollTimer = null
-      }
-    }
-  }, [])
+  useEffect(watchCreditUpdates, [])
 }
 
 interface LedgerState {
@@ -112,22 +142,25 @@ function setLedger(patch: Partial<LedgerState>): void {
   for (const listener of ledgerListeners) listener(ledger)
 }
 
-export function loadCreditTransactions(force = false): void {
-  if (ledger.status === 'loading') return
-  if (!force && ledger.status === 'ready') return
-  setLedger({ status: 'loading', error: '' })
-  fetchCreditTransactions(20).then(
-    entries => setLedger({ status: 'ready', entries, error: '' }),
-    error => setLedger({ status: 'error', error: (error as Error)?.message ?? '积分明细暂时不可用' }),
-  )
+export function subscribeLedger(listener: (value: LedgerState) => void): () => void {
+  ledgerListeners.add(listener)
+  listener(ledger)
+  if (ledgerListeners.size === 1) {
+    schedulePoll()
+    void load()
+  }
+  return () => {
+    ledgerListeners.delete(listener)
+    if (!ledgerListeners.size) {
+      ledger = { status: 'idle', entries: [], error: '' }
+      schedulePoll()
+    }
+  }
 }
 
 export function useCreditTransactions(): LedgerState {
   const [value, setValue] = useState<LedgerState>(ledger)
-  useEffect(() => {
-    ledgerListeners.add(setValue)
-    return () => { ledgerListeners.delete(setValue) }
-  }, [])
+  useEffect(() => subscribeLedger(setValue), [])
   return value
 }
 

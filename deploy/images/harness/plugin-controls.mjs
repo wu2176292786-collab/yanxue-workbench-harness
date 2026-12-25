@@ -1,3 +1,5 @@
+import { assertProductionCatalog } from './production.mjs'
+
 /**
  * 平台下发的内置插件控制。实例不改镜像文件，只在每次启动重建出来的
  * 可写 profile 副本里摘除被平台停用的 bundle；因此镜像本身保持只读，
@@ -30,6 +32,9 @@ export function applyBuiltinPluginControls(profilePackage, catalog) {
 // A pilot cannot attest a downloaded override by its name or version alone.
 export function assertExpertCatalog(profile, catalog, env = process.env) {
   const pilot = env.YX_EXPERT_PROFILE === 'study-experts'
+  const production = env.YX_EXPERT_PROFILE === 'study-production'
+  if (production ? env.YX_STUDY_PRODUCTION !== '1' : env.YX_STUDY_PRODUCTION !== undefined)
+    throw Error('生产镜像与调度器配置不一致')
   const pilotInput = env.YX_EXPERT_PILOT_TOKEN !== undefined || env.YX_EXPERT_PILOT_BINDINGS !== undefined ||
     env.YX_STUDY_API_BASE === 'http://study-pilot:8896'
   if ((!pilot && pilotInput) || (pilot && env.YX_TENANT_TOKEN !== undefined))
@@ -37,16 +42,18 @@ export function assertExpertCatalog(profile, catalog, env = process.env) {
   const required = ['experts', 'material-design', 'planning', 'execution-canvas', 'manual'].map(n => 'dsh-study-' + n)
   const bundles = profile.dsh?.profile?.bundles ?? []
   if (!bundles.includes('dsh-study-experts')) {
-    if (env.YX_EXPERT_PROFILE === 'study-experts') throw new Error('试点镜像未加载专家插件')
+    if (pilot || production) throw new Error('工作台镜像未加载专家插件')
     return
   }
   if (!catalog || !Array.isArray(catalog.plugins)) throw new Error('无法验证试点插件目录')
+  if (production) assertProductionCatalog(catalog, env)
   for (const name of required) {
     if (!profile.dependencies?.[name] || !bundles.includes(name) || catalog.disabledPlugins?.includes(name))
       throw new Error('试点插件缺失或已停用 ' + name)
     if (catalog.plugins.some(p => p.name === name || p.replacesBuiltin === name))
       throw new Error('试点插件被替换 ' + name)
   }
+  if (production) return
   if (env.YX_EXPERT_PROFILE !== 'study-experts' || env.YX_STUDY_API_BASE !== 'http://study-pilot:8896' ||
       !env.YX_EXPERT_PILOT_TOKEN?.trim()) throw new Error('试点镜像必须使用隔离服务和独立租户凭据')
 }

@@ -17,6 +17,7 @@ TTL = 24*60*60*1000
 # 超时是僵尸任务守卫，不是尺寸门；尺寸约束由渲染器自身的 16×/128MiB 上限承担。
 TIMEOUT_S = int(os.environ.get('YX_PRESS_TIMEOUT_S') or 2400)
 stop = False
+dual_ready = False
 
 
 def now():
@@ -36,7 +37,15 @@ def connect(folder):
 
 
 def beat(db):
-    db.execute("INSERT OR REPLACE INTO worker VALUES(1,?)", (now(),))
+    stamp = now()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("INSERT OR REPLACE INTO worker VALUES(1,?)", (stamp,))
+        db.execute("INSERT OR REPLACE INTO desk_worker VALUES(1,?)", (stamp,))
+        if dual_ready:
+            db.execute("INSERT OR REPLACE INTO dual_worker VALUES(1,?)", (stamp,))
+        else:
+            db.execute("DELETE FROM dual_worker")
 
 
 def cleanup(db, folder):
@@ -54,7 +63,7 @@ def cleanup(db, folder):
 def process(db, folder):
     job = db.execute("""UPDATE jobs SET state='running',updated=?,progress=2
                      WHERE id=(SELECT id FROM jobs WHERE state='queued' ORDER BY created,rowid LIMIT 1)
-                     AND NOT EXISTS(SELECT 1 FROM jobs WHERE state='running') RETURNING id""", (now(),)).fetchone()
+                     AND NOT EXISTS(SELECT 1 FROM jobs WHERE state='running') RETURNING id,spec""", (now(),)).fetchone()
     if not job:
         return False
     jid = job[0]
@@ -64,9 +73,11 @@ def process(db, folder):
     error, result, child = '印刷文件处理失败，请检查底图和服务环境', None, None
     try:
         work.mkdir(mode=0o700)
+        dual = dual_ready and json.loads(job[1]).get('engine') == 'dual-v1'
         child = subprocess.Popen([sys.executable, '-P', str(HERE/'render.py'), str(folder), jid],
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                                 env={'PATH': os.environ['PATH'], 'OPENBLAS_NUM_THREADS': '1',
+                                 env={'PATH': os.environ['PATH'], 'YX_PRESS_DUAL': 'on' if dual else 'off', 'OPENBLAS_NUM_THREADS': '1',
+                                      'YX_NCNN_THREADS': os.environ.get('YX_NCNN_THREADS', '2'),
                                       'OMP_NUM_THREADS': '1', 'PYTHONDONTWRITEBYTECODE': '1'})
         while True:
             try:
@@ -118,6 +129,16 @@ def main():
     # Fail startup rather than claiming jobs with missing runtime dependencies.
     from render import load_net
     load_net()
+    global dual_ready
+    if os.environ.get('YX_PRESS_DUAL') == 'on':
+        try:
+            from dual import verify_models, net
+            verify_models()
+            for name in ('digital-art-4x', 'upscayl-lite-4x'):
+                net(name)
+            dual_ready = True
+        except Exception as exc:
+            print('双阶段模型不可用，继续标准制版', exc, file=sys.stderr)
     signal.signal(signal.SIGTERM, shutdown)
     signal.signal(signal.SIGINT, shutdown)
     last = 0

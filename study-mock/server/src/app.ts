@@ -67,6 +67,7 @@ import { mapClientFromEnv, type MapClient } from './planning/map-client.ts';
 import type { PlanningStore } from './planning/store.ts';
 import type { ContextStore } from './context/store.ts';
 import { registerVisualRoutes } from './visual/routes.ts';
+import { registerDeskRoutes } from './studio/desk/routes.ts';
 import { registerStudioRoutes } from './studio/routes.ts';
 import { pendingJobs,visualMatches } from './studio/background.ts';
 import { backgroundOf, studioSpecOf, itemView, withOutputCheck } from './studio/sheet.ts';
@@ -1225,7 +1226,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     patchProject: async (projectId, patch) => { await requireProjectStore().patchProject(projectId, patch); },
   });
   registerTelemetry(app, { sink: deps.telemetry, tenantIdOf });
-  registerStudioRoutes(app, { visualStore: deps.visualStore, loadProject, assertProjectWrite,
+  const press = registerStudioRoutes(app, { visualStore: deps.visualStore, loadProject, assertProjectWrite,
     backgroundAsset: async (req,pid,row,id,raw)=>{
       if(!deps.assetStore || !/^a_[a-f0-9-]+$/.test(id)) throw new HttpError(400,'invalid_asset','素材无效');
       const asset=await deps.assetStore.read(id,scopeToUser(req),await workspaceIdsOf(req),tenantIdOf(req));
@@ -1237,6 +1238,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     },
     savePrint: (req,materialId,name,recipe,png)=>savePrintAsset(req,deps.assetStore,tenantIdOf(req)??null,materialId,name,recipe,png),
     savePressPdf: (req,meta,pdf)=>savePressPdfAsset(req,deps.assetStore,tenantIdOf(req)??null,meta,pdf),
+  });
+  registerDeskRoutes(app, {
+    press,
+    workspaceStore: deps.workspaceStore,
+    planningStore: deps.planningStore,
+    loadProject, assertProjectWrite, requireProjectStore, workspaceIdsOf, roleInWorkspace,
+    assetStore: deps.assetStore, storage,
   });
   registerVisualRoutes(app, {
     visualStore: deps.visualStore,

@@ -178,6 +178,7 @@ export function validateContainerCreate(
   if (!isPlainObject(labels)) return reject("create_labels_missing");
   for (const [key, value] of Object.entries(labels)) {
     if (typeof value !== "string") return reject("create_label_value_type");
+    if (key === "yx.study-profile" || key === "yx.tenant-token-file") return reject("create_image_label_override");
     for (const prefix of FORBIDDEN_LABEL_PREFIXES) {
       if (key.startsWith(prefix)) return reject("create_label_forbidden_prefix");
     }
@@ -193,6 +194,10 @@ export function validateContainerCreate(
   const stringLabels = labels as Record<string, string>;
   const tenant = stringLabels[TENANT_LABEL];
   const prewarm = stringLabels[PREWARM_LABEL];
+  const adopted = stringLabels["yx.adopted-tenant-id"];
+  if (adopted !== undefined && (prewarm !== "true" || !TENANT_ID_PATTERN.test(adopted))) {
+    return reject("create_label_adoption_invalid");
+  }
   if (tenant !== undefined && prewarm !== undefined) return reject("create_label_tenant_prewarm_both");
   if (tenant !== undefined && !TENANT_ID_PATTERN.test(tenant)) return reject("create_label_tenant_invalid");
   if (prewarm !== undefined && prewarm !== "true") return reject("create_label_prewarm_invalid");
@@ -223,11 +228,25 @@ export function validateContainerCreate(
     const eq = entry.indexOf("=");
     if (eq <= 0) return reject("create_env_entry_shape");
     const key = entry.slice(0, eq);
+    if (key === "YX_EXPERT_PROFILE") return reject("create_image_profile_override");
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) return reject("create_env_key_invalid");
     if (seenKeys.has(key)) return reject("create_env_key_duplicate");
     seenKeys.add(key);
     if (/^DOCKER_|^BUILDKIT|^COMPOSE_/i.test(key)) return reject("create_env_docker_control");
     totalBytes += Buffer.byteLength(entry, "utf8") + 1;
+  }
+  if (adopted !== undefined && (!Array.isArray(env) || !env.includes(`YX_TENANT_ID=${adopted}`))) {
+    return reject("create_adopted_tenant_mismatch");
+  }
+  const expectedTenant = adopted ?? tenant ?? "__prewarm__";
+  if (Array.isArray(env)) {
+    const production = env.includes("YX_STUDY_PRODUCTION=1");
+    if ((production || seenKeys.has("YX_TENANT_ID")) && !env.includes(`YX_TENANT_ID=${expectedTenant}`)) {
+      return reject("create_tenant_identity");
+    }
+    if ((production || seenKeys.has("YX_INSTANCE_ID")) && !env.includes(`YX_INSTANCE_ID=${instanceId}`)) {
+      return reject("create_instance_identity");
+    }
   }
   if (totalBytes > config.envTotalBytesMax) return reject("create_env_too_large");
 

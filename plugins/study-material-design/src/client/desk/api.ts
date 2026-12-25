@@ -1,0 +1,68 @@
+import type { ProofResult } from './ProofChecks.tsx'
+import type { Direction } from './visual.ts'
+import type { Brief } from './brief.ts'
+import type { Project } from '../pages/api-projects.ts'
+import { ApiError, request } from '../pages/api.ts'
+
+const read = (signal?: AbortSignal): RequestInit => ({ cache: 'no-store', credentials: 'same-origin', signal })
+// 本地关闭编辑功能时保留原工作台入口。未部署接口或未入选试点时隐藏。
+export async function deskVisible(signal: AbortSignal) {
+  try {
+    const flags = await request<{enabled:boolean;hidden?:boolean}>('/api/studio/desk', read(signal))
+    return typeof flags.enabled === 'boolean' && flags.hidden !== true
+  } catch {
+    return false
+  }
+}
+export async function deskEnabled(signal?: AbortSignal) {
+  try {
+    return (await request<{ enabled: boolean }>('/api/studio/desk', read(signal))).enabled === true
+  } catch {
+    return false
+  }
+}
+
+type DeskProject = Pick<Project, 'projectId' | 'name' | 'school' | 'theme' | 'activityDate' | 'location' | 'audience' | 'headcount' | 'courses' | 'brandColor' | 'updatedAt'>
+export type DeskChoice = DeskProject & { deskUpdatedAt: number | null }
+export interface DeskDoc {
+  effectiveFinalIds?: string[]
+  factChanges?: Record<string,import('./FactReview.tsx').FactChange[]>
+  generation?: import("./quotes.ts").Generation
+  proofs?: Record<string,ProofResult>
+  brief?: Brief
+  directions?: Direction[]
+  projectId: string
+  project: DeskProject
+  access: { actorId: string; role: string; canWrite: boolean }
+  sheetRows?: Array<{ id: string; materialId: string; quantity: number; proposed?: boolean }>
+  assets: Array<{ id: string; filename: string; width: number; height: number; version: string; ownerId: string; url: string }>
+  revision: number
+  updatedAt: number | null
+  state: Record<string, unknown>
+}
+
+async function readDoc(id: string, init: RequestInit) {
+  const doc = await request<DeskDoc>(`/api/projects/${encodeURIComponent(id)}/studio/desk`, init)
+  if (doc.projectId !== id || doc.project.projectId !== id) throw Error('项目资料不一致')
+  return doc
+}
+
+export async function loadDesk(target?: string, signal?: AbortSignal) {
+  const { projects } = await request<{ projects: DeskChoice[] }>('/api/studio/desk/projects', read(signal))
+  if (target !== undefined && !projects.some(p => p.projectId === target)) throw new ApiError(404, 'project_not_found', '项目已移除或无权访问')
+  if (!projects.length) return { projects, doc: null }
+  const current = target ?? (await request<{ projectId: string | null }>('/api/workspace', read(signal))).projectId
+  const id = projects.find(p => p.projectId === current)?.projectId ?? projects[0]!.projectId
+  return { projects, doc: await readDoc(id, read(signal)) }
+}
+
+const post = (body: unknown, signal?: AbortSignal): RequestInit => ({
+  ...read(signal), method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+})
+
+export function focusDesk(projectId: string, signal?: AbortSignal) {
+  return request<{ ok: boolean }>('/api/workspace-focus', post({ projectId }, signal))
+}
+export function saveDesk(id: string, revision: number, command: string, payload: Record<string, unknown>, signal?: AbortSignal) {
+  return readDoc(id, post({ revision, command, payload }, signal))
+}

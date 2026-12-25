@@ -101,6 +101,24 @@ describe("create：合法基线（CLI 实抓形状）", () => {
     assert.equal(verdict.ok, true, `应放行，实际 ${verdict.code}`);
   });
 
+  test("已认领池卷只接受原实例、同一租户和预热来源标签", () => {
+    const config = baseConfig();
+    const body = legitCreate(config);
+    delete body.Labels["yx.tenant-id"];
+    body.Labels["yx.prewarm"] = "true";
+    body.Labels["yx.adopted-tenant-id"] = "tenantabc";
+    body.HostConfig.Binds = ["yx-prewarm-inst_0123456789abcdef-data:/data"];
+    body.Env = ["YX_TENANT_ID=tenantabc"];
+    assert.equal(validateContainerCreate(body, LEGIT_NAME, config).ok, true);
+    body.Env = ["YX_TENANT_ID=other"];
+    assert.equal(validateContainerCreate(body, LEGIT_NAME, config).ok, false);
+    body.Env = ["YX_TENANT_ID=tenantabc"];
+    body.HostConfig.Binds = ["yx-prewarm-inst_ffffffffffffffff-data:/data"];
+    assert.equal(validateContainerCreate(body, LEGIT_NAME, config).ok, false);
+    body.HostConfig.Binds = ["yx-tenant-tenantabc-data:/data"];
+    assert.equal(validateContainerCreate(body, LEGIT_NAME, config).ok, false);
+  });
+
   test("Env:null 放行（CLI 不带 --env-file 的真实抓包形状）", () => {
     const config = baseConfig();
     const body = legitCreate(config);
@@ -121,6 +139,10 @@ describe("create：合法基线（CLI 实抓形状）", () => {
 describe("create：归属与身份矩阵", () => {
   const cases = [
     ["省略 owner 标签（代理补齐）", (body) => { delete body.Labels["yx.spawner.owner"]; }, true],
+    ["禁止伪造镜像类型", body => { body.Labels["yx.study-profile"] = "study-production"; }, false],
+    ["禁止伪造文件续签支持", body => { body.Labels["yx.tenant-token-file"] = "1"; }, false],
+    ["禁止覆盖镜像内置配置", body => { body.Env = ["YX_EXPERT_PROFILE=study-production"]; }, false],
+    ["已认领卷必须来自预热", body => { body.Labels["yx.adopted-tenant-id"] = "tenantabc"; }, false],
     ["假 owner 标签", (body) => { body.Labels["yx.spawner.owner"] = "yx-staging"; }, false],
     ["伪造 compose 系统标签", (body) => { body.Labels["com.docker.compose.project"] = "yx-cloud"; }, false],
     ["实例标签与容器名不一致", (body) => { body.Labels["yx.instance-id"] = "inst_ffffffffffffffff"; }, false],

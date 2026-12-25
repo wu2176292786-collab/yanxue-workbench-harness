@@ -164,3 +164,16 @@ describe("container hardening args", () => {
     await assert.rejects(runtime.replaceTenantToken(cid, "not-a-jwt"));
   });
 });
+
+test("volume probes only treat explicit missing-volume errors as absence", async () => {
+  const runtime = new DockerRuntime({});
+  for (const message of ["Error response from daemon: volume_not_found", "no such volume: test"]) {
+    runtime.run = async () => { throw new Error(message); };
+    assert.equal(await runtime.volumeExists("test"), false);
+  }
+  for (const message of ["permission denied", "socket: no such file or directory", "host not found"]) {
+    runtime.run = async () => { throw new Error(message); };
+    await assert.rejects(runtime.volumeExists("test"), /检查数据卷/);
+    await assert.rejects(runtime.ensureVolume("test"), /检查数据卷/);
+  }
+});
