@@ -1,6 +1,6 @@
 # 契约 2/3：用户实例 ↔ 模型网关
 
-> 版本：v0.2（SPIKE-04 容器实测回填后，待评审）｜状态：待评审（TASK-0.2 评审方：Devin）｜日期：2026-12-03
+> 版本：v0.4（物料设计台单实例候选，待评审）｜状态：待评审（TASK-0.2 评审方：Devin）｜日期：2026-12-25
 > 契约所有者：TASK-0.2｜实现方：TASK-2.1（LiteLLM 配置）、TASK-2.2（虚拟密钥）、TASK-2.3（并发闸门/公平排队）、TASK-2.5（生图走网关）、TASK-2.4（额度提示 UI 的消费方）
 > 消费方：M1（study-lite 配置）、M2、M5（生图队列）、M6（压测）
 > 依据：`DEPLOY-PLAN.md` §2.4/§2.5；`docs/deploy/spike-04-report.md`（含 2026-12-03 容器端到端实测，7/7 通过）；`dsh-image-gen@0.12.5` 源码；`@deepseek-ai/dsh-llm-pi-ai` / `@earendil-works/pi-ai` 源码；TBD-1（¥5/天 + 10 张图/天，已确认）
@@ -440,3 +440,4 @@
 | v0.1 | 2026-12-03 | 初稿：虚拟密钥、双文本形态、生图/编辑端点、错误码枚举、排队与计量、边界情况 |
 | v0.2 | 2026-12-03 | **SPIKE-04 容器实测回填**：预算错误码 402→422、RPM 429 对齐原生 `throttling_error`；新增 §6.4 原生错误形状与映射；`/v1/images/edits` 的 pass-through 结论修正为不可用，改用 `mode: image_edit` 原生路由并标注 `image[]` 改写风险；补充模型计价必填、按张数非原生支持、响应字段被规范化等实测约束；更新验收点与待验证表 |
 | v0.3 | 2026-12-03 | **TASK-2.5 回填**：`image_quota_exhausted` 402→**422**（D5 预算类统一）；GW-9 关闭——前置 quota service 内嵌于 gateway-front、只代理图片路由，Redis Lua 原子预扣/结算，失败释放、结果未知保守保留，自然日窗口按 Asia/Shanghai 编码在 key 上。实测见 `docs/deploy/m2-quota-report.md`。 |
+| v0.4 | 2026-12-25 | §6.2 增加设计台文案试点标记、参数和路由限制、请求号留存、重复任务 409 及不自动重试约定。同步修订 [物料设计台试点接口](desk-paid-pilot.md)。未上线。 |
