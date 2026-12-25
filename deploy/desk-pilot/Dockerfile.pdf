@@ -1,0 +1,8 @@
+# Use the running backend image by immutable digest. This layer adds no application changes.
+ARG BASE
+FROM ${BASE}
+RUN set -eu; test "$(id -u)" = 0; \
+    apt-get -o Acquire::Retries=3 update; \
+    apt-get install -y --no-install-recommends --no-upgrade poppler-utils; \
+    rm -rf /var/lib/apt/lists/*; \
+    pdfinfo -v; pdfimages -v

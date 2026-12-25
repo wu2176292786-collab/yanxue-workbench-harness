@@ -1,0 +1,80 @@
+--- a/src/config.ts
++++ b/src/config.ts
+@@ -0,0 +1 @@
++import { readPilot, type DeskPilot } from "./platform/desk-pilot.ts";
+@@ -95,0 +97 @@
++  deskPilot?: DeskPilot | null;
+@@ -559,0 +562 @@
++    deskPilot: readPilot(env,canary,platformToken),
+--- a/src/instances/manager.ts
++++ b/src/instances/manager.ts
+@@ -886,0 +887,6 @@
++      const env = this.buildTenantEnv(current.id,host,user.tenantId,tenantToken,key.key);
++      const pilot = this.instances.deskPilot;
++      if (pilot && pinnedImage && current.id===pilot.instance &&
++          current.user_id===pilot.user && current.tenant_id===pilot.tenant) {
++        env.YX_PLATFORM_CONFIG_TOKEN = pilot.token;
++      }
+@@ -894 +900 @@
+-        env: this.buildTenantEnv(current.id, host, user.tenantId, tenantToken, key.key),
++        env,
+--- a/src/http/app.ts
++++ b/src/http/app.ts
+@@ -0,0 +1 @@
++import { bound, candidate, pilotPath, reserved, scopedToken, stage } from "../platform/desk-pilot.ts";
+@@ -1177,0 +1179,28 @@
++    // 独立路径和表单字段。旧管理服务遇到试点请求只能拒绝，不能误发全平台。
++    if (path === "/admin/plugins/desk-pilot" && method === "POST") {
++      const user = await adminUser(req);
++      assertSameOrigin(req,config);
++      requirePlatform();
++      const p = config.instances.deskPilot;
++      const boundary = boundaryFrom(req.headers["content-type"]);
++      if (!p || !boundary || !req.headers.origin) throw new AppError("forbidden");
++      const form = parseMultipart(await readBody(req,21*1024*1024),boundary);
++      const remove = form.fields.get("action")==="remove";
++      if (form.fields.get("instance")!==p.instance || form.fields.get("sha256")!==p.sha ||
++          form.files.length!==(remove?0:1) || (!remove && (form.files[0]?.name!=="pilotPackage" ||
++          form.fields.get("action")!=="stage"))) throw new AppError("invalid_request");
++      if (!remove && !(await bound(pool,p,true))) throw new AppError("forbidden");
++      const data = remove ? null : form.files[0]!.data;
++      stage(config,p,data);
++      try {
++        await writeAudit(pool,{ actorUserId:user.userId,actorIp:requestContext(req,config).ip,
++          action:remove?"plugin.disabled":"plugin.uploaded",targetType:"desk_pilot",targetId:p.instance,
++          metadata:{version:"0.4.12",sha256:p.sha,globalPublish:false} });
++      } catch (error) {
++        if (!remove) stage(config,p,null);
++        throw error;
++      }
++      sendJson(res,200,{ staged:!remove, instance:p.instance, sha256:p.sha, globalPublish:false });
++      return true;
++    }
++
+@@ -1192,0 +1222 @@
++        if (reserved(info)) throw new AppError("invalid_request");
+@@ -1306,0 +1337 @@
++        if (reserved(info)) throw new AppError("invalid_request");
+@@ -1561 +1592,3 @@
+-    if (!distributionAuthorized(req)) {
++    const configured = config.instances.deskPilot;
++    const pilot = configured && scopedToken(req.headers.authorization,configured) ? configured : null;
++    if (!pilot && !distributionAuthorized(req)) {
+@@ -1572,2 +1605,15 @@
+-      sendJson(res, 200, catalog);
+-      return true;
++      const choice = pilot && await bound(pool,pilot) ? candidate(config,pilot,catalog) : null;
++      if (pilot) res.setHeader("cache-control","private, no-store");
++      sendJson(res, 200, choice?.catalog ?? catalog);
++      return true;
++    }
++    if (path.startsWith(pilotPath) && method==="GET" && pilot && await bound(pool,pilot)) {
++      const source = platform.readCatalog();
++      const choice = source && candidate(config,pilot,source);
++      if (choice && choice.path===path) {
++        const headersForPilot = {"content-type":"application/gzip","cache-control":"private, no-store"};
++        applySecurityHeaders(headersForPilot,config);
++        res.writeHead(200,headersForPilot);
++        res.end(choice.bytes);
++        return true;
++      }
