@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { useDesk } from './context.tsx'
-import { current, dimensions, editable, itemLabel, items, statuses, type Design, type DeskItem } from './items.ts'
+import { current, dimensions, editable, findAsset, itemLabel, items, statuses, type Design, type DeskItem } from './items.ts'
 import { DesignSvg } from './DesignPreview.tsx'
 import { paletteOf } from './palette.ts'
 import { layerNames, styleOf } from './layout.ts'
-import { visuals } from './visual.ts'
-import { transfer, type Field } from './transfer.ts'
+import { visuals, type Direction } from './visual.ts'
+import { textLayers, transfer, type Field } from './transfer.ts'
 import { quotes } from './quotes.ts'
 import type { DeskDoc } from './api.ts'
 
@@ -15,23 +15,28 @@ type Batch = {id:string; authorId:string; changed:string[]; targets:{itemId:stri
 const batches = (doc:DeskDoc) => (doc.state.styleBatches ?? []) as Batch[]
 export const openStyleBatch = () => window.dispatchEvent(new Event('desk:open-style-batch'))
 
-function differences(item:DeskItem,next:Design) {
+function differences(doc:DeskDoc,item:DeskItem,next:Design) {
   const before = current(item).design
   const font = {sans:'黑体',serif:'宋体'}
   const changes:string[] = []
   const oldColors=paletteOf(before), colors=paletteOf(next)
   if (colors.some((color,i)=>color!==oldColors[i])) changes.push('色板 '+oldColors.join('、')+' → '+colors.join('、'))
-  for (const key of ['title','activity','date'] as const) {
+  for (const key of textLayers) {
+    if (!next[key]) continue
     const a = styleOf(before,key,item), b = styleOf(next,key,item)
     if (a.color!==b.color) changes.push(layerNames[key]+' '+a.color+' → '+b.color)
     if (a.font!==b.font) changes.push(layerNames[key]+' '+font[a.font]+' → '+font[b.font])
   }
   if (before.title!==next.title) changes.push('主标题 '+(before.title||'空')+' → '+next.title)
-  if (before.logo!==next.logo) changes.push('标识 '+(before.logo?.id||'无')+' → '+next.logo?.id+' · '+next.logo?.version)
+  if (before.logo!==next.logo && next.logo) {
+    const oldLogo = findAsset(doc,before.logo ?? null)
+    const logo = findAsset(doc,next.logo)
+    changes.push('标识 '+(oldLogo?.filename || '无')+' → '+logo?.filename+' · '+next.logo.version)
+  }
   return changes.join(' / ') || '无变化，保留原版'
 }
 
-export function StyleBatch({dirty,onQuote}:{dirty:Record<string,unknown>;onQuote:(ids:string[])=>void}) {
+export function StyleBatch({dirty,onQuote,direction}:{direction?:Direction;dirty:Record<string,unknown>;onQuote:(ids:string[])=>void}) {
   const {doc,run,reload} = useDesk()
   const dialog = useRef<HTMLDialogElement>(null)
   const [retry,setRetry] = useState(false)
@@ -49,6 +54,10 @@ export function StyleBatch({dirty,onQuote}:{dirty:Record<string,unknown>;onQuote
   const options = all.filter(i=>i.materialId==='poster' && current(i).version && !current(i).blocked && !dirty[i.id])
     .map(i=>({id:i.id,name:itemLabel(i),version:current(i).version,design:current(i).design}))
   if (visual && !visual.blocked) options.unshift({id:'',name:'主视觉 · '+visual.name,version:visual.version,design:{...visual,background:null}})
+  // 未确认的方向只供比对，不能冒用上一版主视觉的授权和版本。
+  if (direction && (visual?.blocked || visual?.template!==direction.template)) {
+    options.unshift({id:'preview',name:direction.name,version:0,design:{...direction,background:null}})
+  }
   const from = options.find(o=>o.id===source)
   const rows = all.filter(i=>i.id!==source).map(item=>{
     const old = current(item)
@@ -83,7 +92,7 @@ export function StyleBatch({dirty,onQuote}:{dirty:Record<string,unknown>;onQuote
   })
   if (!doc.access.canWrite || !all.length) return null
   const apply = async () => {
-    if (!from || !count || stale) return
+    if (!from?.version || !count || stale) return
     setBusy(true)
     try {
       const next = await run('applyStyleBatch',{source:{itemId:from.id||undefined,version:from.version},
@@ -106,7 +115,7 @@ export function StyleBatch({dirty,onQuote}:{dirty:Record<string,unknown>;onQuote
     finally {setBusy(false)}
   }
   return <>
-    <button type="button" disabled={busy} onClick={open}>套用风格</button>
+    {!direction && <button type="button" disabled={busy} onClick={open}>套用风格</button>}
     {notice && <span role="status">{notice}</span>}
     {last && <button type="button" disabled={busy||last.changed.some(id=>!!dirty[id])}
       title="仅恢复仍可编辑且没有新版本的物料" onClick={()=>void undo()}>撤销本批 · {last.changed.length} 件</button>}
@@ -131,7 +140,7 @@ export function StyleBatch({dirty,onQuote}:{dirty:Record<string,unknown>;onQuote
         }}>重新预览</button></div> : <>
         <div className="md-tools">
           <select aria-label="风格来源" disabled={confirm} value={source} onChange={e=>{setSource(e.target.value);setSelection(undefined);setFields(initial);setKeep(true)}}>
-            {options.map(o=><option key={o.id} value={o.id}>{o.name} · 第 {o.version} 版</option>)}
+            {options.map(o=><option key={o.id} value={o.id}>{o.name} · {o.version ? '第 '+o.version+' 版' : '待确认'}</option>)}
           </select>
           <label><input type="checkbox" checked={keep} disabled={confirm} onChange={e=>{setKeep(e.target.checked);setFields(fields.filter(f=>f!=='title'))}}/>保留文案</label>
           {([...initial,...(!keep?['title' as const]:[])]).map(f=><label key={f}>
@@ -152,11 +161,11 @@ export function StyleBatch({dirty,onQuote}:{dirty:Record<string,unknown>;onQuote
             {itemLabel(item)}<small>第 {old.version} 版 · {dimensions(item)}</small>
             {!!(doc as DeskDoc & {factChanges?:Record<string,unknown[]>}).factChanges?.[item.id]?.length && <small>资料待复核</small>}</label>
           {!reason && <div><DesignSvg item={item} design={old.design} assets={doc.assets}/>→<DesignSvg item={item} design={design} assets={doc.assets}/></div>}
-          <small>{reason||differences(item,design)}</small>
+          <small>{reason ? reason+'，已跳过' : differences(doc,item,design)}</small>
         </article>)}
         <footer className="md-tools">
           <strong>推荐 {recommended.length} · 可选 {available.length} · 已选 {selected.length} · 锁定 {locked}</strong>
-          {confirm ? <>
+          {from?.version===0 ? <span>仅预览。请先在右栏确认主视觉，再套用到选中稿。</span> : confirm ? <>
             <button type="button" disabled={busy} onClick={()=>setConfirm(false)}>返回选择</button>
             <button type="button" className="md-primary" disabled={busy||!count} onClick={()=>void apply()}>确认免费套用 {count} 件</button>
           </> : <>
