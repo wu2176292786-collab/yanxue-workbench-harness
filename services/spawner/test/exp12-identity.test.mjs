@@ -76,3 +76,30 @@ test('cutover requires Docker CLI and the proxy owner check to target the same e
     assert.throws(() => loadConfig({...production,...patch}))
   }
 })
+
+test('cutover rejects a missing or unsupported desktop pilot version and reused pilot credentials', () => {
+  const pilot = { ...settings,
+    YX_INSTANCE_CANARY_USER_ID: 'u_123456789012', YX_INSTANCE_CANARY_IMAGE_ID: 'sha256:' + key(),
+    YX_DESK_PILOT_TENANT: 't_0123456789abcdef', YX_DESK_PILOT_INSTANCE: 'inst_0123456789abcdef',
+    YX_DESK_PILOT_TOKEN: key(), YX_DESK_PILOT_SHA256: key(),
+    YX_STUDENT_A5_PILOT_USER_ID: 'u_123456789012', YX_STUDENT_A5_BROWSER_PROOF_KEY: key(),
+  }
+  assert.throws(() => loadConfig(pilot), /YX_DESK_PILOT_VERSION/)
+  pilot.YX_DESK_PILOT_VERSION = '0.4.12'
+  assert.equal(loadConfig(pilot).instances.deskPilot.instance, pilot.YX_DESK_PILOT_INSTANCE)
+  for (const field of ['YX_STUDENT_A5_BROWSER_PROOF_KEY','YX_DESK_WORKER_TOKEN','YX_DESK_BILLING_TOKEN','YX_DESK_REVIEW_TOKEN']) {
+    assert.throws(() => loadConfig({ ...pilot, [field]: settings.YX_INSTANCE_CATALOG_TOKEN }))
+    assert.throws(() => loadConfig({ ...pilot, [field]: pilot.YX_DESK_PILOT_TOKEN }))
+  }
+  pilot.YX_DESK_PILOT_VERSION = '0.4.99'
+  assert.throws(() => loadConfig(pilot), /YX_DESK_PILOT_VERSION/)
+})
+
+test('partial desktop credentials and malformed prewarm hold manifests cannot start a cutover', () => {
+  for (const name of ['YX_DESK_WORKER_TOKEN','YX_DESK_BILLING_TOKEN','YX_DESK_REVIEW_TOKEN']) {
+    assert.throws(() => loadConfig({...settings, [name]:key()}), /YX_DESK_PILOT/)
+  }
+  for (const ids of ['', 'invalid','inst_0123456789abcdef,inst_0123456789abcdef']) {
+    assert.throws(() => loadConfig({...settings, YX_PREWARM_HOLD_IDS:ids}), /YX_PREWARM_HOLD_IDS/)
+  }
+})
