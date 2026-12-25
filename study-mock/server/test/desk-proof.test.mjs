@@ -116,6 +116,12 @@ test('学生胸牌份数与已核人数不同只作业务建议，不拦截确�
   const teacher=(await ok(post(4,'createItem',{materialId:'badge',purpose:'教师',quantity:5}))).state.items[1];
   const doc=await ok(post(5,'saveDraft',{itemId:teacher.id,version:0,design:{...design,title:'教师'}}));
   assert.equal(doc.proofs[teacher.id].issues.some(i=>i.code==='badge-quantity'),false);
+  assert.equal(doc.state.items[0].badgeRole,'学生');
+  assert.equal(teacher.badgeRole,'教师');
+  const copy=await ok(post(6,'restoreCopy',{itemId:teacher.id,version:1}));
+  const restored=copy.state.items[2];
+  assert.equal(restored.badgeRole,'教师');
+  assert.equal(copy.proofs[restored.id].issues.some(i=>i.code==='badge-quantity'),false);
 });
 
 test('副标题、正文等层的个人信息和内部资料逐层标记，禁出内容不回显在校稿清单，不能带警示绕过',async t=>{

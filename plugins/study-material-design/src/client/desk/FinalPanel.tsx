@@ -1,5 +1,5 @@
 import { useDesk } from './context.tsx'
-import { current, type DeskItem } from './items.ts'
+import { current, itemLabel, type DeskItem } from './items.ts'
 
 interface Stamp {itemId:string; version:number; authorId:string; createdAt:number}
 type Confirmation = Stamp & ({reason:string} | {confirmer:string; confirmedAt:number; evidence:string})
@@ -20,7 +20,8 @@ export function FinalPanel({item,version,blocking,disabled,act}:Props) {
     ((doc.state[key] ?? []) as T[]).findLast(r=>r.itemId===item.id && r.version===version)
   const confirmation=record<Confirmation>('schoolConfirmations')
   const lock=record('finalLocks')
-  const reopen=record<Stamp & {nextVersion:number;reason:string}>('finalReopens')
+  const reopen=record<Stamp & {nextItemId?:string;nextVersion:number;reason:string}>('finalReopens')
+  const copy=((doc.state.items ?? []) as DeskItem[]).find(i=>i.id===reopen?.nextItemId)
   const latest=current(item)
   const owner=doc.access.role==='owner'
   const allowed=(owner || doc.access.role==='admin') && doc.access.canWrite && !item.removedAt &&
@@ -41,7 +42,7 @@ export function FinalPanel({item,version,blocking,disabled,act}:Props) {
     </>}
     {lock && <small>锁定 {by(lock)}</small>}
     {reopen && <>
-      <b>已重开为第 {reopen.nextVersion} 版</b>
+      <b>已重开为{copy ? itemLabel(copy)+' ': ''}第 {reopen.nextVersion} 版</b>
       <p>{reopen.reason}</p>
       <small>重开 {by(reopen)}</small>
     </>}
@@ -49,9 +50,9 @@ export function FinalPanel({item,version,blocking,disabled,act}:Props) {
       e.preventDefault()
       void act('reopenFinal',{reason:new FormData(e.currentTarget).get('reason')})
     }}>
-      <small>旧终稿将保留，重开后需重新送审和确认。</small>
+      <small>原件保持锁定，副本需重新送审和确认。</small>
       <input required maxLength={500} name="reason" aria-label="重开理由" placeholder="填写重开理由"/>
-      <button disabled={disabled}>重开为第 {version+1} 版</button>
+      <button disabled={disabled}>重开为新副本</button>
     </form>}
     {reviewing && <>
       {blocking && <small>请先处理阻断意见再锁定。</small>}

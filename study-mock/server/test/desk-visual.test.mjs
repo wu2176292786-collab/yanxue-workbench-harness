@@ -39,7 +39,8 @@ test('只有负责人能确认当前版本的授权图，替换保留历史且�
   assert.deepEqual(initial.logo,reference);
   assert.equal(initial.authorId,ownerId);
   assert.equal((await confirm(3,{template:'folio'})).statusCode,409);
-  const next = (await confirm(3,{template:'folio',previousVersion:1,reference:null})).json();
+  assert.equal((await confirm(3,{template:'folio',scene:'lights',previousVersion:1})).statusCode,409);
+  const next = (await confirm(3,{template:'folio',scene:'nature',previousVersion:1,reference:null})).json();
   assert.deepEqual(next.state.items,saved.state.items);
   assert.deepEqual(next.state.visuals.map(v=>v.version),[1,2]);
   assert.deepEqual(next.state.visuals[0],initial);

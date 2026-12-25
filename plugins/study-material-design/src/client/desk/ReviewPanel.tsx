@@ -1,6 +1,7 @@
 import { jobStatusLabels, type Job, type Charge } from './GenerationJobs.tsx'
 import { paidModeNames, paidStatusLabels } from './PaidPanel.tsx'
 import { SampleDownload } from './SampleDownload.tsx'
+import { bannerFormat } from './formats.ts'
 import { BannerPress } from './BannerPress.tsx'
 import { FinalPanel } from './FinalPanel.tsx'
 import { ProofChecks } from './ProofChecks.tsx'
@@ -117,6 +118,7 @@ function ReviewBody({item, dirty, onCopy, locate}:{item:DeskItem; locate(layer:L
   const [version, select] = useState(current(item).version)
   const saved = item.versions.filter(v=>v.version)
   const v = saved.find(s=>s.version===version)!
+  const spec = bannerFormat(item,doc.longBanner)
   const latest = v===current(item)
   const other = latest ? saved.at(-2) : current(item)
   const review = reviewFor(doc,item.id,version)
@@ -131,8 +133,7 @@ function ReviewBody({item, dirty, onCopy, locate}:{item:DeskItem; locate(layer:L
     try {
       const next = await run(command,{itemId:item.id,version,...payload})
       form?.reset()
-      if (command==='reopenFinal') select(version+1)
-      if (command==='restoreCopy') onCopy(items(next).at(-1)!)
+      if (command==='reopenFinal' || command==='restoreCopy') onCopy(items(next).at(-1)!)
     } catch (err) {
       setError(err instanceof Error ? err.message : '操作失败，请重试')
     } finally {
@@ -159,8 +160,8 @@ function ReviewBody({item, dirty, onCopy, locate}:{item:DeskItem; locate(layer:L
         </div>
         {other && !other.blocked && !v.blocked && <p>第 {other.version} 版与第 {version} 版 · {differences(other.design,v.design)}</p>}
         {!v.blocked && <VersionJobs itemId={item.id} version={version}/>}
-        {latest && !dirty && !busy && item.materialId==='banner' && (item.sizeIndex===7 || (doc.longBanner && item.sizeIndex===8)) &&
-          doc.access.role==='owner' && doc.effectiveFinalIds?.includes(item.id) && <BannerPress item={item}/>}
+        {latest && !dirty && !busy && spec &&
+          doc.access.role==='owner' && doc.effectiveFinalIds?.includes(item.id) && <BannerPress item={item} spec={spec}/>}
       </section>
       <section key={version} className="md-comments">
         {latest && !v.blocked && !item.removedAt && <ProofChecks item={item} locate={locate}

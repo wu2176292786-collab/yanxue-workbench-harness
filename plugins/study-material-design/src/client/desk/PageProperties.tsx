@@ -2,7 +2,7 @@ import {useState} from 'react'
 import {useDesk} from './context.tsx'
 import {dimensions, itemSize, type DeskItem, type Design} from './items.ts'
 import {layout, layerNames, templates} from './layout.ts'
-import {sizeOptions} from './formats.ts'
+import {bannerFormat,sizeOptions} from './formats.ts'
 import {DesignPreview} from './DesignPreview.tsx'
 
 function PageProof({item,design}:{item:DeskItem;design:Design}) {
@@ -23,10 +23,10 @@ type Props = {item:DeskItem;design:Design;disabled:boolean;copy(sizeIndex:number
 export function PageProperties({item,design,disabled,copy}:Props) {
   const {doc}=useDesk()
   const [sizeIndex,select] = useState(item.sizeIndex)
-  const {w,h,unit}=itemSize(item)
+  const {w,h}=itemSize(item)
   const template = templates.find(t=>t.id===(design.template ?? 'ridge'))
-  const bleed = item.materialId==='banner' && unit==='cm' &&
-    ((w===800 && h===70) || (doc.longBanner && w===1200 && h===100)) ? '四边各 3 mm' : '待核实'
+  const spec = bannerFormat(item,doc.longBanner)
+  const bleed = spec ? '四边各 '+spec.bleed+' mm' : '待核实'
   const options = sizeOptions(item.materialId,doc.longBanner)
   return <details>
     <summary>页面属性</summary>

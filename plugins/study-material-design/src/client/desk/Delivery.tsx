@@ -3,7 +3,7 @@ import { PackageOpen } from 'lucide-react'
 import type { DeskDoc } from './api.ts'
 import { useDesk } from './context.tsx'
 import { useImageReview } from './ImageReview.tsx'
-import { current, designAvailable, dimensions, itemLabel, items, itemStage, type DeskItem } from './items.ts'
+import { current, deliveryKey, designAvailable, dimensions, itemLabel, items, itemStage, type DeskItem } from './items.ts'
 import { sampleName } from './sampleName.ts'
 import { downloadDesk } from './download.ts'
 import type { Draft } from './useDraft.ts'
@@ -58,18 +58,22 @@ function DeliveryDialog({activeId,filter,dirty,close}:{activeId?:string;filter:s
   const setIds=(next:string[])=>{images.reset();selectIds(next)}
   const selected = rows.filter(i=>ids.includes(i.id))
   const finals = selected.filter(i=>itemStage(snapshot,i)==='locked')
-  const stale = doc!==snapshot
+  const live = new Map(items(doc).map(item=>[item.id,item]))
+  const stale = doc.revision!==snapshot.revision || doc.brief?.version!==snapshot.brief?.version || rows.some(item=>{
+    const next=live.get(item.id)
+    return !next || deliveryKey(doc,next)!==deliveryKey(snapshot,item)
+  })
   const disabled = busy || stale || !!error || selected.some(reason)
   useLayoutEffect(()=>{
     const modal = dialog.current!
     modal.showModal()
     return ()=>{modal.close();pending.current?.abort()}
   },[])
-  useLayoutEffect(()=>()=>pending.current?.abort(),[doc])
+  useLayoutEffect(()=>()=>pending.current?.abort(),[stale])
 
   const lines = (final:boolean) => (final?finals:selected).map(i=>({
     itemId:i.id,version:current(i).version,status:itemStage(snapshot,i),
-    reviewedImages:final?undefined:images.payload(i)
+    ...(final?{}:images.payload(i))
   }))
   async function record() {
     setBusy(true)

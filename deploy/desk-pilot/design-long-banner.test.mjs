@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {readFileSync} from 'node:fs'
-import {bannerDraft,worker,needsWorker} from './banner-browser.mjs'
+import {bannerDraft,worker,needsWorker,interruptPdf} from './banner-browser.mjs'
 import {join,resolve} from 'node:path'
 import test from 'node:test'
 import {freshDesk} from '../../study-mock/server/test/desk-fixture.mjs'
@@ -105,8 +105,14 @@ test('12 米锁定稿整幅出件并下载，按 1000% 输出核对页框、内�
   process.env.YX_DESK_PRESS_LONG='off'
   assert.equal((await request('pdf',{jobId})).statusCode,422)
   process.env.YX_DESK_PRESS_LONG='on'
-  await x.projectStore.patchProject(x.projectId,{activityDate:'2027-06-01'})
+  assert.equal((await request('pdf',{jobId:'wrong',verifyOnly:true})).statusCode,409)
+  assert.equal((await request('pdf',{jobId,verifyOnly:true})).statusCode,204)
+  await interruptPdf(page,x,()=>x.projectStore.patchProject(x.projectId,{activityDate:'2027-06-01'}),409)
   assert.equal((await request('pdf',{jobId})).statusCode,409)
+  await x.projectStore.patchProject(x.projectId,{activityDate:'2027-05-15'})
+  await click(panel,'关闭审稿')
+  await click(page,'版本与审稿')
+  await interruptPdf(page,x,actorId=>x.workspaceStore.deleteMember(x.workspaceId,actorId),404)
   console.log('同版重复提交与下载一致，拒绝错版、错任务、缺工具、关闭开关及改期后旧文件')
 })
 

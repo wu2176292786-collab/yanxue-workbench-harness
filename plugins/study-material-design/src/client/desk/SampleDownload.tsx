@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useDesk } from './context.tsx'
 import { downloadDesk } from './download.ts'
-import { current, designAvailable, dimensions, type DeskItem } from './items.ts'
+import { current, deliveryKey, designAvailable, dimensions, type DeskItem } from './items.ts'
 import { useImageReview } from './ImageReview.tsx'
 import { sampleName } from './sampleName.ts'
 
@@ -11,12 +11,13 @@ export function SampleDownload({item,disabled}:{item:DeskItem;disabled:boolean})
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
   const saved = current(item)
+  const key = deliveryKey(doc,item)
   const images = useImageReview()
   useLayoutEffect(()=>{
     setBusy(false)
     setError('')
     return ()=>pending.current?.abort()
-  },[doc,disabled])
+  },[key,disabled])
   if (doc.access.role!=='owner' || saved.blocked || !designAvailable(doc,saved.design)) return null
   async function download() {
     const request = new AbortController()
@@ -24,7 +25,7 @@ export function SampleDownload({item,disabled}:{item:DeskItem;disabled:boolean})
     setBusy(true)
     setError('')
     try {
-      await downloadDesk(doc,'sample',{itemId:item.id,version:saved.version,reviewedImages:images.payload(item)},sampleName(item),request.signal)
+      await downloadDesk(doc,'sample',{itemId:item.id,version:saved.version,...images.payload(item)},sampleName(item),request.signal)
     } catch (err) {
       if (!request.signal.aborted) setError(err instanceof Error ? err.message : '下载失败，请重试')
     } finally {

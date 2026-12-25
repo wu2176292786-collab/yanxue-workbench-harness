@@ -42,10 +42,17 @@ test('审稿人可以锁定，但不能下载。换号、代理、旧版与移�
   assert.equal((await post(4,'lockFinal',target,B)).statusCode,200);
   assert.equal((await download(B,{actorId:memberId,revision:5})).statusCode,403);
   assert.equal((await download(A,{revision:5})).statusCode,200);
-  assert.equal((await post(5,'reopenFinal',{...target,reason:'日期调整'})).statusCode,200);
-  assert.equal((await download(A,{revision:6})).statusCode,409);
-  assert.equal((await post(6,'removeItem',{itemId,version:2})).statusCode,200);
-  assert.equal((await download(A,{revision:7,version:2})).statusCode,409);
+  const reopened=await post(5,'reopenFinal',{...target,reason:'日期调整'});
+  assert.equal(reopened.statusCode,200);
+  const copyId=reopened.json().state.items[1].id;
+  assert.notEqual(copyId,itemId);
+  assert.equal((await download(A,{revision:5})).statusCode,409);
+  assert.equal((await download(A,{revision:6,version:2})).statusCode,409);
+  assert.equal((await download(A,{revision:6})).statusCode,200);
+  assert.equal((await post(6,'removeItem',target)).statusCode,409);
+  assert.equal((await post(6,'removeItem',{itemId:copyId,version:1})).statusCode,200);
+  assert.equal((await download(A,{revision:7,itemId:copyId})).statusCode,409);
+  assert.equal((await download(A,{revision:7})).statusCode,200);
 });
 
 test('成本、内部备注、评语、提示词、旧草稿和其他项目素材改变时，导出的全部字节保持相同',async t=>{

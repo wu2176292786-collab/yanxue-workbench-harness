@@ -1,3 +1,4 @@
+import {textLayers} from './transfer.ts'
 import {PageProperties} from './PageProperties.tsx'
 import {AssetPicker, AssetUpload} from './AssetPicker.tsx'
 import {FitOptions} from './FitOptions.tsx'
@@ -85,7 +86,7 @@ export function DesignEditor({item,draft,editor,remove,copy,busy}:{item:DeskItem
       </div>
       {chat.open ? <DesignAssistant key={item.id} item={item} design={design} editor={editor} disabled={disabled}/> : <>
         <PageProperties key={item.id} item={item} design={design} disabled={busy || dirty || saving} copy={copy}/>
-        {(['title','subtitle','body','activity','date'] as const).map(layer=>{
+        {textLayers.map(layer=>{
           const Input = layer==='body' ? 'textarea' : 'input'
           return <label key={layer}>{layerNames[layer]}
             <Input id={'md-input-'+layer} disabled={disabled} maxLength={200} value={design[layer] ?? ''}

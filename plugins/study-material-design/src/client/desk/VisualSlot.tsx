@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useDesk } from './context.tsx'
 import { findAsset, itemLabel, items, statusLabel, type AssetRef } from './items.ts'
-import { visuals, type Direction, type VisualVersion } from './visual.ts'
+import { sameDirection, visuals, type Direction, type VisualVersion } from './visual.ts'
 import { VisualArt } from './VisualArt.tsx'
 import { openStyleBatch } from './StyleBatch.tsx'
 import { visualCss } from './visualCss.ts'
@@ -55,7 +55,8 @@ function Compare({last,done,preview}:{last?:VisualVersion; done:()=>void; previe
     setBusy(true)
     setError('')
     try {
-      await run('confirmVisual',{template,briefVersion:doc.brief?.version,previousVersion:last?.version ?? 0,reference,logo})
+      const scene=doc.directions?.find(d=>d.template===template)?.scene
+      await run('confirmVisual',{template,scene,briefVersion:doc.brief?.version,previousVersion:last?.version ?? 0,reference,logo})
       done()
     } catch(e) {setError(e instanceof Error ? e.message : '确认失败，请重试')}
     finally {setBusy(false)}
@@ -97,7 +98,7 @@ export function VisualSlot({preview}:{preview?:Preview}) {
     <style>{visualCss}</style>
     {preview && !open && !showHistory && <>
       <div className="mv-options">{doc.directions.map(d=>
-        <button type="button" key={d.template} aria-pressed={d.template===preview.direction.template}
+        <button type="button" key={d.template} aria-pressed={sameDirection(d,preview.direction)}
           aria-label={'预览'+d.name} title={d.reason} onClick={()=>preview.change(d)}>
           <span><VisualArt direction={d}/></span>{d.name}
         </button>)}</div>

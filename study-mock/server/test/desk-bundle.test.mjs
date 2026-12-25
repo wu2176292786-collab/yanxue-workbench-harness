@@ -148,3 +148,34 @@ test('项目所有者单独登记实际交付的收件方与有效终稿，重�
   assert.equal((await post(read().revision,'recordDelivery',{...payload,lines:[poster]})).statusCode,409);
   assert.deepEqual((await get()).json().state.deliveries,saved.deliveries);
 });
+
+test('常见中文姓名和成本表述在 PNG 和整份 ZIP 中均禁止外发',async t=>{
+  const {add,download,read,app,url,A} = await setup(t);
+  const first=await add('handbook');
+  for (const body of ['学生姓名为张三','人均成本为500元','学生姓名是合成甲','每人成本约五百元']) {
+    const line=await add('poster',false,{body});
+    const {access,revision}=read();
+    const png=await app.inject({url:url+'/sample',headers:A,method:'POST',payload:{...line,actorId:access.actorId,revision}});
+    for (const result of [png,await download([first,line])]) {
+      assert.equal(result.statusCode,409);
+      assert.equal(result.headers['content-disposition'],undefined);
+      assert(!result.body.includes(body));
+    }
+  }
+});
+
+test('疑似个人或内部字样须逐件人工确认，不能沿用另一版的核对',async t=>{
+  const {add,download,read,app,url,A} = await setup(t);
+  const line=await add('poster',false,{body:'请核对姓名拼写和成本分析课程安排'});
+  const {access,revision,proofs}=read();
+  const check=async (reviewedText,status)=>{
+    const payload={...line,reviewedText,actorId:access.actorId,revision};
+    const png=await app.inject({url:url+'/sample',headers:A,method:'POST',payload});
+    assert.equal(png.statusCode,status);
+    assert.equal((await download([payload])).statusCode,status);
+  };
+  await check(undefined,409);
+  assert.ok(proofs[line.itemId].issues.some(i=>i.code==='text-privacy' && i.layer==='body'));
+  await check({itemId:line.itemId,version:2},409);
+  await check({itemId:line.itemId,version:1},200);
+});

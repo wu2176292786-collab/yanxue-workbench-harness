@@ -1,10 +1,12 @@
+import {textRisks} from './privacy.ts';
+import {textLayers} from './transfer.ts';
 import { bannerSpec, standardBanner } from './bannerSpec.ts';
 import { frameFor, originalFrame, placement } from './framing.ts';
 import { paletteOf } from './palette.ts';
 import { usesFact } from './factBindings.ts';
 import { HttpError } from '../../errors.ts';
 import { MATERIAL_BY_ID } from '../materials.ts';
-import { assertAssets, current, getItem, items, type DeskItem, type Design } from './items.ts';
+import { assertAssets, badgeRole, current, getItem, items, type DeskItem, type Design } from './items.ts';
 import { layout, type Layer } from './layout.ts';
 import type { DeskCommands, DeskContext } from './types.ts';
 
@@ -18,17 +20,12 @@ interface Issue {
   required?:boolean;
 }
 
-const textLayers = ['title','subtitle','body','activity','date'] as const;
-
 // 只提供规则命中的类别。避免将敏感原文复制到问题清单和错误响应。
 export function externalIssues(design:Design) {
   const issues:Issue[] = [];
   for (const layer of textLayers) {
-    const text = design[layer]?.normalize('NFKC').replace(/[\s\p{Cf}]/gu,'');
-    if (!text) continue;
-    const personal = /身份证|证件号|学生名单|实名名单|家长名单|通讯录|家庭住址|学号[:\d]|姓名:|[\w.+-]+@[\w.-]+\.\w+/i.test(text)
-      || /(?:^|\D)(?:(?:86)?1[3-9]\d{9}|\d{17}[\dXx]|\d{15})(?!\d)/.test(text.replace(/[-()]/g,''));
-    const internal = /内部(?:成本|价|报价|备注|批注|意见|评语|信息|资料|预算|核算)|成本(?:价|预算|合计|[:¥\d])|采购价|供应商报价|毛利率|底价[:¥\d]|提示词[:=]|(?:internal[_-]?(?:cost|price|notes?|comments?)|prompt)[:=]/i.test(text);
+    const {personal,internal,uncertain}=textRisks(design[layer] ?? '');
+    if (uncertain) issues.push({level:'unknown',layer,code:'text-privacy',message:'请人工核实本层文字不含个人资料和内部信息，再对外下载。'});
     if (personal) issues.push({level:'error',layer,code:'personal',message:'含个人资料，禁止对外下载。请移除姓名、名单或联系方式。'});
     if (internal) issues.push({level:'error',layer,code:'internal',message:'含内部字段，禁止对外下载。请移除内部成本、备注等信息。'});
   }
@@ -109,7 +106,7 @@ export function proof(ctx:Source, item:DeskItem, v=current(item), print?:PrintIn
       if (count) check('headcount',String(Number(count[1] ?? count[2])));
     }
   }
-  if (item.materialId==='badge' && (item.name==='学生胸牌母版' || item.name==='胸牌母版')) {
+  if (badgeRole(item)==='学生') {
     const students = fields.headcount;
     if (students.confirmed && Number(students.value)!==item.quantity) {
       issues.push({level:'advice',business:true,code:'badge-quantity',layer:'brief',
@@ -162,7 +159,7 @@ export function proof(ctx:Source, item:DeskItem, v=current(item), print?:PrintIn
   add('unknown','spelling','title','请逐层人工检查错别字、创意文案与活动主题，复核未识别的个人资料和内部信息。');
   add('unknown','font','title','请人工核实各层字体授权与缺字情况');
   const decision = decisions(ctx).find(d=>d.itemId===item.id && d.version===v.version);
-  return {version:v.version,issues,decision,externalBlocked:restricted.length>0,blocked:issues.some(i=>i.level==='error' || i.required || (!decision && i.level==='advice' && !i.business))};
+  return {version:v.version,issues,decision,externalBlocked:restricted.some(i=>i.level==='error'),blocked:issues.some(i=>i.level==='error' || i.required || (!decision && i.level==='advice' && !i.business))};
 }
 
 export function proofs(ctx:Source) {

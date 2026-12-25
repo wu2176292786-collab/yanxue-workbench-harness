@@ -4,7 +4,7 @@ import JSZip from 'jszip';
 import { HttpError } from '../../errors.ts';
 import { sizeLabel } from '../materials.ts';
 import { current, itemSize, items } from './items.ts';
-import { assertImageReview, sampleItem, samplePng, type Delivery, type DeliverySource } from './sample.ts';
+import { assertTextReview, assertImageReview, sampleItem, samplePng, type Delivery, type DeliverySource } from './sample.ts';
 import type { DeskCommands } from './types.ts';
 import { sampleName } from './sampleName.ts';
 
@@ -18,7 +18,10 @@ function selection(source:Pick<DeliverySource,'ctx'>, lines:unknown,final:boolea
     const status = item.status==='locked' && !isEffectiveFinal(source.ctx,item) ? 'recheck' : item.status;
     if (ids.has(item.id) || line.status!==status || (final && status!=='locked'))
       throw new HttpError(409,'selection_changed','所选物料或状态有变化，请重新核对');
-    if (!final) assertImageReview(item,line.reviewedImages);
+    if (!final) {
+      assertTextReview(item,line.reviewedText);
+      assertImageReview(item,line.reviewedImages);
+    }
     ids.add(item.id);
     return {item,status:labels[status],filename:sampleName(item)};
   });

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {bannerDraft,worker,needsWorker} from './banner-browser.mjs'
+import {bannerDraft,worker,needsWorker,interruptPdf} from './banner-browser.mjs'
 import {execFileSync} from 'node:child_process'
 import {readFileSync} from 'node:fs'
 import {freshDesk} from '../../study-mock/server/test/desk-fixture.mjs'
@@ -95,8 +95,14 @@ test('8 米条幅重新进入可恢复排队任务，实际下载的单页 RGB �
     assert.equal(noTools.statusCode,503)
     assert.equal(noTools.json().error,'press_invalid')
   } finally {process.env.PATH=path}
-  await x.projectStore.patchProject(x.projectId,{activityDate:'2027-06-01'})
+  assert.equal((await request('pdf',{jobId:'wrong',verifyOnly:true})).statusCode,409)
+  assert.equal((await request('pdf',{jobId,verifyOnly:true})).statusCode,204)
+  await interruptPdf(page,x,()=>x.projectStore.patchProject(x.projectId,{activityDate:'2027-06-01'}),409)
   assert.equal((await request('pdf',{jobId})).statusCode,409)
+  await x.projectStore.patchProject(x.projectId,{activityDate:'2027-05-15'})
+  await click(panel,'关闭审稿')
+  await click(page,'版本与审稿')
+  await interruptPdf(page,x,actorId=>x.workspaceStore.deleteMember(x.workspaceId,actorId),404)
   console.log('同版任务恢复成功，两次浏览器下载字节相同，拒绝错版、错任务、缺工具及改期后旧文件')
 })
 

@@ -39,6 +39,7 @@ export interface DeskItem {
   number: number;
   rowId: string | null;
   materialId: string;
+  badgeRole?: '学生' | '教师' | '工作人员';
   sizeIndex: number;
   quantity: number;
   name: string;
@@ -73,6 +74,14 @@ export function findAsset(doc: DeskDoc, ref: AssetRef | null) {
 }
 export function designAvailable(doc: DeskDoc, design: Design) {
   return [design.background, design.logo].every(ref => !ref || !!findAsset(doc, ref))
+}
+// 原图新窗口返回时会重读同一份数据。仅保留同账号、同权限和同版素材的确认。
+export function deliveryKey(doc:DeskDoc,item:DeskItem) {
+  const {actorId,role,canWrite}=doc.access
+  const {version,design,blocked}=current(item)
+  const ref=(value?:AssetRef|null)=>value && [value.id,value.version,value.ownerId,!!findAsset(doc,value)]
+  return JSON.stringify([doc.projectId,actorId,role,canWrite,item.id,version,itemStage(doc,item),
+    item.quantity,item.sizeIndex,blocked,ref(design.background),ref(design.logo)])
 }
 export const itemSize = (item: DeskItem) => MATERIAL_BY_ID.get(item.materialId)!.sizes[item.sizeIndex]!
 export const dimensions = (item: DeskItem) => sizeLabel(itemSize(item))

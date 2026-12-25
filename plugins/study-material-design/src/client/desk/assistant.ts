@@ -1,3 +1,4 @@
+import {textLayers} from './transfer.ts'
 import type {Direction} from './visual.ts'
 import {paletteOf} from './palette.ts'
 import {formatNames} from './formats.ts'
@@ -22,7 +23,7 @@ export function logoReply(asset:DeskDoc['assets'][number],design:Design,doc:Desk
 
 export function paletteReply({name,palette}:Direction,design:Design):Answer {
   let next:Design={...design,palette}
-  for (const layer of ['title','subtitle','body','activity','date'] as const) {
+  for (const layer of textLayers) {
     if (design.styles?.[layer]) next=changeStyle(next,layer,{color:palette[layer==='activity'?1:0]})
   }
   return {reply:'本件配色 · '+paletteOf(design).join(' ')+' → '+name+' '+palette.join(' '),next}

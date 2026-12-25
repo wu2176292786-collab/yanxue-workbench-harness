@@ -79,7 +79,7 @@ export function redactVisuals(state: DeskContext['state'], assets: DeskAsset[]) 
 }
 
 export const visualCommands: DeskCommands = {
-  confirmVisual({state,brief,assets,access,now}, {template,briefVersion,previousVersion,reference,logo}) {
+  confirmVisual({state,brief,assets,access,now}, {template,scene,briefVersion,previousVersion,reference,logo}) {
     if (access.role !== 'owner' && access.role !== 'admin') {
       throw new HttpError(403, 'visual_owner_only', '请由项目负责人确认主视觉');
     }
@@ -89,6 +89,9 @@ export const visualCommands: DeskCommands = {
     }
     const direction = directions(brief).find(d => d.template === template);
     if (!direction) throw new HttpError(400, 'invalid_direction', '请选择一个主视觉方向');
+    // 旧客户端仅传模板，新客户端同时核对刚才预览的场景。
+    if (scene!==undefined && scene!==direction.scene)
+      throw new HttpError(409,'visual_changed','方向已变化，请重新预览再确认');
     history.push({...direction, version:history.length+1, authorId:access.actorId, createdAt:now,
       briefVersion:brief.version, reference:readAsset(assets, reference), logo:readAsset(assets, logo)});
     state.visuals = history;

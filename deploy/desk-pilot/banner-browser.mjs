@@ -52,3 +52,22 @@ export async function bannerDraft(x,sizeIndex,asset) {
 }
 
 export const needsWorker={skip:!process.env.PRESS_PYTHON && '需本地制版工人及 Poppler'}
+
+// 在应用已发送完整 PDF、浏览器尚未收到响应时改变项目，观察是否触发本地下载。
+export async function interruptPdf(page,x,change,expected) {
+  const statuses=[]
+  await page.route('**/desk/press/pdf',async route=>{
+    const payload=route.request().postDataJSON()
+    const res=await x.app.inject({url:x.url+'/press/pdf',method:'POST',headers:x.A,payload})
+    statuses.push(res.statusCode)
+    if(!payload.verifyOnly) await change(payload.actorId)
+    await route.fulfill({status:res.statusCode,headers:res.headers,body:res.rawPayload})
+  },{times:2})
+  const outcome=Promise.race([
+    page.waitForEvent('download').then(()=>'download'),
+    page.getByText(/下载期间权限或版本已变化/).waitFor().then(()=>'aborted')
+  ])
+  await page.getByRole('button',{name:'下载印刷 PDF'}).click()
+  assert.equal(await outcome,'aborted')
+  assert.deepEqual(statuses,[200,expected])
+}

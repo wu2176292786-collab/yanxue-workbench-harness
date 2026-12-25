@@ -76,8 +76,8 @@ export function PaidPanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:Q
       </>:<small role="alert">无法核实单价，请刷新任务后重新核对。</small>}
       {quote.expiresAt&&<small>报价有效期 {(quote.expiresAt-quote.created)/60000} 分钟，至 {new Date(quote.expiresAt).toLocaleTimeString('zh-CN')}。修改要求须取消后重新报价。</small>}
       <p>将发送给模型的内容</p><p>{quote.prompt}</p>
-      {quote.mode==='edit'&&<><img width={120} src={doc.assets.find(a=>a.id===rows.find(r=>r.id===quote.item)?.versions.find(v=>v.version===quote.version)?.design.background?.id)?.url} alt="本次发送的底图"/><strong>同时发送此版本的底图。请确认有权使用，且图片不含个人信息。</strong></>}
-      <label><input type="checkbox" checked={reviewed===quote.id} onChange={e=>setReviewed(e.target.checked?quote.id:'')}/>我已核对发送内容，确认有权使用，且文字和图片中都没有个人资料。</label>
+      {quote.mode==='edit'&&<><img width={120} src={doc.assets.find(a=>a.id===rows.find(r=>r.id===quote.item)?.versions.find(v=>v.version===quote.version)?.design.background?.id)?.url} alt="本次发送的底图"/><strong>同时发送此版本的底图。请确认有权使用，且图片不含个人资料或内部成本。</strong></>}
+      <label><input type="checkbox" checked={reviewed===quote.id} onChange={e=>setReviewed(e.target.checked?quote.id:'')}/>我已核对发送内容，确认有权使用，且文字和图片中都没有个人资料或内部成本。</label>
       <button className="md-primary" disabled={!priced||reviewed!==quote.id||!view.online||busy||!!dirty[quote.item]||quote.stale} onClick={()=>void send('paidConfirm',{
         id:quote.id,item:quote.item,topic:quote.topic,version:quote.version,cap:quote.cap,model:quote.model,consent:true,privacyChecked:reviewed===quote.id
       })}>确认发送并生成 · 最多 {quote.cap} 积分</button>

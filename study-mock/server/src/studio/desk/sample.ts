@@ -23,8 +23,16 @@ export function sampleItem({ctx}:Pick<DeliverySource,'ctx'>, itemId:unknown, ver
   const saved = current(item);
   if (!saved.version || saved.blocked) throw new HttpError(409,'sample_unavailable','请先保存可用版本');
   assertAssets(ctx,saved.design);
-  if (externalIssues(saved.design).length) throw new HttpError(409,'external_content','含禁出信息，请先清除再下载');
+  if (externalIssues(saved.design).some(i=>i.level==='error')) throw new HttpError(409,'external_content','含禁出信息，请先清除再下载');
   return item;
+}
+
+export function assertTextReview(item:DeskItem, input:unknown) {
+  const {version,design}=current(item);
+  const checked=input as {itemId:string;version:number}|undefined;
+  if (externalIssues(design).some(i=>i.code==='text-privacy') &&
+      (checked?.itemId!==item.id || checked.version!==version))
+    throw new HttpError(409,'text_review_required','请人工核对本版文字不含个人资料和内部信息');
 }
 
 // 图片内文字无法自动判断，要求下载人在本次请求中逐层确认当前件、稿件版本和素材版本。
@@ -118,9 +126,10 @@ export async function samplePng(source:DeliverySource, item:DeskItem) {
 export function registerSampleRoute(app:FastifyInstance, url:string, delivery:Delivery) {
   app.post(url+'/sample',async (req,reply)=>{
     reply.header('Cache-Control','private, no-store');
-    const {itemId,version,reviewedImages,verifyOnly} = (req.body ?? {}) as Record<string,unknown>;
+    const {itemId,version,reviewedImages,reviewedText,verifyOnly} = (req.body ?? {}) as Record<string,unknown>;
     const source = await delivery(req);
     const item = sampleItem(source,itemId,version);
+    assertTextReview(item,reviewedText);
     assertImageReview(item,reviewedImages);
     if (verifyOnly===true) return reply.code(204).send();
     const png = await samplePng(source,item);

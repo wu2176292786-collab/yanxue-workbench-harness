@@ -1,4 +1,4 @@
-import { longBannerEnabled } from './bannerSpec.ts';
+import { bannerSpec } from './bannerSpec.ts';
 import { originalFrame, supportsFit } from './framing.ts';
 import { palettes } from './palette.ts';
 import { activityLine, projectFacts, type Facts } from './factBindings.ts';
@@ -45,6 +45,7 @@ export interface DeskItem {
   number: number;
   rowId: string | null;
   materialId: string;
+  badgeRole?: '学生' | '教师' | '工作人员';
   sizeIndex: number;
   quantity: number;
   perStudent?: boolean;
@@ -52,6 +53,14 @@ export interface DeskItem {
   status: 'pending' | 'editing' | 'review' | 'locked';
   versions: DesignVersion[];
   removedAt: number | null;
+}
+// 早期胸牌只有显示名。新稿与副本均保留角色，业务规则不依赖改名。
+export function badgeRole(item:DeskItem):DeskItem['badgeRole'] {
+  if (item.materialId!=='badge') return;
+  if (item.badgeRole) return item.badgeRole;
+  if (item.name==='胸牌母版' || item.name==='学生胸牌母版') return '学生';
+  if (item.name==='教师胸牌母版') return '教师';
+  if (item.name==='工作人员胸牌母版') return '工作人员';
 }
 export const itemSize = (item: DeskItem) => MATERIAL_BY_ID.get(item.materialId)!.sizes[item.sizeIndex]!;
 export const current = (item: DeskItem) => item.versions.at(-1)!;
@@ -185,11 +194,13 @@ export function copyVersion(ctx:DeskContext,item:DeskItem,source:DesignVersion,d
   const copy=items(ctx.state).at(-1)!;
   const count=Number(source.facts?.headcount);
   copy.name=item.name;
+  copy.badgeRole=badgeRole(item);
   copy.quantity=source.quantity ?? (item.perStudent && Number.isSafeInteger(count) && count>0 ? count : item.quantity);
   copy.perStudent=item.perStudent;
   current(copy).quantity=copy.quantity;
   if (source.facts) current(copy).facts=source.facts;
   appendVersion({...ctx,measured:originalFrame(item,design) ?? ctx.measured},copy,design);
+  return copy;
 }
 
 export const itemCommands: DeskCommands = {
@@ -198,14 +209,16 @@ export const itemCommands: DeskCommands = {
       && MATERIAL_BY_ID.get(materialId);
     if (material && sizeIndex === undefined) sizeIndex = defaultSizeIndex(material);
     if (!material || typeof sizeIndex !== 'number' || !Number.isInteger(sizeIndex) || !material.sizes[sizeIndex] ||
-        ((materialId === 'banner' || materialId === 'handbook') && sizeIndex !== defaultSizeIndex(material) &&
-          !(materialId==='banner' && sizeIndex===8 && longBannerEnabled()))) {
+        (materialId==='handbook' && sizeIndex!==defaultSizeIndex(material)) ||
+        (materialId==='banner' && !bannerSpec(sizeIndex))) {
       throw new HttpError(400, 'invalid_item', '请选择适用的物料和规格');
     }
     let name = materialId === 'badge' ? '胸牌母版' : materialId === 'handbook' ? '手册封面' : material.name;
     let title = '';
+    let role:DeskItem['badgeRole']=materialId==='badge'?'学生':undefined;
     if (purpose !== undefined) {
       if (materialId==='badge' && (purpose==='学生' || purpose==='教师' || purpose==='工作人员')) {
+        role = purpose;
         title = purpose;
         name = purpose + name;
       } else if ((materialId==='poster' && (purpose==='活动海报' || purpose==='招生海报')) ||
@@ -226,7 +239,7 @@ export const itemCommands: DeskCommands = {
       throw new HttpError(400, 'invalid_quantity', '请核对印刷份数，须为 1 至 100000 的整数且与来源清单一致');
     }
     const perStudent = requested === undefined && !row && materialId==='badge' &&
-      (purpose===undefined || purpose==='学生') && ctx.brief.fields.headcount.confirmed &&
+      role==='学生' && ctx.brief.fields.headcount.confirmed &&
       Number.isSafeInteger(Number(facts.headcount)) && Number(facts.headcount)>0;
     const activity=activityLine(facts);
     const design = {title,background:null,activity:activity.length<=200 ? activity : '',
@@ -234,7 +247,7 @@ export const itemCommands: DeskCommands = {
     const quantity=row?.quantity ?? requested ?? (perStudent ? Number(facts.headcount) : 1);
     all.push({
       id: randomUUID(), number: all.length + 1,
-      name, materialId: material.id, sizeIndex,
+      name, materialId: material.id, sizeIndex, badgeRole:role,
       rowId: row?.id ?? null, perStudent, quantity, status: 'pending', removedAt: null,
       versions: [{version: 0, quantity, authorId: ctx.access.actorId, createdAt: ctx.now, design, facts}],
     });

@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { request } from '../pages/api.ts'
 import { useDesk } from './context.tsx'
 import { layerNames, type Layer } from './layout.ts'
-import { current, itemSize, type DeskItem } from './items.ts'
+import { bannerFormat } from './formats.ts'
+import { current, type DeskItem } from './items.ts'
 
 type Target = Layer|'spec'|'brief'
 const names = {...layerNames,spec:'成品规格',brief:'项目简报'}
@@ -20,9 +21,11 @@ function PrintCheck({item}: {item:DeskItem}) {
   const {doc} = useDesk()
   const [result,setResult] = useState('')
   const [busy,setBusy] = useState(false)
+  const spec=bannerFormat(item,doc.longBanner)
+  if (!spec) return null
   return <details>
     <summary>条幅制版参数试算</summary>
-    <small>{itemSize(item).w} × {itemSize(item).h} cm · 四边各 3 mm · 75 PPI。只核对输入值，不生成文件。</small>
+    <small>{spec.w} × {spec.h} cm · 四边各 {spec.bleed} mm · {spec.ppi} PPI。只核对输入值，不生成文件。</small>
     <form onChange={()=>setResult('')} onSubmit={async e=>{
       e.preventDefault()
       const print = Object.fromEntries(Array.from(new FormData(e.currentTarget),([k,v])=>[k,Number(v)]))

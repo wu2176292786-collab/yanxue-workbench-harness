@@ -9,7 +9,7 @@ const sharp=require('sharp')
 const button=(page,name)=>page.getByRole('button',{name,exact:true})
 const evidence=process.env.DESK_SAMPLE_DIR
 
-async function review(t) {
+async function review(t,body) {
   const {page,x}=await designBrowser(t,{owner:true,project:{activityDate:'2027-04-21'},prepare:async x=>{
     const created=(await x.post(0,'createItem',{purpose:'活动海报'})).json()
     const itemId=created.state.items[0].id
@@ -22,7 +22,7 @@ async function review(t) {
       folderId:null,tags:[],ownerUserId:logo.ownerId,projectId:x.projectId,workspaceId:x.workspaceId,trashedAt:null,
       createdAt:logo.version,updatedAt:logo.version
     })
-    const saved=await x.post(1,'saveDraft',{itemId,version:0,design:{title:'春日观鸟',activity:'阳光小学',
+    const saved=await x.post(1,'saveDraft',{itemId,version:0,design:{title:'春日观鸟',body,activity:'阳光小学',
       date:'2027-05-01',logo,background:null}})
     assert.equal(saved.statusCode,200,saved.body)
   }})
@@ -101,4 +101,38 @@ test('文件传输时撤回素材，在本地保存前中止单件下载',async 
   const outcome=await result
   assert.equal(status,200)
   assert.equal(outcome,'中止')
+})
+
+test('疑似隐私的文字与标识分别确认后才可下载',async t=>{
+  const {page}=await review(t,'成本分析课程安排')
+  const save=button(page,'下载第 1 版审稿 PNG')
+  await page.getByRole('checkbox',{name:/已人工核对标识/}).check()
+  assert.ok(await save.isDisabled())
+  await page.getByRole('checkbox',{name:/已人工核对文字/}).check()
+  const [file]=await Promise.all([page.waitForEvent('download'),save.click()])
+  assert.equal((await sharp(await file.path()).metadata()).format,'png')
+})
+
+test('看原图回焦同版保留交付选择和确认，素材撤权后须重新选择',async t=>{
+  const {page,x}=await review(t)
+  await button(page,'关闭审稿').click()
+  await button(page,'返回整套总览').click()
+  await button(page,'打包审稿 / 定稿清单').click()
+  const dialog=page.getByRole('dialog',{name:'交付中心'})
+  const check=dialog.getByRole('checkbox',{name:/已人工核对标识/})
+  await check.check()
+  const refocus=async()=>{
+    const response=page.waitForResponse(r=>r.url().endsWith('/studio/desk') && r.request().method()==='GET')
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
+    assert.equal((await response).status(),200)
+    await dialog.waitFor()
+  }
+  await refocus()
+  assert.equal(await dialog.getByRole('alert').count(),0)
+  assert.ok(await check.isChecked())
+  assert.ok(await button(dialog,'下载审稿包 · 1 件').isEnabled())
+  await x.assetStore.patch('a_afbf21',(await x.get()).json().access.actorId,{projectId:'p_other'},[x.workspaceId])
+  await refocus()
+  await dialog.getByText(/重新确认范围和版本/).waitFor()
+  assert.equal(await button(dialog,'下载审稿包 · 1 件').count(),0)
 })

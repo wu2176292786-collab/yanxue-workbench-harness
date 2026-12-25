@@ -4,7 +4,7 @@ import { current, dimensions, editable, findAsset, itemLabel, items, statusLabel
 import { DesignSvg } from './DesignPreview.tsx'
 import { paletteOf } from './palette.ts'
 import { layerNames, styleOf } from './layout.ts'
-import { visuals, type Direction } from './visual.ts'
+import { isConfirmedDirection, visuals, type Direction } from './visual.ts'
 import { textLayers, transfer, type Field } from './transfer.ts'
 import { quotes } from './quotes.ts'
 import type { DeskDoc } from './api.ts'
@@ -55,7 +55,7 @@ export function StyleBatch({dirty,onQuote,direction}:{direction?:Direction;dirty
     .map(i=>({id:i.id,name:itemLabel(i),version:current(i).version,design:current(i).design}))
   if (visual && !visual.blocked) options.unshift({id:'',name:'主视觉 · '+visual.name,version:visual.version,design:{...visual,background:null}})
   // 未确认的方向只供比对，不能冒用上一版主视觉的授权和版本。
-  if (direction && (visual?.blocked || visual?.template!==direction.template)) {
+  if (direction && !isConfirmedDirection(direction,visual)) {
     options.unshift({id:'preview',name:direction.name,version:0,design:{...direction,background:null}})
   }
   const from = options.find(o=>o.id===source)

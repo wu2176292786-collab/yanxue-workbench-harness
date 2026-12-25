@@ -1,3 +1,4 @@
+import {textRisks} from './privacy.ts';
 import {approveItem,consumeItem,type Batch,type ApprovalInput} from './desk-approval.ts';
 import {createHash, createHmac, randomUUID, timingSafeEqual} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -41,8 +42,9 @@ function matchesQuote(t:Task,cost:Reply) {
 }
 
 function privateTopic(topic:string) {
+  const {personal,internal,uncertain}=textRisks(topic);
   const normalized=topic.normalize('NFKC').replace(/[\s\p{Cf}().·—–-]/gu,'');
-  return /[\x00-\x1f]/.test(topic)||/@|\d{7}|https?:|身份证|姓名|名单|手机号|家庭住址|联系电话|学生证/.test(normalized);
+  return personal||internal||uncertain||/[\x00-\x1f]/.test(topic)||/@|\d{7}|https?:|身份证|姓名|名单|手机号|家庭住址|联系电话|学生证/.test(normalized);
 }
 
 const deny=(message:string):never=>{throw new HttpError(409,'desk_paid_unavailable',message)};
@@ -58,7 +60,7 @@ function calculate(s:Pick<Snapshot,'ctx'>,id:string,version:number,mode:Mode,top
   const size=MATERIAL_BY_ID.get(item.materialId)?.sizes[item.sizeIndex];
   if(!size || !Object.hasOwn(models,mode) || typeof topic!=='string' || !topic.trim() || topic.length>100 ||
       privateTopic(topic)) {
-    throw new HttpError(400,'desk_topic','请填写不含个人资料的简短设计要求，最多 100 字');
+    throw new HttpError(400,'desk_topic','请填写不含个人资料或内部信息的简短设计要求，最多 100 字');
   }
   const ref=mode==='edit'?design.background:null;
   if(mode==='edit'&&!ref)deny('改图需要此版本的已授权底图');

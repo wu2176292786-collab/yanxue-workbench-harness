@@ -10,7 +10,7 @@ import type { registerPress } from '../press.ts';
 import { printIssues } from './proof.ts';
 import type { FastifyInstance } from 'fastify';
 import { HttpError } from '../../errors.ts';
-import { sampleItem, artworkSvg, artworkFont, type Delivery, type DeliverySource } from './sample.ts';
+import { assertTextReview, sampleItem, artworkSvg, artworkFont, type Delivery, type DeliverySource } from './sample.ts';
 import { isEffectiveFinal } from './final.ts';
 import { current, itemSize, type DeskItem } from './items.ts';
 
@@ -92,6 +92,11 @@ export function registerDeskPress(app:FastifyInstance,url:string,delivery:Delive
       const source = await delivery(req);
       const {item,plan} = check(source,input);
       const allowed = ['actorId','revision','itemId','version','confirmed','bleedMm','jobId'];
+      if (action!=='status') {
+        allowed.push('reviewedText');
+        assertTextReview(item,input.reviewedText);
+      }
+      if (action==='pdf' && input.verifyOnly===true) allowed.push('verifyOnly');
       if (Object.keys(input).some(k=>!allowed.includes(k)) ||
           (action==='submit' && (input.confirmed!==true || input.bleedMm!==3)))
         throw new HttpError(422,'press_check','请核对当前平面稿和四边各 3 mm 出血');
@@ -102,6 +107,8 @@ export function registerDeskPress(app:FastifyInstance,url:string,delivery:Delive
       const job = queue.current();
       if (action==='pdf' && (!job || job.state!=='ready' || job.id!==input.jobId))
         throw new HttpError(409,'press_pending','本版 PDF 尚不可用，请核对任务');
+      // 浏览器已收到同一任务的校验过的文件。仅重新核对授权、有效终稿和任务，不再传输文件。
+      if (action==='pdf' && input.verifyOnly===true) return reply.code(204).send();
       if (job?.state==='ready') {
         const pdf = await verifiedBanner(queue.pdf(job.id),plan);
         check(await delivery(req),input);
