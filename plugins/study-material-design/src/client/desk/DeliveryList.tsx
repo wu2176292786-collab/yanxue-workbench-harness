@@ -1,5 +1,5 @@
 import {useDesk} from './context.tsx'
-import {current, dimensions, itemLabel, statuses, type DeskItem} from './items.ts'
+import {current, dimensions, itemLabel, statusLabel, type DeskItem} from './items.ts'
 import type {Draft} from './useDraft.ts'
 
 export function DeliveryList({rows,active,changes,select,disabled}:{
@@ -14,7 +14,7 @@ export function DeliveryList({rows,active,changes,select,disabled}:{
     {rows.map(item=>{
       const version=current(item)
       const note=changes[item.id]?'有未保存修改':!version.version?'请先保存首版':version.blocked?'素材不可用':
-        item.status==='locked' && !doc.effectiveFinalIds?.includes(item.id)?'终稿待复核':statuses[item.status]
+        statusLabel(doc,item)
       return <button type="button" key={item.id} aria-pressed={active===item}
         onClick={()=>select(item.id)} disabled={disabled}>
         <strong>{itemLabel(item)}</strong>

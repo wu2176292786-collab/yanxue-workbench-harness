@@ -49,6 +49,13 @@ export interface DeskItem {
 export const current = (item: DeskItem) => item.versions.at(-1)!;
 
 export const statuses = {pending: '待设计', editing: '编辑中', review: '待审稿', locked: '已定稿'}
+export function itemStage(doc:DeskDoc,item:DeskItem) {
+  return item.status==='locked' && !doc.effectiveFinalIds?.includes(item.id) ? 'recheck' : item.status
+}
+export function statusLabel(doc:DeskDoc,item:DeskItem) {
+  const stage = itemStage(doc,item)
+  return stage==='recheck' ? '终稿待复核' : statuses[stage]
+}
 export const itemLabel = (item: DeskItem) => '#' + String(item.number).padStart(3, '0') + ' ' + item.name
 export const editable = (item: DeskItem) =>
   !item.removedAt && !current(item).blocked && (item.status === 'pending' || item.status === 'editing')

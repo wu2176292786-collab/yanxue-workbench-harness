@@ -2,15 +2,45 @@ import {openStyleBatch} from './StyleBatch.tsx'
 import {useDesk} from './context.tsx'
 import {quotes} from './quotes.ts'
 import {flushSync} from 'react-dom'
-import {useEffect,useRef} from 'react'
-import type {DeskItem, Design} from './items.ts'
-import type {Editor} from './useDesignEditor.ts'
-import {assistantReply} from './assistant.ts'
-import {layerNames} from './layout.ts'
+import {useEffect,useRef,useState} from 'react'
+import {current,designAvailable,itemLabel,type DeskItem,type Design} from './items.ts'
+import {canonical,type Editor} from './useDesignEditor.ts'
+import {assistantReply,logoReply,paletteReply,type Answer} from './assistant.ts'
+import {DesignPreview} from './DesignPreview.tsx'
+import {layerNames,type Layer} from './layout.ts'
 
 export function DesignAssistant({item,design,editor,disabled}:{item:DeskItem;design:Design;editor:Editor;disabled:boolean}) {
   const {chat,setChat,layer,update} = editor
-  const {doc,setIntent} = useDesk()
+  const {doc,setIntent,reload} = useDesk()
+  const version=current(item).version
+  const [preview,setPreview]=useState<{base:string;next:Design;layer:Layer;version:number;dirty:boolean}>()
+  const [check,setCheck]=useState<'preview'|'apply'|'done'|'failed'>()
+  const checking=check==='preview' || check==='apply'
+  // 手动修改可能在比较时自动保存。仅允许同内容的下一版接续预览。
+  const sameVersion=preview && (preview.version===version || (preview.dirty && preview.version+1===version))
+  const invalid=preview && (!designAvailable(doc,preview.next) ? '素材已变更或无权使用，请重新选择。'
+    : preview.layer!==layer || !sameVersion || preview.base!==canonical(design)
+      ? '选择或稿件已变化，请重新发送要求。' : '')
+  useEffect(()=>{
+    if (check!=='done') return
+    setCheck(undefined)
+    if (!invalid && !disabled && preview) {
+      update(preview.next)
+      setPreview(undefined)
+    }
+  },[check,invalid,disabled,preview,update])
+  function verifyLogo(step:'preview'|'apply') {
+    setCheck(step)
+    void reload().then(()=>setCheck(step==='apply'?'done':undefined),()=>setCheck('failed'))
+  }
+  function apply() {
+    if (!preview || invalid || disabled || checking) return
+    if (preview.next.logo && preview.next.logo.id!==design.logo?.id) verifyLogo('apply')
+    else {
+      update(preview.next)
+      setPreview(undefined)
+    }
+  }
   const quote = quotes(doc.state).at(-1)
   const active = quote?.status==='approved' || quote?.status==='pending'
   const log = useRef<HTMLDivElement>(null)
@@ -19,10 +49,17 @@ export function DesignAssistant({item,design,editor,disabled}:{item:DeskItem;des
   },[chat.turns])
   function submit() {
     const request = chat.input.trim()
-    if (!request || disabled) return
-    const {next,reply,intent} = assistantReply(request,item,design,layer)
-    if (next) update(next)
-    setChat({...chat,input:'',turns:[...chat.turns.slice(-19),{request,reply,intent}]})
+    if (!request || disabled || checking) return
+    respond(request,assistantReply(request,item,design,layer,doc),true)
+  }
+  function respond(request:string,{next,reply,intent}:Answer,submitted=false) {
+    const replaceLogo=next?.logo && next.logo.id!==design.logo?.id
+    const target=replaceLogo ? 'logo' : layer
+    if (target!==layer) editor.select(target)
+    if (replaceLogo) verifyLogo('preview')
+    else setCheck(undefined)
+    setPreview(next ? {base:canonical(design),next,layer:target,version,dirty:design!==current(item).design} : undefined)
+    setChat({...chat,input:submitted?'':chat.input,turns:[...chat.turns.slice(-19),{request,reply,intent}]})
   }
   const intent = chat.turns.at(-1)?.intent
   return <>
@@ -30,13 +67,48 @@ export function DesignAssistant({item,design,editor,disabled}:{item:DeskItem;des
       .md-chat-log{overflow:auto;max-height:255px;overflow-wrap:anywhere}
       .md-chat-log p{margin:0 16px 8px 0;border-radius:10px;padding:9px 12px;background:#8fa3c51c}
       .md-chat-log p:first-child{margin:0 0 8px auto;width:fit-content;max-width:86%;box-sizing:border-box;color:white;background:#245bea}
+      .md-chat-diff{display:grid;gap:8px;padding:10px;border-radius:10px;background:var(--md-soft);overflow-wrap:anywhere}
+      .md-chat-diff figure{margin:0;text-align:center;flex:1}
+      .md-chat-diff figcaption{margin-top:4px}
       .md-inspector .md-chat-input{display:grid;gap:8px}
     `}</style>
-    <strong>当前选择 · {layerNames[layer]}</strong>
+    <strong>当前选择 · {layerNames[layer]} · {version?'第 '+version+' 版':'新稿'}</strong>
     <small>本地指令免费，不学习偏好。支持改字、放大和改色。对话仅留在本页。</small>
     <div role="log" ref={log} className="md-chat-log">{chat.turns.map(({request,reply},i)=>
       <div key={i}><p>{request}</p><p>{reply}</p></div>)}</div>
-    {(intent==='background'||intent==='logo') && <button type="button" disabled={disabled} onClick={()=>{
+    {check==='preview' && <small role="status">正在核对素材权限…</small>}
+    {check==='failed' && <small role="alert">暂时无法核对素材权限，请联网后重新发送要求。</small>}
+    {preview && check!=='preview' && check!=='failed' && (!invalid ?
+      <section className="md-chat-diff" aria-label="改稿预览">
+        <strong>{itemLabel(item)} · {version?'第 '+version+' 版':'新稿'}</strong>
+        <span>{chat.turns.at(-1)?.reply}</span>
+        <div className="md-line">
+          <figure><DesignPreview item={item} design={design}/><figcaption>当前稿</figcaption></figure>
+          <figure><DesignPreview item={item} design={preview.next}/><figcaption>修改后</figcaption></figure>
+        </div>
+        <div className="md-line">
+          <button type="button" disabled={checking} onClick={()=>setPreview(undefined)}>取消修改</button>
+          <button type="button" className="md-primary" disabled={disabled || checking} onClick={apply}>
+            {checking?'正在核对权限…':'应用修改'}
+          </button>
+        </div>
+      </section> : <small role="alert">{invalid}</small>)}
+    {intent==='palette' && <div className="md-line">{doc.directions?.map(d=>
+      <button type="button" key={d.name} disabled={disabled} onClick={()=>respond(d.name+'配色',paletteReply(d,design))}>
+        {d.name}配色
+      </button>)}</div>}
+    {intent==='logo' && doc.assets.length>0 && <label>获准标识
+      <select disabled={disabled || checking} value="" onChange={event=>{
+        const asset=doc.assets.find(a=>a.id===event.target.value)
+        if (asset) respond('选用 '+asset.filename,logoReply(asset,design,doc))
+      }}>
+        <option value="" disabled>请选择图片</option>
+        {doc.assets.map(a=><option key={a.id} value={a.id}>
+          {doc.assets.some(b=>b.id!==a.id && b.filename===a.filename) ? a.filename+' · '+a.version+' · '+a.ownerId : a.filename}
+        </option>)}
+      </select>
+    </label>}
+    {(intent==='background'||(intent==='logo' && !doc.assets.length)) && <button type="button" disabled={disabled} onClick={()=>{
       flushSync(()=>{
         editor.select(intent)
         setChat({...chat,open:false})
@@ -61,7 +133,7 @@ export function DesignAssistant({item,design,editor,disabled}:{item:DeskItem;des
     <form className="md-chat-input" onSubmit={e=>{e.preventDefault();submit()}}>
       <input aria-label="设计要求" disabled={disabled} value={chat.input} maxLength={240}
         autoComplete="off" placeholder="例如，标题改为海河探索记" onChange={e=>setChat({...chat,input:e.target.value})}/>
-      <button className="md-primary" type="submit" disabled={!chat.input.trim() || disabled}>发送要求</button>
+      <button className="md-primary" type="submit" disabled={!chat.input.trim() || disabled || checking}>发送要求</button>
     </form>
   </>
 }

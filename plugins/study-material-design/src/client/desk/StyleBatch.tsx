@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useDesk } from './context.tsx'
-import { current, dimensions, editable, findAsset, itemLabel, items, statuses, type Design, type DeskItem } from './items.ts'
+import { current, dimensions, editable, findAsset, itemLabel, items, statusLabel, type Design, type DeskItem } from './items.ts'
 import { DesignSvg } from './DesignPreview.tsx'
 import { paletteOf } from './palette.ts'
 import { layerNames, styleOf } from './layout.ts'
@@ -61,7 +61,7 @@ export function StyleBatch({dirty,onQuote,direction}:{direction?:Direction;dirty
   const from = options.find(o=>o.id===source)
   const rows = all.filter(i=>i.id!==source).map(item=>{
     const old = current(item)
-    const reason = dirty[item.id]?'未保存':old.blocked?'素材失效':!editable(item)?statuses[item.status]:''
+    const reason = dirty[item.id]?'未保存':old.blocked?'素材失效':!editable(item)?statusLabel(doc,item):''
     const design = from && !reason ? transfer(item,from.design,fields) : old.design
     return {item,old,reason,design,changed:design!==old.design}
   })

@@ -16,7 +16,7 @@ import { Plus, Sparkles, ArrowRight } from 'lucide-react'
 import type { DeskDoc } from './api.ts'
 import { useDesk } from './context.tsx'
 import { MATERIAL_BY_ID, defaultSizeIndex } from '../studio/materials.ts'
-import { current, dimensions, itemLabel, items, recent, statuses, type DeskItem } from './items.ts'
+import { current, dimensions, itemLabel, items, recent, itemStage, statusLabel, statuses, type DeskItem } from './items.ts'
 import { DesignPreview } from './DesignPreview.tsx'
 import { DesignEditor } from './DesignEditor.tsx'
 import { useDraft } from './useDraft.ts'
@@ -150,7 +150,7 @@ export function DesignSlot() {
       fields?.location.value ?? doc.project.location].filter(Boolean).join(' · ')}</small>
     <FactReview draft={draft} choose={choose}/>
     {!!all.length && <div className="md-counts">
-      {Object.entries(statuses).map(([key, label])=><span key={key}>{label} <b>{all.filter(i=>i.status===key).length}</b></span>)}
+      {Object.entries(statuses).map(([key, label])=><span key={key}>{label} <b>{all.filter(i=>itemStage(doc,i)===key).length}</b></span>)}
     </div>}
     {doc.paid?<PaidPanel preset={preset} dirty={draft.changes}/>:<QuotePanel preset={preset} dirty={draft.changes}/>}
   </section>
@@ -217,7 +217,13 @@ export function DesignSlot() {
         <div className="md-items">
           {visible.map(i=><button key={i.id} ref={i===active?selectedRow:undefined} type="button" disabled={frozen} aria-pressed={i===active} onClick={()=>ledger ? setSelected(i.id) : choose(i)}>
             <span aria-hidden="true"><DesignPreview item={i} design={draft.changes[i.id]?.design}/></span>
-            <span>{itemLabel(i)}{doc.factChanges?.[i.id] && <small style={{color:'#954800'}}>{i.status==='locked'?'终稿待复核':'资料有变更'}</small>}<small>{dimensions(i)} · {i.quantity} 份</small><small>{statuses[i.status]} · {draft.changes[i.id] ? '未保存' : '第 '+current(i).version+' 版'}</small></span>
+            <span>{itemLabel(i)}
+              {doc.factChanges?.[i.id] && i.status!=='locked' && <small style={{color:'#954800'}}>资料有变更</small>}
+              <small>{dimensions(i)} · {i.quantity} 份</small>
+              <small style={itemStage(doc,i)==='recheck'?{color:'#954800'}:undefined}>
+                {statusLabel(doc,i)} · {draft.changes[i.id] ? '未保存' : '第 '+current(i).version+' 版'}
+              </small>
+            </span>
           </button>)}
         </div>
         {intent==='single' && active && !draft.disabled && <ProjectAssetsButton editor={editor}/>}

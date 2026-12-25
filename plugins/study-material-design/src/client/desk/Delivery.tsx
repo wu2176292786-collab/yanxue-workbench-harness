@@ -2,18 +2,15 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { PackageOpen } from 'lucide-react'
 import type { DeskDoc } from './api.ts'
 import { useDesk } from './context.tsx'
-import { current, designAvailable, dimensions, itemLabel, items, type DeskItem } from './items.ts'
 import { useImageReview } from './ImageReview.tsx'
+import { current, designAvailable, dimensions, itemLabel, items, itemStage, type DeskItem } from './items.ts'
 import { sampleName } from './sampleName.ts'
 import { downloadDesk } from './download.ts'
 import type { Draft } from './useDraft.ts'
 
 const labels = {locked:'已定稿',editing:'草稿',review:'待审稿',recheck:'终稿待复核',pending:'待设计'}
-function status(doc:DeskDoc,i:DeskItem) {
-  return i.status==='locked' && !doc.effectiveFinalIds?.includes(i.id) ? 'recheck' : i.status
-}
 export function filtered(doc:DeskDoc,filter:string) {
-  return items(doc).filter(i=>!filter || status(doc,i)===filter)
+  return items(doc).filter(i=>!filter || itemStage(doc,i)===filter)
 }
 
 export function Delivery({filter,change,dirty}:{filter:string;change:(value:string)=>void;dirty:Draft['changes']}) {
@@ -55,7 +52,7 @@ function DeliveryDialog({filter,dirty,close}:{filter:string;dirty:Draft['changes
   const [ids,selectIds] = useState(()=>available.map(i=>i.id))
   const setIds=(next:string[])=>{images.reset();selectIds(next)}
   const selected = rows.filter(i=>ids.includes(i.id))
-  const finals = selected.filter(i=>status(snapshot,i)==='locked')
+  const finals = selected.filter(i=>itemStage(snapshot,i)==='locked')
   const stale = doc!==snapshot
   const disabled = busy || stale || !!error || selected.some(reason)
   useLayoutEffect(()=>{
@@ -70,7 +67,7 @@ function DeliveryDialog({filter,dirty,close}:{filter:string;dirty:Draft['changes
     pending.current = request
     setBusy(true)
     try {
-      const lines = (final?finals:selected).map(i=>({itemId:i.id,version:current(i).version,status:status(snapshot,i),
+      const lines = (final?finals:selected).map(i=>({itemId:i.id,version:current(i).version,status:itemStage(snapshot,i),
         reviewedImages:final?undefined:images.payload(i)}))
       await downloadDesk(snapshot,'bundle',{mode:final?'final':'review',lines},
         final?'定稿清单.csv':'物料审稿包.zip',request.signal)
@@ -106,7 +103,7 @@ function DeliveryDialog({filter,dirty,close}:{filter:string;dirty:Draft['changes
     <section>
       {!rows.length && <p>当前筛选没有物料</p>}
       {rows.map(i=>{
-        const state = status(snapshot,i)
+        const state = itemStage(snapshot,i)
         const checked = ids.includes(i.id)
         return <div key={i.id}><label>
           <input type="checkbox" disabled={disabled || !!reason(i)} checked={checked}
