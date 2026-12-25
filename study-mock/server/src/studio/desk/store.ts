@@ -29,6 +29,19 @@ export function tenantDeskKey(tenant: string, project: string) {
   return tenant + ':' + project;
 }
 
+// Check the migrated file before opening it for writes, including a missing or empty database.
+export function assertMigratedPilot(path: string, tenant: string) {
+  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
+  try {
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      if (db.prepare('SELECT 1 FROM desks LIMIT 1').get() &&
+          !db.prepare("SELECT 1 FROM desks WHERE project NOT GLOB ? LIMIT 1").get(tenant + ':p_*')) return;
+    } finally { db.close(); }
+  } catch { /* Missing files and invalid schemas must leave the pilot closed. */ }
+  throw new Error('YX_DESK_TENANT_MODE 试点库为空、不可用或租户不符');
+}
+
 export function openDesk(path: string, tenantMode = false) {
   const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
   const db = new DatabaseSync(path);
