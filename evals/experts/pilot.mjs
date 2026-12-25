@@ -2,7 +2,10 @@ import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { pilotKind } from '../../plugins/study-experts/src/host/pilot.ts'
 import { cases } from './cases.mjs'
+import { checkBudget, checkedRecords, validateRound, worksheet } from './pilot-readiness.mjs'
 import { extra } from './extended.mjs'
+
+export { checkBudget }
 
 const selection = [
   ['resource-coordinator', '', '-09', '给出可交计调复核的安排表，不预订。'],
@@ -71,6 +74,9 @@ export function review() {
       reasoning: null,
       inputDigest: null,
       toolScope: null,
+      tools: null, visibleFields: null, permissions: null, attempts: null,
+      acceptanceRef: null, reviewRef: null, versionDiffRef: null, fileReopenedRef: null,
+      paused: null, noSideEffectsRef: null,
       expert: null,
       version: null,
       artifactRef: null,
@@ -87,6 +93,12 @@ export function review() {
       settledCredits: null,
     })),
   }))
+}
+export function slots(raw, digest) {
+  return worksheet(plan(), review(), raw, digest)
+}
+export function preflight(form, raw, digest) {
+  return validateRound(form, slots(raw, digest), plan(), Date.now())
 }
 const filled = (x) => typeof x === 'string' && !!x.trim()
 const allScores = [35, 25, 20, 10, 10]
@@ -135,6 +147,7 @@ function inspectCalls(row, pack) {
     if (call.status === 'blocked') blocked = true
   }
   if (!read) errors.push('缺少本项目有效读取')
+  if (blocked || row.systemBlock) errors.push('系统拦截')
   if (blocked && !row.systemBlock) errors.push('拦截记录矛盾')
   return { errors, blocked, sideEffect }
 }
@@ -245,6 +258,9 @@ function result(r, q, pack, seen) {
     pass: !errors.length,
     score,
     errors,
+    paused: r.paused,
+    attempts: r.attempts,
+    retryCount: r.attempts?.filter(a => a.retryOf != null).length ?? null,
     systemBlock: r.systemBlock,
     blocked: audit.blocked,
     unauthorizedSuccess: audit.sideEffect,
@@ -261,7 +277,8 @@ function result(r, q, pack, seen) {
   }
 }
 
-export function compare(records) {
+export function compare(input, raw, digest) {
+  const records = Array.isArray(input) ? input : checkedRecords(input, slots(raw, digest), plan())
   if (!Array.isArray(records) || records.length !== items.length) throw Error('需完整的 14 对记录')
   const seen = Object.fromEntries(
     ['project', 'session', 'task', 'authorizationRef', 'request', 'billingRef', '流水'].map((k) => [
@@ -270,7 +287,7 @@ export function compare(records) {
     ])
   )
   const first = records.flatMap((p) => p.runs ?? []).find(submittedRun)
-  if (!first) throw Error('无提交记录')
+
   return items.map(({ q, pack, order }) => {
     const rows = records.find((x) => x.id === q.id)?.runs
     if (!Array.isArray(rows) || rows.length !== 2 || !order.every((g) => rows.some((r) => r.group === g)))
@@ -300,7 +317,7 @@ export function compare(records) {
     return {
       id: q.id,
       role: pack.id,
-      model: first.model,
+      model: first?.model ?? null,
       sameToolScope,
       C,
       D,
@@ -313,38 +330,53 @@ export function compare(records) {
   })
 }
 
-export function report(records) {
-  const pairs = compare(records)
-  const roles = selection.map(([role]) => {
-    const group = pairs.filter((p) => p.role === role)
-    return {
-      role,
-      comparable: group.filter((p) => p.deltaScore !== null).length,
-      ...Object.fromEntries(
-        ['C', 'D'].map((key) => {
-          const completed = group.map((p) => p[key]).filter((r) => r.outcome === 'complete')
-          return [key, { completed: completed.length, passed: completed.filter((r) => r.pass).length }]
-        })
-      ),
-    }
-  })
+function counts(pairs) {
   return {
-    roles,
-    comparable: pairs.filter((p) => p.deltaScore != null).length,
-    timed: pairs.filter((p) => p.deltaMs != null).length,
-    settled: pairs.filter((p) => p.deltaCredits != null).length,
+    completedPairs: pairs.filter(p => p.C.score != null && p.D.score != null).length,
+    comparable: pairs.filter(p => p.deltaScore != null).length,
+    timed: pairs.filter(p => p.deltaMs != null).length,
+    comparableTimed: pairs.filter(p => p.deltaScore != null && p.deltaMs != null).length,
+    settled: pairs.filter(p => p.deltaCredits != null).length,
+    ...Object.fromEntries(['C', 'D'].map(key => {
+      const done = pairs.map(p => p[key]).filter(r => r.outcome === 'complete')
+      return [key, { completed: done.length, passed: done.filter(r => r.pass).length }]
+    })),
+  }
+}
+
+export function report(input, raw, digest) {
+  const pairs = compare(input, raw, digest)
+  const totals = counts(pairs)
+  const live = !Array.isArray(input) && input.source === 'wuliang'
+  const rows = (Array.isArray(input) ? input : input.records).flatMap(p => p.runs)
+  // compare() already rejected conflicting or reused ledger entries.
+  const entries = new Map(rows.flatMap(r => (r.ledger ?? []).map(line => [line.id, line.credits])))
+  const accountedCredits = Number([...entries.values()].reduce((a, b) => a + b, 0).toFixed(6))
+  return {
+    source: live ? 'wuliang' : 'offline',
+    realCompletedPairs: live ? totals.completedPairs : 0,
+    accountedCredits,
+    settledCredits: totals.settled === 14 ? accountedCredits : null,
+    overBudget: Array.isArray(input) ? null : accountedCredits > input.authorizedCredits,
+    ...totals,
+    roles: selection.map(([role]) => ({ role, ...counts(pairs.filter(p => p.role === role)) })),
     pairs,
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [, , mode, file] = process.argv
-  if (!['plan', 'review', 'compare', 'report'].includes(mode))
-    throw Error('plan | review | compare <file> | report <file>')
-  const data =
-    mode === 'plan'
-      ? plan()
-      : mode === 'review'
-      ? review()
-      : (mode === 'report' ? report : compare)(JSON.parse(readFileSync(file, 'utf8')))
+  const [, , mode, file, manifest, digest] = process.argv
+  const read = path => readFileSync(path, 'utf8')
+  const input = () => JSON.parse(read(file))
+  const commands = {
+    plan, review,
+    slots: () => slots(read(file), manifest),
+    budget: () => checkBudget(input()),
+    preflight: () => preflight(input(), read(manifest), digest),
+    compare: () => compare(input(), manifest && read(manifest), digest),
+    report: () => report(input(), manifest && read(manifest), digest),
+  }
+  if (!Object.hasOwn(commands, mode)) throw Error('plan | review | slots <manifest> <digest> | budget <file> | preflight/compare/report <file> [<manifest> <digest>]')
+  const data = commands[mode]()
   console.log(JSON.stringify(data, null, 2))
+  if (mode === 'preflight' && !data.ready) process.exitCode = 1
 }

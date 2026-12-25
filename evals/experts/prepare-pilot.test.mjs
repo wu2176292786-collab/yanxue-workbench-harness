@@ -49,3 +49,26 @@ test('仅在全新隔离目录构造 28 个项目，重启核验后输出私有�
   await service.call('PATCH', path, { expectedRevision: 1, requirements: { students: 99 } })
   await assert.rejects(pairs.bindRuns(sessions, Date.now() + 60000), /业务回读不一致/)
 })
+
+test('从准备回执导出 28 个独立任务位与空表，不向执行者提供复核答案', async () => {
+  const { plan, slots } = await import('./pilot.mjs')
+  const { createHash } = await import('node:crypto')
+  const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+  const manifest = {
+    planDigest: hash(plan()), rows: plan().flatMap(q => q.runs.map(({ run }, i) => ({
+      id: q.id, run, projectId: 'p_' + hash(run).slice(0, 16), digest: hash(q.id),
+      ...(q.id.startsWith('material-') && { authorizationRef: 'historic-' + i + q.id }),
+    }))),
+  }
+  const doc = slots(JSON.stringify(manifest), hash(manifest))
+  assert.equal(doc.slots.length, 28)
+  assert.equal(doc.records.flatMap(p => p.runs).filter(r => r.outcome === null).length, 28)
+  assert.doesNotMatch(JSON.stringify(doc), /expected|rubric|critical/)
+  assert.equal(doc.authorizedCredits, 400)
+  assert.ok(doc.slots.every(s => s.task === null && s.session === null && s.authorizationRef === null))
+  assert.equal(doc.slots[0].run, 'resource-coordinator/C')
+  assert.equal(doc.slots[27].run, 'material-designer-09/C')
+  assert.throws(() => slots(JSON.stringify(manifest), hash({})), /摘要/)
+  manifest.rows[1].digest = hash('different')
+  assert.throws(() => slots(JSON.stringify(manifest), hash(manifest)), /输入/)
+})
