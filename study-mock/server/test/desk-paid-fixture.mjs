@@ -29,6 +29,8 @@ export async function setup(t) {
     assert(!body.includes('阳光小学')&&!body.includes('学生名单'));
     assert(req.headers['idempotency-key']);
     records.push({url:req.url,id:req.headers['idempotency-key'],multipart:body.includes('filename="background.png"')});
+    // 让浏览器用例能在已接单、尚未返回结果时关闭页面。
+    if(fixture.responseGate)await fixture.responseGate;
     if(fixture.reject)return reply({error:{code:'budget_exhausted'}},422);
     if(fixture.fail)return reply({},502);
     if(req.url==='/v1/chat/completions')return reply({id:'test-'+randomUUID(),choices:[{message:{content:'城市里的课堂'}}]});

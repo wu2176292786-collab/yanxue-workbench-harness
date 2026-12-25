@@ -1,56 +1,31 @@
 import assert from 'node:assert/strict'
-import {createServer} from 'node:http'
-import {once} from 'node:events'
+import {paidHost} from './paid-host.mjs'
 import {resolve} from 'node:path'
 import {createRequire} from 'node:module'
 import test from 'node:test'
-import {setup,png} from '../../study-mock/server/test/desk-paid-fixture.mjs'
+import {png} from '../../study-mock/server/test/desk-paid-fixture.mjs'
 const require=createRequire(resolve(process.env.DESK_TEST_TOOLS??'.','package.json'))
 const {chromium}=require('playwright')
-const {build}=require('esbuild')
-const I=resolve(import.meta.dirname,'../../plugins/study-material-design')
 const U=resolve(process.env.DESK_REPORT_DIR??'dist/desk-browser')
 import fs from 'node:fs'
 fs.mkdirSync(U,{recursive:true})
-const bundled=await build({stdin:{contents:`import {createRoot} from 'react-dom/client';
-import {DeskEntry} from './src/client/desk/DeskEntry.tsx';
-createRoot(document.querySelector('#root')).render(<DeskEntry select={()=>{}}><div>原工作台</div></DeskEntry>)`,
-  resolveDir:I,loader:'tsx'},platform:'browser',jsx:'automatic',define:{__COLLAB_DEMO__:'false'},bundle:true,write:false})
 async function paidBrowser(t){
-  const x=await setup(t)
+  const {x,origin,errors,commands}=await paidHost(t)
   const browser=await chromium.launch({channel:'chrome',headless:true})
   t.after(()=>browser.close())
-  const errors=[]
-  const proxy=createServer(async(req,res)=>{
-    const url=new URL(req.url,origin);
-    if(url.pathname==='/'){res.setHeader('content-type','text/html;charset=utf-8');return res.end('<!doctype html><body style="margin:0;height:100vh;font:14px system-ui"><div style="padding:9px 14px;background:#fdf0d9;color:#744a12">物料设计台 0.4.15　·　隔离演练　·　以下为模拟模型和账单，未产生真实费用</div><div id="root" style="height:calc(100vh - 40px);"></div>')}
-    if(!url.pathname.startsWith('/study/api/')){res.statusCode=404;return res.end()}
-    const path=url.pathname.slice(6)+url.search
-    res.setHeader('content-type','application/json')
-    if(path==='/api/workspace')return res.end(JSON.stringify({projectId:x.projectId}))
-    if(path==='/api/workspace-focus')return res.end('{"ok":true}')
-    const parts=[];for await(const part of req)parts.push(part)
-    const q=path.startsWith(x.url)?await x.signed(path,parts.length?JSON.parse(Buffer.concat(parts).toString()):undefined):await x.app.inject({url:path,headers:x.A})
-    if(q.statusCode>399)errors.push([path,q.statusCode])
-    res.writeHead(q.statusCode,{'content-type':q.headers['content-type'],'cache-control':'no-store'})
-    res.end(q.rawPayload)
-  })
-  proxy.listen(0,'127.0.0.1');await once(proxy,'listening')
-  const origin='http://127.0.0.1:'+proxy.address().port
-  t.after(()=>{proxy.closeAllConnections();proxy.close()})
-  const page=async()=>{
-    const p=await browser.newPage({viewport:{width:1420,height:944}})
+  const page=async context=>{
+    const client=context??await browser.newContext({viewport:{width:1420,height:944}})
+    const p=await client.newPage()
     p.setDefaultTimeout(6800)
     p.on('pageerror',e=>errors.push(e.message))
     await p.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort())
     await p.goto(origin)
-    await p.addScriptTag({content:bundled.outputFiles[0].text})
     try{await p.locator('.md-quote summary').filter({hasText:'AI 生成与费用'}).click()}
     catch(e){console.log(errors,(await p.locator('body').innerText()).slice(-250));throw e}
     return p
   }
   t.after(()=>assert.deepEqual(errors,[]))
-  return {x,page,origin}
+  return {x,page,origin,commands}
 }
 
 test('排队取消后明确未扣费和重做步骤',async t=>{
@@ -242,4 +217,110 @@ test('另有文案报价待确认时，换底图不沿用原报价',async t=>{
   assert.deepEqual((await x.read()).paid.history,[previous])
   assert.equal(x.records.length,0)
   assert.equal(x.checks??0,0)
+})
+
+test('两个独立客户端断网改同一稿，重连后本机稿可找回并另存，项目稿不被覆盖',async t=>{
+  const {x,page}=await paidBrowser(t)
+  const a=await page()
+  const button=(p,name)=>p.getByRole('button',{name,exact:true})
+  const title=p=>p.getByRole('textbox',{name:'主标题',exact:true})
+  const saved=(p,n)=>p.getByText('已保存 · 第 '+n+' 版',{exact:true})
+  await button(a,'单件设计').click()
+  await title(a).fill('海河共读')
+  const start=Date.now()
+  await saved(a,2).waitFor({timeout:3000})
+  const ms=Date.now()-start
+  await a.context().setOffline(true)
+  await title(a).fill('海河夜航')
+  await a.getByText(/本机暂存，尚未同步/).waitFor()
+  await a.getByText(/保存失败/).waitFor()
+  assert.equal(await saved(a,2).count(),0)
+  await a.screenshot({path:U+'/offline.png'})
+  const b=await page()
+  assert.notEqual(a.context(),b.context())
+  await button(b,'单件设计').click()
+  assert.equal(await title(b).inputValue(),'海河共读')
+  await saved(b,2).waitFor()
+  await title(b).fill('海河晨读')
+  await saved(b,3).waitFor()
+  await a.context().setOffline(false)
+  await a.getByText('项目稿（第 3 版）「海河晨读」').waitFor()
+  await a.getByText('本机稿（基于第 2 版）「海河夜航」').waitFor()
+  assert.ok(await button(a,'保存草稿').isDisabled())
+  await a.screenshot({path:U+'/conflict.png'})
+  await a.reload()
+  await button(a,'单件设计').click()
+  assert.equal(await title(a).inputValue(),'海河夜航')
+  await button(a,'另存为副本').click()
+  await saved(a,1).waitFor()
+  const {items}=(await x.read()).state
+  assert.deepEqual(items.map(i=>[i.versions.at(-1).version,i.versions.at(-1).design.title]),[[3,'海河晨读'],[1,'海河夜航']])
+  assert.notEqual(items[0].id,items[1].id)
+  assert.equal(x.records.length,0)
+  await b.reload()
+  await button(b,'单件设计').click()
+  assert.equal(await title(b).inputValue(),'海河晨读')
+  await b.screenshot({path:U+'/copies.png'})
+  console.log({ms,items:items.map(i=>[i.id,i.versions.at(-1).version,i.versions.at(-1).design.title])})
+})
+
+test('两个独立客户端生成途中关页和断网，后台完成后重开、重连与刷新只取回一次结果',async t=>{
+  const {x,page,commands}=await paidBrowser(t)
+  const quote=await x.quote('base')
+  const a=await page()
+  const panel=p=>p.locator('.md-quote').filter({hasText:'AI 生成与费用'})
+  const cancel=p=>panel(p).getByRole('button',{name:'取消排队'})
+  await panel(a).getByRole('checkbox').check()
+  await panel(a).getByRole('button',{name:/确认发送并生成/}).click()
+  await cancel(a).waitFor()
+  const b=await page()
+  await cancel(b).waitFor()
+  const gate=Promise.withResolvers()
+  x.responseGate=gate.promise
+  const work=x.step()
+  try{
+    await panel(a).getByText(/第 1 版 · 正在生成/).waitFor()
+    assert.equal(await cancel(a).count(),0)
+    await t.waitFor(()=>assert.deepEqual(x.records.map(r=>r.id),[quote.id]))
+    await a.screenshot({path:U+'/running.png'})
+    await a.close()
+    await b.context().setOffline(true)
+    await panel(b).getByText(/暂时无法核对进度/).waitFor()
+    await b.screenshot({path:U+'/disconnected.png'})
+  }finally{
+    gate.resolve()
+    await work
+  }
+  await t.waitFor(async()=>assert.equal((await x.top()).status,'ready'),{timeout:8000,interval:200})
+  const ready=await x.top()
+  assert.equal(ready.id,quote.id)
+  await b.context().setOffline(false)
+  const check=async p=>{
+    const row=panel(p).getByRole('article').filter({hasText:'第 1 版 · 已完成'})
+    await row.waitFor()
+    assert.match(await row.innerText(),/实扣 10 积分/)
+    assert.equal(await panel(p).getByText(/暂时无法核对进度/).count(),0)
+    const link=row.getByRole('link',{name:'下载底图'})
+    assert.equal(await link.getAttribute('href'),'/study'+x.url+'/results/'+ready.result)
+    return link
+  }
+  await check(b)
+  await b.screenshot({path:U+'/reconnected.png'})
+  const reopened=await page(a.context())
+  await check(reopened)
+  await reopened.reload()
+  await reopened.locator('summary').filter({hasText:'AI 生成与费用'}).click()
+  const link=await check(reopened)
+  const [file]=await Promise.all([reopened.waitForEvent('download'),link.click()])
+  const bytes=fs.readFileSync(await file.path())
+  assert.ok(bytes.equals(Buffer.from(x.image,'base64')),'下载底图应与模拟结果逐字节相同')
+  await file.saveAs(U+'/retrieved.png')
+  await x.step()
+  const {state,paid}=await x.read()
+  assert.deepEqual(state.items.map(i=>[i.id,i.versions.at(-1).version,i.versions.at(-1).design.title]),[[x.item,1,'海河']])
+  assert.deepEqual(paid.history.map(h=>[h.id,h.item,h.version,h.status,h.actual]),[[quote.id,x.item,1,'ready',10]])
+  assert.equal(paid.remaining,11)
+  assert.deepEqual(x.records.map(r=>r.id),[quote.id])
+  assert.deepEqual(commands,['paidConfirm'])
+  console.log({job:quote.id,item:x.item,result:ready.result,bytes:bytes.length,commands,calls:x.records.length,actual:ready.actual,remaining:paid.remaining})
 })
