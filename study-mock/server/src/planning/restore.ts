@@ -10,6 +10,7 @@ export function restore(current: PlanningDoc, snapshot: PlanningDoc, now: number
       checkCourseLock(current, item.itemId);
     }
   }
+  doc.safetyHold = structuredClone(current.safetyHold);
   doc.courseLocks = structuredClone(current.courseLocks);
   doc.revision = current.revision + 1;
   doc.updatedAt = now;

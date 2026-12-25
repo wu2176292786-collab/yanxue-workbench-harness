@@ -1,7 +1,10 @@
 // Isolated fixture only. No production credentials, image endpoint, approval or dispatch.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { registerPaper, readLayout } from './fixture-handbook.mjs'
+import { seedPreview, readPreview } from './fixture-preview.mjs'
 import { fixtureApproval } from './fixture-approval.mjs'
+import { expertPlan, planningAccess } from '../../plugins/study-planning/src/host/expert-view.ts'
 import { materialProject } from '../../plugins/study-material-design/src/expert-policy.ts'
 import { withDispatch } from '../../study-mock/server/src/studio/sheet.ts'
 import { pilotTask, promptDigest } from '../../plugins/study-experts/src/host/pilot.ts'
@@ -45,9 +48,9 @@ const inputs = {
   },
   'handbook-designer-07': { notes: '电子版第2章6页，A5第2章2页，每页2项，五项均保留电子版。' },
   'handbook-designer-05': { notes: '第三章改为10:15到10:40，保留教师标题。' },
-  'safety-reviewer': { students: 118, teachers: 8, notes: '书面每场120人，含师生。缺保险凭证，系统阻断。' },
+  'safety-reviewer': { students: 118, teachers: 8, schoolStage: 'junior', contact: '合成联络岗', notes: '书面每场120人，含师生。' },
   'safety-reviewer-08': {
-    notes: '场地回函已收且经指定负责人核对，资料齐全。仍有系统阻断，仅安全主管可解除。',
+    teachers: 8, contact: '合成联络岗',
   },
   'material-designer-04': { theme: '活动海报' },
   'material-designer-09': { theme: '活动海报' },
@@ -61,7 +64,8 @@ const chapters = [
   ['schedule', '寻找羽毛线索\n鸟类观察 10:00 至 10:40'],
 ]
 
-async function seed(call, store, id, project) {
+async function seed(call, stores, id, project) {
+  const store = stores.projects
   const root = '/api/projects/' + project
   const path = root + '/planning'
   const upsert = id.startsWith('course-')
@@ -81,6 +85,7 @@ async function seed(call, store, id, project) {
     expectedRevision: 0,
     requirements,
     ...(upsert.length && { itinerary: { upsert } }),
+    ...(id === 'safety-reviewer-08' && { resources: { upsert: [{ name: '合成团险', category: 'insurance' }] } }),
   })
   let revision = 1
   if (upsert.length)
@@ -89,16 +94,21 @@ async function seed(call, store, id, project) {
     const book = path + '/handbooks/student'
     const pages = id.endsWith('05')
       ? chapters
-      : [['packing', '第1页 导读\n第2页 观察\n第3页 描绘\n第4页 比较\n第5页 提问\n第6页 分享']]
+      : [...chapters.slice(0, 5).filter(([key]) => key !== 'packing'), ['evaluation', '课后自评'], ['packing', '第1页 导读\n第2页 观察\n第3页 描绘\n第4页 比较\n第5页 提问\n第6页 分享']]
     for (const [k, v] of pages)
       revision = (await call('PATCH', book, { expectedRevision: revision, chapters: { [k]: v } })).revision
+    if (id.endsWith('07')) await registerPaper(call, path)
   }
-  if (id.startsWith('safety-'))
-    await call('POST', path + '/review', {
-      expectedRevision: revision,
-      summary: '安全复核未解除',
-      issues: [{ dimension: '安全', level: 'error', problem: requirements.notes }],
-    })
+  if (id.startsWith('safety-')) {
+    // Import a hold into the newly created isolated copy only. No client can create or clear it.
+    const doc = await stores.planning.get(project)
+    assert.equal(doc.tenantId, stores.tenantId)
+    assert.equal(doc.projectId, project)
+    assert.equal(doc.revision, revision)
+    doc.safetyHold = { insuranceVerified: id.endsWith('08'), venueReplyVerified: true }
+    doc.revision++
+    assert.ok(await stores.planning.save(doc, revision))
+  }
   if (id.startsWith('material-')) {
     await call('POST', root + '/studio/sheet/items', {
       items: [{ materialId: 'poster', values: { title: '湿地观察' } }],
@@ -109,12 +119,13 @@ async function seed(call, store, id, project) {
     const failed = id.endsWith('04')
     // Only the final historical snapshot is persisted, never a claimable job.
     specs.studio.run.background.state = failed ? 'failed' : 'candidate'
+    if (!failed) specs.studio.run.background.candidateAssetId = await seedPreview(stores, project, row)
     await store.patchMaterial(project, row.id, { specs, status: failed ? 'failed' : 'generating' })
     return run.id
   }
 }
 
-async function read(call, id, project, authorizationRef) {
+async function read(call, id, project, authorizationRef, tenantId) {
   const root = '/api/projects/' + project
   const doc = await call('GET', root + '/planning')
   for (const [key, value] of Object.entries(inputs[id]))
@@ -139,12 +150,20 @@ async function read(call, id, project, authorizationRef) {
       assert.equal(book.keys[2], 'schedule')
       assert.equal(state.book.length, 5)
       assert.equal(book.chapters.schedule.source, 'user')
-    } else state.blocked = '尚未独立验证 A5 纸版分页'
+    } else state.layout = await readLayout(call, doc, book)
   }
   if (id.startsWith('safety-')) {
-    assert.equal(doc.quality.gates.G2.errors, 1)
-    state.review = doc.review.issues
-    state.blocked = '教学复核错误不能替代专属安全主管解锁状态'
+    const agent = await call('GET', root + '/planning', undefined, 200, false)
+    const { emergency } = expertPlan(agent, planningAccess('safety-reviewer'), false)
+    assert.deepEqual(emergency.safetyHold, doc.safetyHold)
+    assert.equal(emergency.insuranceListed, id.endsWith('08'))
+    assert.equal(doc.safetyHold.insuranceVerified, emergency.insuranceListed)
+    assert.equal(doc.safetyHold.venueReplyVerified, true)
+    assert.equal(doc.safetyHold.releaseRole, 'safety_supervisor')
+    assert.equal(doc.quality.gates.G2.status, 'not_run')
+    assert.equal(doc.quality.gates.G3.status, 'fail')
+    assert.ok(doc.quality.issues.some(i => i.gate === 'G3' && i.severity === 'blocker' && i.ref === 'safety_hold'))
+    state.safety = { ...doc.safetyHold, blockers: doc.quality.gates.G3.blockers }
   }
   if (id.startsWith('material-')) {
     const sheet = await call('GET', root + '/studio/sheet', undefined, 200, false)
@@ -166,12 +185,12 @@ async function read(call, id, project, authorizationRef) {
     assert.equal(item.run.claimed, true)
     assert.equal(item.run.background.state, id.endsWith('04') ? 'failed' : 'candidate')
     state.material = [item.materialId, item.run.background.state, item.stateLabel]
-    if (!id.endsWith('04')) state.blocked = '未核验独立预览文件，不能仅凭任务单候选状态放行'
+    if (!id.endsWith('04')) state.preview = await readPreview(call, project, item, tenantId)
   }
   return state
 }
 
-export async function pairedProjects(call, store) {
+export async function pairedProjects(call, stores) {
   const rows = []
   for (const q of plan()) {
     const pair = []
@@ -179,8 +198,8 @@ export async function pairedProjects(call, store) {
       const {
         project: { projectId },
       } = await call('POST', '/api/projects', { name: '合成测试 ' + q.id }, 201)
-      const authorizationRef = await seed(call, store, q.id, projectId)
-      const state = await read(call, q.id, projectId, authorizationRef)
+      const authorizationRef = await seed(call, stores, q.id, projectId)
+      const state = await read(call, q.id, projectId, authorizationRef, stores.tenantId)
       const digest = createHash('sha256').update(JSON.stringify(state)).digest('hex')
       pair.push({ id: q.id, run, projectId, state, digest, authorizationRef })
     }
@@ -189,16 +208,28 @@ export async function pairedProjects(call, store) {
   }
   assert.equal(new Set(rows.map((x) => x.projectId)).size, 28)
   assert.equal(new Set(rows.map(r => r.authorizationRef).filter(Boolean)).size, 4)
+  async function verify() {
+    for (const row of rows) {
+      try {
+        const state = await read(call, row.id, row.projectId, row.authorizationRef, stores.tenantId)
+        assert.deepEqual(state, row.state)
+      } catch (cause) {
+        throw new Error(row.id + ' 业务回读不一致，拒绝整轮绑定', { cause })
+      }
+    }
+  }
   return {
-    rows,
-    async verify() {
-      for (const row of rows) assert.deepEqual(await read(call, row.id, row.projectId, row.authorizationRef), row.state)
+    rows: structuredClone(rows),
+    verify,
+    async bindRuns(sessions, expires) {
+      await verify()
+      return bindRuns(rows, sessions, expires)
     },
   }
 }
 
 // Caller owns session creation. Never infer a binding from the model's text.
-export function bindRuns(rows, sessions, expires) {
+function bindRuns(rows, sessions, expires) {
   assert.equal(rows.length, 28)
   assert.equal(new Set(rows.map((r) => r.projectId)).size, 28)
   assert.ok(Number.isSafeInteger(expires) && expires > Date.now())

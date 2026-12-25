@@ -178,6 +178,9 @@ export function runQuality(doc: PlanningDoc, today: string, hub?: Map<string, Hu
   if (value('contact') === null) add('G3', 'blocker', 'requirements', '还没有项目联系人（应急联络人）');
   const hasInsurance = doc.budgetItems.some((i) => i.category === 'insurance') || doc.resources.some((r) => r.category === 'insurance');
   if (!hasInsurance) add('G3', 'blocker', 'resources', '预算和资源里都没有保险，正式交付前需要核实保险保障');
+  if (doc.safetyHold) {
+    add('G3', 'blocker', 'delivery', '安全阻断仍有效，须由安全主管在原系统解除', 'safety_hold', true);
+  }
   if (doc.requirements.specialCare?.status === 'pending' && value('specialCare') !== null) add('G3', 'warning', 'requirements', '特殊照护要求还没有和校方确认');
 
   const count = (gate: 'G1' | 'G3', severity: QualityIssue['severity']) => issues.filter((i) => i.gate === gate && i.severity === severity).length;
