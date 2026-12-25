@@ -1,9 +1,8 @@
 /**
  * 路由清单（受评审交付物，工作包 2-1）。
  *
- * 枚举 src/ 下全部 182 处路由注册（164 处字面量 + 18 处动态拼装，2026-12-23
- * 学习引擎收编后实测）。动态拼装展开后的路由语义条目：DYNAMIC 23 条（一处
- * 循环/常量拼接注册可产多套路由），路由条目合计 164 + 23 = 187 条。
+ * EXP-09 合入后共 195 处注册。169 处字面量和 26 处动态拼装
+ * 展开为 169 + 31 = 200 条路由。
  * 每条标注：method、路径模板、文件、认证类别、响应类型、覆盖状态。
  * 覆盖状态取值：
  *   probed          —— 有 service 级对拍探针（catalog-probe 校验探针真实存在）
@@ -24,8 +23,15 @@
  * 响应类型（response）：json / binary / export / csv / redirect-or-binary
  */
 
-/** 字面量注册清单（164 条，2026-12-23 学习引擎合入后实测）。按文件分组排序，probe 字段是探针 id 或 null。 */
+const courseStateReason = '草稿、锁与回执依赖独立用户身份、批次及手改历史，当前 PG 对拍样本没有这些状态。权限与并发另见 planning.test.mjs，尚未做逐接口双库对拍。';
+
+/** 字面量注册清单（169 条）。按文件分组排序，probe 字段是探针 id 或 null。 */
 export const LITERAL_ROUTES = [
+  { file: 'planning/course-drafts.ts', method: 'GET', path: '/api/workspace/draft-reminders', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
+  { file: 'planning/routes.ts', method: 'GET', path: '/api/projects/:id/planning/course-check/:batch', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
+  { file: 'planning/routes.ts', method: 'POST', path: '/api/projects/:id/planning/course-drafts/save', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
+  { file: 'planning/routes.ts', method: 'POST', path: '/api/projects/:id/planning/course-drafts/suggestions', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
+  { file: 'planning/routes.ts', method: 'POST', path: '/api/projects/:id/planning/course-lock', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
   // ─────────── app.ts（28 条）───────────
   { file: 'app.ts', method: 'GET', path: '/api/health', auth: 'public', response: 'json', coverage: 'probed', probe: 'health', note: 'drivers.authStore 两侧分别断言 memory/postgres，不是忽略' },
   { file: 'app.ts', method: 'GET', path: '/api/materials', auth: 'public', response: 'json', coverage: 'probed', probe: 'materials' },
@@ -136,7 +142,7 @@ export const LITERAL_ROUTES = [
   { file: 'context/routes.ts', method: 'PUT', path: '/api/context/profile', auth: 'tenant', response: 'json', coverage: 'write', reason: '基线构造已走该路由的真实写路径（写不通基线即失败），写效果由读面对拍覆盖；写响应回显服务端生成的时间戳/修订号等不稳定值，响应体本身不比（context-profile 探针覆盖读面）' },
   { file: 'context/routes.ts', method: 'GET', path: '/api/context/overview', auth: 'tenant', response: 'json', coverage: 'probed', probe: 'context-overview' },
 
-  // ─────────── planning/routes.ts（24 条 = 22 字面 + handbooks 2 动态）───────────
+  // ─────────── planning/routes.ts（28 条 = 26 字面 + handbooks 2 动态）───────────
   { file: 'planning/routes.ts', method: 'GET', path: '/api/projects/:id/planning', auth: 'tenant', response: 'json', coverage: 'probed', probe: 'planning-doc' },
   { file: 'planning/routes.ts', method: 'PATCH', path: '/api/projects/:id/planning', auth: 'tenant', response: 'json', coverage: 'write', reason: '播种即走该写路径（含 expectedRevision 乐观锁链）；planning-doc/planning-history/planning-revision 三探针覆盖读面；写响应回显服务端修订号/时间戳不比。负控金额与字段篡改变异组专测该链' },
   { file: 'planning/routes.ts', method: 'GET', path: '/api/projects/:id/planning/history', auth: 'tenant', response: 'json', coverage: 'probed', probe: 'planning-history' },
@@ -222,13 +228,21 @@ export const LITERAL_ROUTES = [
 /**
  * 动态拼装路由（路径含模板变量或循环展开，机器扫描不认作字面量）。
  * 与 LITERAL_ROUTES 同一契约：method/路径模板/文件/认证类别/响应类型/覆盖状态。
- * 这些是「扫描到的 18 处动态注册」展开后的路由语义清单——一处注册可产多套路由。
+ * 这些是「扫描到的 26 处动态注册」展开后的路由语义清单——一处注册可产多套路由。
  */
 export const DYNAMIC_ROUTES = [
-  // planning/routes.ts:182/186 —— handbooks 常量拼接 + for-of ['', '/render']
-  { file: 'planning/routes.ts', line: 182, method: 'GET', path: '/api/projects/:id/planning/handbooks/:audience', auth: 'tenant', response: 'json', coverage: 'probed', probe: 'handbook-get' },
-  { file: 'planning/routes.ts', line: 182, method: 'GET', path: '/api/projects/:id/planning/handbooks/:audience/render', auth: 'tenant', response: 'json', coverage: 'probed', probe: 'handbook-render' },
-  { file: 'planning/routes.ts', line: 186, method: 'PATCH', path: '/api/projects/:id/planning/handbooks/:audience', auth: 'tenant', response: 'json', coverage: 'write', reason: '基线构造已走该路由的真实写路径（写不通基线即失败），写效果由读面对拍覆盖；写响应回显服务端生成的时间戳/修订号等不稳定值，响应体本身不比（handbook-get/handbook-render 探针覆盖读面）' },
+  { file: 'planning/course-drafts.ts', line: 139, method: 'GET', path: '/api/projects/:id/planning/course-drafts/shared/:taskId', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
+  { file: 'planning/course-drafts.ts', line: 153, method: 'GET', path: '/api/projects/:id/planning/course-drafts/share', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
+  { file: 'planning/course-drafts.ts', line: 164, method: 'POST', path: '/api/projects/:id/planning/course-drafts/share', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
+  { file: 'planning/course-drafts.ts', line: 178, method: 'GET', path: '/api/projects/:id/planning/course-drafts', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
+  { file: 'planning/course-drafts.ts', line: 186, method: 'GET', path: '/api/projects/:id/planning/course-drafts/suggestions', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
+  { file: 'planning/course-drafts.ts', line: 192, method: 'POST', path: '/api/projects/:id/planning/course-drafts/rebase', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
+  { file: 'planning/course-drafts.ts', line: 245, method: 'POST', path: '/api/projects/:id/planning/course-drafts', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
+  { file: 'planning/course-drafts.ts', line: 246, method: 'POST', path: '/api/projects/:id/planning/course-drafts/discard', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
+  // planning/routes.ts:274/278 —— handbooks 常量拼接 + for-of ['', '/render']
+  { file: 'planning/routes.ts', line: 274, method: 'GET', path: '/api/projects/:id/planning/handbooks/:audience', auth: 'tenant', response: 'json', coverage: 'probed', probe: 'handbook-get' },
+  { file: 'planning/routes.ts', line: 274, method: 'GET', path: '/api/projects/:id/planning/handbooks/:audience/render', auth: 'tenant', response: 'json', coverage: 'probed', probe: 'handbook-render' },
+  { file: 'planning/routes.ts', line: 278, method: 'PATCH', path: '/api/projects/:id/planning/handbooks/:audience', auth: 'tenant', response: 'json', coverage: 'write', reason: '基线构造已走该路由的真实写路径（写不通基线即失败），写效果由读面对拍覆盖；写响应回显服务端生成的时间戳/修订号等不稳定值，响应体本身不比（handbook-get/handbook-render 探针覆盖读面）' },
   // planning/handbook-files.ts:31/38 —— route 常量拼接
   { file: 'planning/handbook-files.ts', line: 31, method: 'GET', path: '/api/projects/:id/planning/handbooks/:audience/files/:edition/:digest', auth: 'tenant', response: 'binary', coverage: 'probed-error', probe: 'handbook-file-missing', note: 'fixture 无手册入库文件——错误形态两侧一致' },
   { file: 'planning/handbook-files.ts', line: 38, method: 'POST', path: '/api/projects/:id/planning/handbooks/:audience/files/:edition/:digest', auth: 'tenant', response: 'json', coverage: 'write', reason: '手册文件入库是二进制存储语义（文件不落业务 store 读面）；缺失形态由 handbook-file-missing 负控探针覆盖' },
@@ -263,14 +277,22 @@ export const DYNAMIC_ROUTES = [
 /** 机器枚举对照表：catalog 必须解释 grep 扫到的每一处注册（含动态）。
  *  catalog-probe.mjs 会重新扫描 src/ 并与本表对账——漏解释即失败。 */
 export const SCAN_EXPECTED = {
-  literalCount: 164,
+  literalCount: 169,
   dynamicSites: [
+    { file: 'planning/course-drafts.ts', line: 139, catalogedAs: 'GET …/course-drafts/shared/:taskId（DYNAMIC_ROUTES）' },
+    { file: 'planning/course-drafts.ts', line: 153, catalogedAs: 'GET …/course-drafts/share（DYNAMIC_ROUTES）' },
+    { file: 'planning/course-drafts.ts', line: 164, catalogedAs: 'POST …/course-drafts/share（DYNAMIC_ROUTES）' },
+    { file: 'planning/course-drafts.ts', line: 178, catalogedAs: 'GET …/course-drafts（DYNAMIC_ROUTES）' },
+    { file: 'planning/course-drafts.ts', line: 186, catalogedAs: 'GET …/course-drafts/suggestions（DYNAMIC_ROUTES）' },
+    { file: 'planning/course-drafts.ts', line: 192, catalogedAs: 'POST …/course-drafts/rebase（DYNAMIC_ROUTES）' },
+    { file: 'planning/course-drafts.ts', line: 245, catalogedAs: 'POST …/course-drafts（DYNAMIC_ROUTES）' },
+    { file: 'planning/course-drafts.ts', line: 246, catalogedAs: 'POST …/course-drafts/discard（DYNAMIC_ROUTES）' },
     { file: 'studio/press.ts', line: 189, catalogedAs: 'POST …/press/:jobId/cancel（DYNAMIC_ROUTES）' },
     { file: 'studio/press.ts', line: 199, catalogedAs: 'GET …/press/:jobId/:file（DYNAMIC_ROUTES）' },
     { file: 'planning/handbook-files.ts', line: 31, catalogedAs: 'GET …/handbooks/:audience/files/:edition/:digest（DYNAMIC_ROUTES）' },
     { file: 'planning/handbook-files.ts', line: 38, catalogedAs: 'POST …/handbooks/:audience/files/:edition/:digest（DYNAMIC_ROUTES）' },
-    { file: 'planning/routes.ts', line: 182, catalogedAs: 'GET …/handbooks/:audience (+/render)（DYNAMIC_ROUTES）' },
-    { file: 'planning/routes.ts', line: 186, catalogedAs: 'PATCH …/handbooks/:audience（DYNAMIC_ROUTES）' },
+    { file: 'planning/routes.ts', line: 274, catalogedAs: 'GET …/handbooks/:audience (+/render)（DYNAMIC_ROUTES）' },
+    { file: 'planning/routes.ts', line: 278, catalogedAs: 'PATCH …/handbooks/:audience（DYNAMIC_ROUTES）' },
     { file: 'planning/student-a5/authoring-routes.ts', line: 64, catalogedAs: 'GET …/student-a5（DYNAMIC_ROUTES）' },
     { file: 'planning/student-a5/authoring-routes.ts', line: 77, catalogedAs: 'PUT …/student-a5（DYNAMIC_ROUTES）' },
     { file: 'student-a5/delivery/paid-routes.ts', line: 70, catalogedAs: 'GET …/student-a5/art（DYNAMIC_ROUTES）' },
@@ -284,7 +306,7 @@ export const SCAN_EXPECTED = {
     { file: 'learning/routes.ts', line: 396, catalogedAs: 'POST /api/learning/methods/:name/{pin,lock}（DYNAMIC_ROUTES，flagRoute 模板字面量）' },
     { file: 'learning/admin-routes.ts', line: 273, catalogedAs: 'POST /internal/learning/admin（DYNAMIC_ROUTES，ADMIN_PATH 常量拼接）' },
   ],
-  totalRegistrations: 182,
+  totalRegistrations: 195,
 };
 
 /** 统计（catalog-probe 输出与 PR 说明引用）。 */

@@ -73,7 +73,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   await c.sessionProjections.register({
     key: PROJECTION_KEY,
     stateSchema,
-    stateVersion: 5,
+    stateVersion: 6,
     init: (header: { id: string }) => initialState(String(header.id)),
     apply: foldEvent,
     wire: { viewSchema: stateSchema, view: (state: ExecutionState) => state, summary: false },

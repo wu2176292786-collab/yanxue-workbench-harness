@@ -73,6 +73,8 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
   const ctx = { on() {}, inject() {}, effect: f => f(), tools: { register: t => tools.set(t.name, t) },
     systemPrompt: { context() {} }, skills: { register() {} }, webServer: { register: h => { handler = h.handler } } }
   apply(ctx, { studyApiBase, stateFile })
+  const expert = {}
+  ctx.bail = (_, { agent }) => agent === expert ? 'course-designer' : undefined
   planning(ctx, { studyApiBase })
   const agent = (projectId, expectedRevision, requirements) => tools.get('study_planning_update').execute(
     { projectId, expectedRevision, requirements }, { callId: String(expectedRevision) })
@@ -126,7 +128,7 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
   await page.route('**/*', route => {
     const u = new URL(route.request().url())
     if (fault && /^\/study\/api\/projects\/[^/]+\/planning(?:\/revision)?$/.test(u.pathname)) return route.abort()
-    if (u.origin !== origin || !/^\/(?:bundle\.js|study-deck\/api\/stage\/attachment|study\/api\/(?:telemetry\/ui|context\/suppliers|workspace(?:-focus)?|projects(?:\/[^/]+\/planning(?:\/(?:ahead|revision|metrics|restore|history|suggestions\/[^/]+\/decision))?)?))?$/.test(u.pathname)) {
+    if (u.origin !== origin || !/^\/(?:bundle\.js|study-deck\/api\/stage\/attachment|study\/api\/(?:telemetry\/ui|context\/suppliers|workspace(?:-focus)?|projects(?:\/[^/]+\/planning(?:\/(?:course-lock|course-drafts(?:\/(?:discard|suggestions|save|rebase))?|ahead|revision|metrics|restore|history|suggestions\/[^/]+\/decision))?)?))?$/.test(u.pathname)) {
       blocked.push(u.pathname)
       return route.abort()
     }
@@ -196,6 +198,66 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
   assert.equal(await write({ itinerary: course }), 'saved')
   assert.match(await write({ proposalSections: [{ key: 'm01', content: '背景' }] }), /只允许助手连续做到「课程规划」/)
   assert.equal((await store.get(second)).itinerary.length, 1)
+
+  // 独立浏览器上下文通过同一账号重新进入，未完成的修改不写回项目。
+  const enter = async target => {
+    await target.locator('.sp-stages button').nth(1).click()
+    await target.getByText('湿地观鸟课', { exact: true }).waitFor()
+  }
+  await enter(page)
+  await page.getByRole('button', { name: '锁定整课' }).click()
+  await page.getByText('整课已锁定', { exact: true }).waitFor()
+  const current = await tools.get('study_planning_get').execute({ projectId: second }, { agent: expert })
+  const { itemId } = current.itinerary[0]
+  const ask = patch => tools.get('study_planning_update').execute({
+    projectId: second, expectedRevision: current.revision, ...patch,
+  }, { agent: expert })
+  await assert.rejects(ask({ itinerary: { upsert: [{ itemId, objective: '未授权目标' }] } }), /锁定/)
+  await ask({ requestUnlock: itemId })
+  await page.getByText('解锁申请待处理', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '同意解锁' }).click()
+  await page.getByText('整课已解锁', { exact: true }).waitFor()
+  await page.getByText('锁定记录', { exact: true }).click()
+  await page.getByText(/专家.*申请解锁/).waitFor()
+  await page.getByRole('button', { name: '编辑', exact: true }).first().click()
+  await page.getByLabel('学习目标').fill('识别三种候鸟')
+  await page.getByText('暂存私有草稿').click()
+  await page.getByText(/最后编辑后保留七天/).waitFor()
+  const device = await browser.newPage({ ignoreHTTPSErrors: true })
+  device.setDefaultTimeout(5000)
+  await device.clock.install()
+  await device.goto(origin)
+  await device.getByLabel('切换项目').selectOption(second)
+  await enter(device)
+  await device.getByText('查看差异').click()
+  await device.getByText(/识别三种候鸟/).waitFor()
+  await device.getByText('继续处理').click()
+  assert.equal(await device.getByLabel('学习目标').inputValue(), '识别三种候鸟')
+  // 仅推进第二台设备的时钟，核对挂起的编辑和差异自动失效，第一台仍可主动放弃。
+  await device.clock.fastForward(7 * 86400000 + 1000)
+  await device.getByText(/草稿已到期/).waitFor()
+  assert.equal(await device.getByLabel('学习目标').count(), 0)
+  assert.equal(await device.getByText(/识别三种候鸟|继续处理/).count(), 0)
+  await device.getByText('湿地观鸟课', { exact: true }).waitFor()
+  await page.getByText('放弃草稿').click()
+  await page.getByText('继续处理').waitFor({ state: 'detached' })
+  await device.close()
+  assert.equal((await store.get(second)).itinerary[0].objective, null)
+
+  const snap = await tools.get('study_planning_get').execute({ projectId: second }, { agent: expert })
+  await assert.rejects(ask({ expectedRevision: snap.revision, courseReason: '增加观察时间',
+    itinerary: { upsert: [{ itemId, endAt: '11:20', objective: '观察水鸟觅食' }] } }), /整批课程未保存/)
+  await page.getByText('刷新课程建议').click()
+  await page.getByText(/增加观察时间/).waitFor()
+  await page.getByRole('checkbox', { name: /学习目标/ }).check()
+  await page.getByText('采纳所选（1）').click()
+  await page.getByText(/已采纳，课程草稿已更新/).waitFor()
+  const accepted = (await store.get(second)).itinerary[0]
+  assert.equal(accepted.objective, '观察水鸟觅食')
+  assert.equal(accepted.endAt, '11:00')
+  await page.getByText('拒绝整批').click()
+  await page.getByText(/已拒绝，原内容不变/).waitFor()
+  assert.equal((await store.get(second)).itinerary[0].endAt, '11:00')
 
   const contact = { name: '模拟基地', category: 'base', contact: { person: '测试', address: '合成地址' } }
   const tenant = { authorization: 'Bearer ' + token }

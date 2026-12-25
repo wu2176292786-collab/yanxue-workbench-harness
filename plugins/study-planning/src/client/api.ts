@@ -1,7 +1,7 @@
 /**
  * 策划工作台数据层。全部走 dsh-study-material-design 已有的同源代理
  * `/study/api/projects/:id/planning/*`（实例里由它带上租户凭据转给研学数据后端），
- * 前端不传任何用户或租户编号。契约与 study-mock/server/src/planning 对齐。
+ * 账号身份由服务端确认，前端只在分享时选择接收成员。契约与 study-mock/server/src/planning 对齐。
  */
 
 export type StageKey = 'requirements' | 'curriculum' | 'resources' | 'proposal' | 'handbook' | 'delivery'
@@ -25,7 +25,21 @@ export interface RequirementField {
   updatedAt: number
 }
 
+export interface TransferView {
+  fromId: string
+  toId: string
+  origin: string
+  destination: string
+  available: number
+  reason: string | null
+  evidence?: { minutes: number; basis: string; validUntil: string }
+}
+
 export interface ItineraryItem {
+  prerequisite?: { courseId: string | null; status: 'verified' | 'pending'; basis: string }
+  groupId?: string
+  groupSize?: number
+  groupEvidence?: string
   itemId: string
   day: number
   startAt: string
@@ -39,6 +53,7 @@ export interface ItineraryItem {
   resourceNeeds: string | null
   risk: string | null
   source: Actor
+  fieldSources?: Partial<Record<string, Actor | 'empty'>>
 }
 
 export type Category = 'base' | 'transport' | 'lodging' | 'catering' | 'mentor' | 'insurance' | 'materials' | 'other'
@@ -51,6 +66,10 @@ export interface ResourceSelection {
   name: string
   provider: string | null
   capacity: string | null
+  venueDate?: string
+  venueStart?: string
+  venueEnd?: string
+  venueValidUntil?: string
   availability: Availability
   contact: string | null
   evidenceRef: string | null
@@ -140,6 +159,7 @@ export interface QualityReview { inputRevision: number; at: number; by: Actor; s
 
 export interface GateResult { status: 'pass' | 'fail'; blockers: number; warnings: number }
 export interface QualityReport {
+  courseChecks?: { kind: 'pending' | 'block' | 'advice'; message: string }[]
   checkedRevision?: number
   issues: QualityIssue[]
   hardPass: boolean
@@ -180,7 +200,15 @@ export interface TransportRoute {
   outdated: boolean
 }
 
+export interface CourseLock {
+  status: 'locked' | 'pending' | 'rejected' | 'unlocked'
+  canLock?: boolean
+  canUnlock?: boolean
+  history?: { action: 'lock' | 'request' | 'reject' | 'unlock'; actor: Actor; by: string; at: number }[]
+}
+
 export interface Snapshot {
+  courseLocks?: Record<string, CourseLock>
   projectId: string
   projectName: string
   suggestions?: import('./suggestions.ts').Suggestion[]
@@ -191,6 +219,12 @@ export interface Snapshot {
   fields: Record<string, FieldSpec>
   requirements: Record<string, RequirementField>
   itinerary: ItineraryItem[]
+  venues?: {
+    startAt: string; endAt: string
+    itemId: string; name: string; date: string | null; capacity: number | null; availability: Availability
+    attending: number | null; incomplete: boolean; conflictingLimits?: boolean; reason: string | null; basis?: string | null
+  }[]
+  transfers?: TransferView[]
   resources: ResourceSelection[]
   budgetItems: BudgetItem[]
   /** 路线车程查询记录（真实地图查询结果）；旧后端没有这个字段。 */
@@ -267,7 +301,74 @@ export interface Handbook {
   chapterFacts?: Record<string, string>
 }
 export type Version = Pick<Snapshot, 'revision' | 'updatedAt' | 'updatedBy'>
+export interface DraftMember { userId: string; name: string; shared: boolean }
+export type SharedSummary = Pick<CourseDraft, 'taskId' | 'expiresAt'> & ({ day: number } | { kind: 'suggestion' })
+export type SharedSuggestion = Pick<CourseSuggestion, 'taskId' | 'expiresAt' | 'reason'> & {
+  changes: Pick<CourseSuggestion['changes'][number], 'title' | 'label' | 'original' | 'proposed'>[]
+}
+export type SharedCourse = Omit<CourseDraft, 'shares' | 'version'>
+export interface CourseDraft {
+  shares?: { userId: string }[]
+  taskId: string
+  version: string
+  baseRevision: number
+  day: number
+  itemId: string | null
+  original: Record<string, string>
+  values: Record<string, string>
+  editedAt: number
+  expiresAt: number
+}
+type CourseValue = string | number | null
+export interface CourseSuggestion {
+  shares?: { userId: string }[]
+  reviewRevision: number
+  taskId: string
+  version: string
+  baseRevision: number
+  expiresAt: number
+  reason: string
+  changes: {
+    id: string
+    title: string
+    label: string
+    itemId?: string
+    field?: string
+    section?: string
+    restriction?: 'locked' | 'manual' | 'unknown' | 'schedule' | 'confirm'
+    current?: CourseValue
+    unavailable?: boolean
+    conflict?: boolean
+    original: CourseValue
+    proposed: CourseValue | Record<string, CourseValue>
+  }[]
+}
+const draftPath = (id: string) => `projects/${encodeURIComponent(id)}/planning/course-drafts`
+export interface CourseCheck {
+  projectId: string
+  revision: number
+  savedRevision?: number
+  replayed?: boolean
+  expiresAt?: number
+  changes?: { label: string; proposed: string | number | null; current?: string | number | null }[]
+  latest?: Pick<ItineraryItem, 'day' | 'startAt' | 'endAt' | 'title'>[]
+}
 export const planningApi = {
+  courseCheck: (id: string, batch: string) => request<CourseCheck>('GET',
+    `projects/${encodeURIComponent(id)}/planning/course-check/${encodeURIComponent(batch)}`),
+  previewCourses: (id: string, { taskId, version, reviewRevision }: CourseSuggestion, selected: string[]) =>
+    request<{ pending: string[] }>('POST', draftPath(id) + '/suggestions',
+      { taskId, version, expectedRevision: reviewRevision, selected, action: 'accept', dryRun: true }),
+  courseSuggestions: (id: string) => request<{ suggestions: CourseSuggestion[] }>('GET', draftPath(id) + '/suggestions'),
+  drafts: (id: string) => request<{ drafts: CourseDraft[]; shared: SharedSummary[]; canShare: boolean }>('GET', draftPath(id)),
+  members: (id: string, taskId: string) => request<{ members: DraftMember[] }>('GET', draftPath(id) + '/share?taskId=' + encodeURIComponent(taskId)),
+  share: <T extends CourseDraft | CourseSuggestion>(id: string, { taskId, version }: T, userId: string, grant: boolean) =>
+    request<{ draft: T }>('POST', draftPath(id) + '/share', { taskId, version, userId, grant }),
+  shared: (id: string, taskId: string) => request<{ draft: SharedCourse | SharedSuggestion }>('GET', draftPath(id) + '/shared/' + encodeURIComponent(taskId)),
+  keepDraft: (id: string, body: Record<string, unknown>) => request<{ draft: CourseDraft }>('POST', draftPath(id), body),
+  rebaseDraft: (id: string, { taskId, version }: CourseDraft, expectedRevision: number) =>
+    request<{ draft: CourseDraft }>('POST', draftPath(id) + '/rebase', { taskId, version, expectedRevision }),
+  discardDraft: (id: string, { taskId, version }: CourseDraft) => request('POST', draftPath(id) + '/discard', { taskId, version }),
   history: (id: string) => request<{ versions: Version[] }>('GET', `projects/${encodeURIComponent(id)}/planning/history`),
   handbook: (id: string, audience: Audience) => request<Handbook>('GET', `projects/${encodeURIComponent(id)}/planning/handbooks/${audience}`),
   saveHandbook: (id: string, audience: Audience, body: { expectedRevision: number; chapters: Record<string, string>; keep?: string[] }) =>

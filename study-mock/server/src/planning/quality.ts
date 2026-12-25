@@ -1,3 +1,5 @@
+import { courseChecks, tripDays, type CourseCheck } from './course-checks.ts';
+export { tripDays } from './course-checks.ts';
 /**
  * 质量门（确定性部分）。
  *
@@ -26,6 +28,7 @@ export interface QualityIssue {
 
 export interface QualityReport {
   issues: QualityIssue[];
+  courseChecks: CourseCheck[];
   /** 没有阻断项。只代表确定性检查，不代表教学质量已审查。 */
   hardPass: boolean;
   gates: {
@@ -34,16 +37,6 @@ export interface QualityReport {
     G3: { status: 'pass' | 'fail'; blockers: number; warnings: number };
   };
   checkedRevision: number;
-}
-
-const minutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
-
-export function tripDays(doc: Pick<PlanningDoc, 'requirements'>): number | null {
-  const start = doc.requirements.startDate?.value;
-  const end = doc.requirements.endDate?.value;
-  if (typeof start !== 'string' || typeof end !== 'string') return null;
-  const days = Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000) + 1;
-  return days >= 1 ? days : null;
 }
 
 /**
@@ -72,22 +65,12 @@ export function runQuality(doc: PlanningDoc, today: string, hub?: Map<string, Hu
   if (doc.itinerary.length === 0) add('G1', 'blocker', 'curriculum', '还没有安排任何课程行程');
   const byDay = new Map<number, typeof doc.itinerary>();
   for (const item of doc.itinerary) {
-    if (minutes(item.endAt) <= minutes(item.startAt)) add('G1', 'blocker', 'curriculum', `第 ${item.day} 天「${item.title}」的结束时间不晚于开始时间`, item.itemId);
-    if (days !== null && item.day > days) add('G1', 'blocker', 'curriculum', `「${item.title}」排在第 ${item.day} 天，但活动只有 ${days} 天`, item.itemId);
     if (item.kind === 'course' && !item.objective) add('G1', 'warning', 'curriculum', `第 ${item.day} 天课程「${item.title}」还没有写学习目标`, item.itemId);
     byDay.set(item.day, [...(byDay.get(item.day) ?? []), item]);
   }
-  for (const [day, items] of byDay) {
-    const sorted = [...items].sort((a, b) => minutes(a.startAt) - minutes(b.startAt));
-    for (let i = 1; i < sorted.length; i += 1) {
-      const prev = sorted[i - 1]!;
-      const cur = sorted[i]!;
-      // 换了地点却一分钟路程都没留。实测车程够不够要接地图才知道，这里只查最明显的一种。
-      if (cur.startAt === prev.endAt && prev.kind !== 'transfer' && cur.kind !== 'transfer' && prev.location && cur.location && prev.location.trim() !== cur.location.trim()) {
-        add('G1', 'warning', 'curriculum', `第 ${day} 天「${prev.title}」（${prev.location}）一结束就是「${cur.title}」（${cur.location}），两处地点不同，中间没有留路上的时间`, cur.itemId);
-      }
-      if (minutes(cur.startAt) < minutes(prev.endAt)) add('G1', 'blocker', 'curriculum', `第 ${day} 天「${prev.title}」（${prev.startAt}–${prev.endAt}）和「${cur.title}」（${cur.startAt}–${cur.endAt}）时间重叠`, cur.itemId);
-    }
+  const checks = courseChecks(doc, today);
+  for (const check of checks) {
+    add('G1', check.kind === 'advice' ? 'warning' : 'blocker', 'curriculum', check.message, check.ref, check.kind === 'pending');
   }
   // 周一去博物馆、科技馆这类场馆：多数周一闭馆，提醒向场馆确认。
   if (typeof start === 'string') {
@@ -128,7 +111,8 @@ export function runQuality(doc: PlanningDoc, today: string, hub?: Map<string, Hu
   if (budget.remainingMinor !== null && budget.remainingMinor < 0) add('G1', 'blocker', 'resources', '已核算成本超过项目预算');
   const unsettled = doc.resources.filter((r) => r.availability === 'unknown' || r.availability === 'pending');
   if (unsettled.length) add('G1', 'warning', 'resources', `有 ${unsettled.length} 个资源的档期还没确认：${unsettled.slice(0, 5).map((r) => r.name).join('、')}`);
-  for (const r of doc.resources.filter((r) => r.availability === 'unavailable')) add('G1', 'blocker', 'resources', `资源「${r.name}」已标记为档期不可用，需要更换`, r.resourceId);
+  // 有适用日期的场馆按上面的具体行程检查，其他日期的闭馆记录不覆盖本次安排。
+  for (const r of doc.resources.filter((r) => r.availability === 'unavailable' && !r.venueDate)) add('G1', 'blocker', 'resources', `资源「${r.name}」已标记为档期不可用，需要更换`, r.resourceId);
 
   // ── 成果 ─────────────────────────────────────────────
   // 预算表等导出件是确认之后才生成的下游成果：过期只拦正式交付，不拦上游阶段重新确认。
@@ -199,7 +183,7 @@ export function runQuality(doc: PlanningDoc, today: string, hub?: Map<string, Hu
   const count = (gate: 'G1' | 'G3', severity: QualityIssue['severity']) => issues.filter((i) => i.gate === gate && i.severity === severity).length;
   const gate = (name: 'G1' | 'G3') => ({ status: count(name, 'blocker') ? 'fail' as const : 'pass' as const, blockers: count(name, 'blocker'), warnings: count(name, 'warning') });
   return {
-    issues,
+    issues, courseChecks: checks,
     hardPass: !issues.some((i) => i.severity === 'blocker'),
     gates: {
       G1: gate('G1'),

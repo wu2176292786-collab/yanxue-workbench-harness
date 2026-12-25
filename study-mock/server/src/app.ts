@@ -1,3 +1,4 @@
+import type {} from './request-identity.ts';
 /**
  * Fastify application for the 研学 data backend.
  *
@@ -20,6 +21,8 @@ import { extname, join, normalize } from 'node:path';
 import { config, DATA_DIR, FILES_DIR, TEMPLATE_REFS_DIR, cosConfigured } from './config.ts';
 import { negotiateImageFile } from './image-opt.ts';
 import { HttpError } from './errors.ts';
+import { CourseInfeasible } from './planning/course-checks.ts';
+import { CourseConfirmationRequired } from './planning/course-fields.ts';
 import { MATERIALS, generationPixelsFor, printPixelsFor } from './materials.ts';
 import type { StorageDriver, CosStorageDriver } from './storage/index.ts';
 import type { AuthStore, AuthUser } from './auth/store.ts';
@@ -92,15 +95,6 @@ import {
 
 // Re-exported for callers/tests that imported HttpError from the app module.
 export { HttpError };
-
-declare module 'fastify' {
-  interface FastifyRequest {
-    user: AuthUser | null;
-    sessionToken: string | null;
-    /** 已验签的租户凭据 claims；null = 未携带或租户模式关闭。 */
-    tenant: TenantClaims | null;
-  }
-}
 
 /**
  * 无需租户凭据的公开面（契约 §6.6）：
@@ -253,7 +247,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   // ---- error shape: every failure answers { error, message } ---------------
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof HttpError || err instanceof AuthError || err instanceof ProjectError) {
-      void reply.status(err.status).send({ error: err.code, message: err.message });
+      void reply.status(err.status).send({ error: err.code, message: err.message,
+        ...(err instanceof CourseInfeasible ? { courseChecks: err.courseChecks } : {}),
+        ...(err instanceof CourseConfirmationRequired ? { restricted: err.restricted } : {}),
+      });
       return;
     }
     const fastifyErr = err as { statusCode?: number; code?: string; message?: string };
@@ -1211,6 +1208,12 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     startWorker: deps.learningWorker ?? (process.env.NODE_ENV !== 'test' && process.env.YX_LEARNING_WORKER !== 'off'),
   });
   registerPlanningRoutes(app, {
+    draftMembers: async id => {
+      const store = deps.workspaceStore;
+      return store && (await store.getWorkspace(id))?.kind === 'team' ? store.listMembers(id) : [];
+    },
+    draftMemberName: async id => (await authStore.findUserById(id))?.name || '未命名成员',
+    roleInWorkspace,
     planningStore: deps.planningStore,
     hub: contextHub,
     map: deps.mapClient ?? mapClientFromEnv(),

@@ -81,6 +81,7 @@ export function materialRows(ws: Workspace) {
 const p = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const }
 export const Icon: Record<string, ReactNode> = {
   home: <svg viewBox="0 0 24 24" {...p}><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z" /></svg>,
+  expert: <svg viewBox="0 0 24 24" {...p}><path d="M2 8l10-5 10 5-10 5zM6 10v6q6 5 12 0v-6M22 8v7" /></svg>,
   agent: <svg viewBox="0 0 24 24" {...p}><rect x="5" y="7" width="14" height="11" rx="3" /><path d="M12 7V4M9 12h.01M15 12h.01M9.5 15h5" /></svg>,
   folder: <svg viewBox="0 0 24 24" {...p}><path d="M4 7h6l2 2h8v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z" /></svg>,
   template: <svg viewBox="0 0 24 24" {...p}><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M4 10h16M10 10v10" /></svg>,

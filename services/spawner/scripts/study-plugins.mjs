@@ -18,7 +18,8 @@ export function studyPlugins(profile) {
     return dir
   })
 }
-export function profileDirs() {
-  return studyPlugins(JSON.parse(readFileSync(join(root, 'deploy/profiles/study-lite/package.json'), 'utf8')))
+export function profileDirs(profile = 'study-lite') {
+  if (!['study-lite', 'study-experts'].includes(profile)) throw new Error('未知工作台配置')
+  return studyPlugins(JSON.parse(readFileSync(join(root, 'deploy/profiles', profile, 'package.json'), 'utf8')))
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) console.log(profileDirs().join(' '))

@@ -210,3 +210,19 @@ test('截断或放错层级时提示如何修正', () => {
   assert.throws(() => validateSimpleDoc('{"meta":'), /参数被截断或不是合法 JSON，这次调用没有执行。.*精简.*重新提交一次完整的工具调用.*不要拆成多次调用，每次调用都会生成一份独立文件/)
   assert.match(validateSimpleDoc({...valid, paragraphs:['x']}).warnings.join(' '), /sections\[\]\.paragraphs/)
 })
+
+test('报价文档生成中断后不重复启动排版', async t => {
+  const { mkdtemp, readFile, rm, writeFile } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { apply } = await import('../src/index.ts')
+  const outputDir = await mkdtemp(join(tmpdir(), 'estimate-document-'))
+  t.after(() => rm(outputDir, { recursive: true, force: true }))
+  const pythonPath = join(outputDir, 'offline-renderer')
+  await writeFile(pythonPath, '#!/bin/sh\necho start >> "$(dirname "$0")/calls"\nexit 1\n', { mode: 0o700 })
+  const tools = new Map()
+  apply({ tools: { register(tool: any) { tools.set(tool.name, tool) } }, effect() {} } as any, { outputDir, pythonPath })
+  const document = { meta: { title: '报价草稿' }, sections: [{ heading: '费用', paragraphs: ['车费待核对'] }] }
+  await assert.rejects(tools.get('study_generate_document').execute({ document }))
+  assert.equal(await readFile(join(outputDir, 'calls'), 'utf8'), 'start\n')
+})

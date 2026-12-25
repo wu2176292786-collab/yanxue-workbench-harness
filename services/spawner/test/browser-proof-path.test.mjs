@@ -19,3 +19,9 @@ test("其它路径不签", () => {
   assert.equal(proofPath("/study/api/templates"), null);
   assert.equal(proofPath("/study/api/projects/p_1"), null);
 });
+
+test("工作台只为准确的草稿提醒路径签发证明", () => {
+  assert.equal(proofPath("/study/api/workspace/draft-reminders"), "/api/workspace/draft-reminders");
+  assert.equal(proofPath("/study/api/workspace/draft-reminders/other"), null);
+  assert.equal(proofPath("/study/api/workspace/overview"), null);
+});

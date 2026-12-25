@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { patchToolWeb, fetchPage } from './patch-tool-web.mjs'
 
 const url = 'https://example.org/学校'
@@ -28,7 +29,7 @@ test('旧工具卡回放从调用参数读取目标地址，保留拒绝审批�
   t.after(() => rm(directory, { recursive:true, force:true }))
   const path = join(directory, 'replay.mjs')
   await writeFile(path, 'export function resultText(node,formatImage){return node.content[0]?.text}')
-  execFileSync(process.execPath, [new URL('./patch-tool-output.mjs', import.meta.url).pathname, path])
+  execFileSync(process.execPath, [fileURLToPath(new URL('./patch-tool-output.mjs', import.meta.url)), path])
   const {resultText} = await import(path)
   const node = {isError:true, name:'yx_web_fetch', args:{text:()=>url}, content:[{type:'text',text:'HTTP 403 web request used endpoint http://internal/v1/tools/fetch'}]}
   assert.equal(resultText(node), `网页抓取服务暂时不可用，请稍后重试。（状态码 403）\n目标网页：${url}`)

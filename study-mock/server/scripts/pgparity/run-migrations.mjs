@@ -8,6 +8,7 @@
  * 用法：node --import tsx scripts/pgparity/run-migrations.mjs --database-url postgres://…
  * （或直接 tsx scripts/pgparity/run-migrations.mjs …）
  */
+import { fileURLToPath } from 'node:url';
 import { createPool, runMigrations } from '../../src/db/pool.ts';
 
 const args = {};
@@ -19,7 +20,7 @@ if (!databaseUrl) {
   console.error('缺 --database-url');
   process.exit(2);
 }
-const migrationsDir = new URL('../../migrations/', import.meta.url).pathname;
+const migrationsDir = fileURLToPath(new URL('../../migrations/', import.meta.url));
 const pool = createPool(databaseUrl);
 try {
   const result = await runMigrations(pool, migrationsDir);

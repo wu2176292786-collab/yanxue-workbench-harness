@@ -2,7 +2,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync, gunzipSync } from "node:zlib";
@@ -89,6 +89,22 @@ describe("plugin package", () => {
       assert.equal(details.files.find((file) => file.path === "src/index.ts")?.content, "export const answer = 42\n");
       assert.equal(details.files.find((file) => file.path === "logo.png")?.kind, "binary");
       assert.equal(details.files.find((file) => file.path === "logo.png")?.content, undefined);
+    } finally {
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  });
+
+  test("rejects a link in a plugin even when the target is an ordinary package file", () => {
+    const workdir = mkdtempSync(join(tmpdir(), "yx-plugin-test-"));
+    try {
+      const pkgDir = join(workdir, "package");
+      mkdirSync(pkgDir);
+      writeFileSync(join(pkgDir, "package.json"), JSON.stringify({
+        name: "dsh-link-test", version: "1.0.0", dsh: { manifestVersion: 1 },
+      }));
+      symlinkSync("package.json", join(pkgDir, "alias.json"));
+      const archive = execFileSync("tar", ["-czf", "-", "-C", workdir, "package"]);
+      assert.throws(() => inspectPluginTarball(archive), /不允许的链接/);
     } finally {
       rmSync(workdir, { recursive: true, force: true });
     }

@@ -115,6 +115,7 @@ apply(
   {
     effect: (f) => f(),
     inject: () => {},
+    on: () => {},
     systemPrompt: { context: () => {} },
     tools: { register: () => {} },
     skills: { register: () => {} },

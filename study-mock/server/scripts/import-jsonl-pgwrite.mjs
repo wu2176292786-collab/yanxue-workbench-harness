@@ -249,7 +249,7 @@ async function writePlanningHistoryRow(client, projectId, revision, doc) {
   return insertOrCompare(client, 'project_planning_history', insert, [projectId, revision, json], verify, [projectId, revision, json], 'project_id, revision');
 }
 
-export async function writePlanning(client, plannings, stats) {
+export async function writePlanning(client, plannings, stats, course) {
   for (const { projectId, doc, history } of plannings) {
     // 回放层已保证每个版本 revision/updatedAt 都是整数毫秒；这里是双保险。
     const outcome = await writePlanningCurrent(client, projectId, doc, doc.updatedAt);
@@ -263,6 +263,18 @@ export async function writePlanning(client, plannings, stats) {
     for (const version of history) {
       tally(stats, 'project_planning_history', await writePlanningHistoryRow(client, projectId, version.revision, version.doc));
     }
+  }
+  for (const {projectId,receipt} of course.receipts) {
+    const args = [projectId,receipt.batch,JSON.stringify(receipt)];
+    tally(stats,'planning_course_receipts',await insertOrCompare(client,'planning_course_receipts',
+      'INSERT INTO planning_course_receipts (project_id,batch,receipt) VALUES ($1,$2,$3::jsonb)',args,
+      'SELECT receipt=$3::jsonb AS match FROM planning_course_receipts WHERE project_id=$1 AND batch=$2',args,'project_id,batch'));
+  }
+  for (const {projectId,scope,owner,draft} of course.drafts) {
+    const args = [projectId,scope,owner,draft.taskId,JSON.stringify(draft)];
+    tally(stats,'course_drafts',await insertOrCompare(client,'course_drafts',
+      'INSERT INTO course_drafts (project_id,scope,owner_id,task_id,draft) VALUES ($1,$2,$3,$4,$5::jsonb)',args,
+      'SELECT project_id=$1 AND scope=$2 AND owner_id=$3 AND draft=$5::jsonb AS match FROM course_drafts WHERE task_id=$4',args,'task_id'));
   }
 }
 
@@ -359,6 +371,8 @@ export const TARGET_TABLES = [
   'workspace_invites',
   'project_planning',
   'project_planning_history',
+  'planning_course_receipts',
+  'course_drafts',
   'context_entities',
   'project_visual',
 ];
@@ -448,6 +462,8 @@ export const TABLE_KEY_COLUMNS = {
   workspace_invites: ['id'],
   project_planning: ['project_id'],
   project_planning_history: ['project_id', 'revision'],
+  planning_course_receipts: ['project_id','batch'],
+  course_drafts: ['task_id'],
   context_entities: ['scope', 'kind', 'id'],
   project_visual: ['project_id'],
 };

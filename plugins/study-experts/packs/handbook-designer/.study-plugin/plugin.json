@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "handbook-designer",
+  "version": "1.0.0",
+  "expertType": "agent",
+  "order": 30,
+  "displayName": "研学手册设计师",
+  "profession": "分龄研学任务与手册设计",
+  "description": "把已确认的活动方案做成学生任务页和教师带队手册。",
+  "category": "课程研发",
+  "tags": [
+    "研学手册",
+    "观察记录",
+    "教师指南"
+  ],
+  "avatar": "avatars/expert.webp",
+  "entry": "agents/handbook-designer.md",
+  "quickPrompts": [
+    "根据已确认的方案，帮我设计一本学生研学手册。",
+    "先列出学生手册目录和每章的学习任务。",
+    "检查教师版与学生版的行程是否一致。"
+  ],
+  "skills": {
+    "shared": [],
+    "local": []
+  },
+  "tools": {
+    "read": [
+      "study_planning_get",
+      "study_planning_get_handbook"
+    ],
+    "write": [
+      "study_planning_write_handbook",
+      "study_planning_record_artifact"
+    ],
+    "generate": [
+      "study_make_handbook_document"
+    ]
+  },
+  "context": {
+    "projectForWrite": true,
+    "fields": [
+      "grade",
+      "theme",
+      "schedule",
+      "learningObjectives",
+      "approvedPlan"
+    ]
+  },
+  "modelPreferences": [
+    "long-context",
+    "document"
+  ],
+  "outputs": [
+    "student_handbook",
+    "teacher_handbook"
+  ]
+}

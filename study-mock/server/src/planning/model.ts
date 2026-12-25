@@ -86,7 +86,20 @@ export interface RequirementField {
 }
 
 export const ITEM_KINDS = ['course', 'transfer', 'meal', 'rest', 'other'] as const;
+export const COURSE_LABELS = {
+  day: '活动日', startAt: '开始时间', endAt: '结束时间', title: '课程名称', location: '地点',
+  objective: '学习目标', activity: '教学活动', assessment: '学习评价', resourceNeeds: '所需资源', risk: '风险提示',
+} as const;
+export type CourseField = keyof typeof COURSE_LABELS;
+export function verifiedGroup(item: ItineraryItem) {
+  return item.groupId && item.groupEvidence ? item.groupId : null;
+}
+
 export interface ItineraryItem {
+  prerequisite?: { courseId: string | null; status: 'verified' | 'pending'; basis: string };
+  groupId?: string;
+  groupSize?: number;
+  groupEvidence?: string;
   itemId: string;
   /** 第几天，从 1 开始。 */
   day: number;
@@ -101,6 +114,8 @@ export interface ItineraryItem {
   resourceNeeds: string | null;
   risk: string | null;
   source: Actor;
+  /** 创建者不等于字段最后编辑者。缺失表示旧数据来源不明。 */
+  fieldSources?: Partial<Record<CourseField, Actor | 'empty'>>;
 }
 
 export const RESOURCE_CATEGORIES = ['base', 'transport', 'lodging', 'catering', 'mentor', 'insurance', 'materials', 'other'] as const;
@@ -135,6 +150,10 @@ export interface ResourceSelection {
   name: string;
   provider: string | null;
   capacity: string | null;
+  venueDate?: string;
+  venueStart?: string;
+  venueEnd?: string;
+  venueValidUntil?: string;
   availability: (typeof AVAILABILITY)[number];
   contact: string | null;
   evidenceRef: string | null;
@@ -334,6 +353,7 @@ export interface PlanningEvent {
 }
 
 export interface PlanningDoc {
+  courseLocks?: Record<string, import('./course-lock.ts').CourseLock>;
   transport?: TransportRoute[];
   studentA5?: import('./student-a5/draft-store.ts').StudentA5State;
   suggestions?: import('./suggestions.ts').Suggestion[];
@@ -346,6 +366,7 @@ export interface PlanningDoc {
   updatedBy: Actor;
   requirements: Record<string, RequirementField>;
   itinerary: ItineraryItem[];
+  transferEvidence?: import('./transfer-evidence.ts').TransferEvidence[];
   resources: ResourceSelection[];
   budgetItems: BudgetItem[];
   artifacts: Artifact[];
@@ -444,9 +465,32 @@ export function normalizeFieldValue(key: string, value: unknown): string | numbe
   }
 }
 
+function normalizePrerequisite(raw: unknown): ItineraryItem['prerequisite'] {
+  if (raw == null) return;
+  if (typeof raw !== 'object') return bad('先修要求格式不正确');
+  const r = raw as Record<string, unknown>;
+  return {
+    courseId: r.courseId == null || r.courseId === '' ? null : idOf(r.courseId, 'it', '先修课程'),
+    status: oneOf(r.status, ['verified', 'pending'] as const, '先修核实状态'),
+    basis: reqText(r.basis, 160, '先修要求及依据'),
+  };
+}
+
 export function normalizeItineraryItem(raw: unknown, actor: Actor, existing?: ItineraryItem): ItineraryItem {
   if (typeof raw !== 'object' || raw === null) return bad('行程条目格式不正确');
+  if (actor === 'agent' && 'prerequisite' in raw)
+    throw new HttpError(403, 'user_only', '先修要求须由用户核实');
+  if (actor === 'agent' && ('groupId' in raw || 'groupEvidence' in raw || 'groupSize' in raw))
+    throw new HttpError(403, 'user_only', '分组与轮转依据须由用户核实');
   const r = { ...existing, ...(raw as Record<string, unknown>) };
+  const kind = oneOf(r.kind, ITEM_KINDS, '行程类型', 'course');
+  const prerequisite = kind === 'course' ? normalizePrerequisite(r.prerequisite) : undefined;
+  const groupId = optText(r.groupId, 32, '组别');
+  const groupEvidence = groupId && (groupId === existing?.groupId || 'groupEvidence' in raw)
+    ? optText(r.groupEvidence, 160, '分组依据') : null;
+  const groupSize = groupId && (groupId === existing?.groupId || 'groupSize' in raw) ? r.groupSize : null;
+  if (groupSize != null && (typeof groupSize !== 'number' || !Number.isInteger(groupSize) || groupSize < 1 || groupSize > 999999))
+    return bad('请填写有效的分组人数');
   const day = r.day;
   if (typeof day !== 'number' || !Number.isInteger(day) || day < 1 || day > LIMITS.tripDays) return bad(`行程的天数需要是 1–${LIMITS.tripDays} 的整数`);
   const startAt = typeof r.startAt === 'string' && TIME_RE.test(r.startAt) ? r.startAt : bad('开始时间需要是 HH:MM（24 小时制）');
@@ -454,7 +498,11 @@ export function normalizeItineraryItem(raw: unknown, actor: Actor, existing?: It
   return {
     itemId: idOf(r.itemId, 'it', '行程'),
     day, startAt, endAt,
-    kind: oneOf(r.kind, ITEM_KINDS, '行程类型', 'course'),
+    ...(groupId ? { groupId } : {}),
+    ...(groupSize ? { groupSize } : {}),
+    ...(groupEvidence ? { groupEvidence } : {}),
+    kind,
+    ...(prerequisite ? { prerequisite } : {}),
     title: reqText(r.title, 80, '行程名称'),
     location: optText(r.location, 100, '地点'),
     objective: optText(r.objective, 400, '学习目标'),
@@ -468,13 +516,23 @@ export function normalizeItineraryItem(raw: unknown, actor: Actor, existing?: It
 
 export function normalizeResource(raw: unknown, actor: Actor, existing?: ResourceSelection): ResourceSelection {
   if (typeof raw !== 'object' || raw === null) return bad('资源格式不正确');
+  if (actor === 'agent' && ('venueDate' in raw || 'venueValidUntil' in raw || 'venueStart' in raw || 'venueEnd' in raw || existing?.venueDate))
+    throw new HttpError(403, 'user_only', '场馆依据须由用户核实');
   const r = { ...existing, ...(raw as Record<string, unknown>) };
+  const venueStart = optText(r.venueStart, 5, '场馆开放时刻');
+  const venueEnd = optText(r.venueEnd, 5, '场馆结束时刻');
+  if ((venueStart || venueEnd) && (!venueStart || !venueEnd || !TIME_RE.test(venueStart) || !TIME_RE.test(venueEnd) || venueStart >= venueEnd))
+    return bad('请完整填写场馆适用时段，结束时间须晚于开始时间');
+  const identityChanged = existing && (existing.name !== r.name || existing.category !== r.category || existing.provider !== r.provider);
   return {
     resourceId: idOf(r.resourceId, 'rs', '资源'),
     category: coerceResourceCategory(r.category, '资源类别'),
     name: reqText(r.name, 80, '资源名称'),
     provider: optText(r.provider, 80, '供应方'),
     capacity: optText(r.capacity, 80, '容量'),
+    ...(!identityChanged && venueStart && venueEnd ? { venueStart, venueEnd } : {}),
+    ...(!identityChanged && r.venueDate ? { venueDate: isIsoDate(r.venueDate) ? r.venueDate : bad('请核对场馆适用日期') } : {}),
+    ...(!identityChanged && r.venueValidUntil ? { venueValidUntil: isIsoDate(r.venueValidUntil) ? r.venueValidUntil : bad('请核对场馆依据有效期') } : {}),
     // 档期只有用户能标成已确认：Agent 没有核实档期的手段。
     availability: oneOf(r.availability, AVAILABILITY, '档期状态', 'unknown'),
     contact: optText(r.contact, 80, '联系人'),

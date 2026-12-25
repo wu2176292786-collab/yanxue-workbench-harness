@@ -60,13 +60,14 @@ export interface WorkspaceInvite {
 export type WorkspaceAction =
   | 'view'
   | 'write'
+  | 'unlockCourse'
   | 'manageMembers'
   | 'manageSettings'
   | 'deleteWorkspace';
 
 const CAPABILITIES: Record<WorkspaceRole, ReadonlySet<WorkspaceAction>> = {
-  owner: new Set(['view', 'write', 'manageMembers', 'manageSettings', 'deleteWorkspace']),
-  admin: new Set(['view', 'write', 'manageMembers', 'manageSettings']),
+  owner: new Set(['unlockCourse', 'view', 'write', 'manageMembers', 'manageSettings', 'deleteWorkspace']),
+  admin: new Set(['unlockCourse', 'view', 'write', 'manageMembers', 'manageSettings']),
   editor: new Set(['view', 'write']),
   viewer: new Set(['view']),
 };

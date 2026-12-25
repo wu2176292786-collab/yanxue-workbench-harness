@@ -3,6 +3,7 @@
 export const NAV = [
   { id: 'study-dashboard', label: '工作台', icon: 'home' },
   { id: null, label: '研学 Agent', icon: 'agent' },
+  { id: 'study-experts', label: '研学专家', icon: 'expert', requires: 'dsh-study-experts' },
   // 由 dsh-study-radar 插件提供页面；未安装该插件时不显示入口（不做死按钮）。
   { id: 'study-radar', label: '商机雷达', icon: 'radar', requires: 'dsh-study-radar' },
   // 由 dsh-study-photo-deck 插件提供页面（iframe 嵌入实景 PPT 工作区）；未安装不显示。

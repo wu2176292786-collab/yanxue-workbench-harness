@@ -10,7 +10,7 @@ import { createProjectFence } from './project-fence.ts'
  *   自动载入最新数据并提示，用户没保存的输入留在输入框里。
  * - 每 5 秒查一次版本号（页面不可见时不查），有新版本才重新取数据，所以 Agent 在对话里的修改会自己出现。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Check, CircleAlert, ChevronDown, CloudOff, History, RefreshCw, RotateCcw, Sparkles, X } from 'lucide-react'
 import { PlanningApiError, errText, planningApi, type ProjectOption, type QualityIssue, type Snapshot, type StageKey, type StageView } from './api.ts'
 import { STATUS_LABEL, timeAgo } from './format.ts'
@@ -22,12 +22,14 @@ import { ArtifactsStage } from './stages/Artifacts.tsx'
 import { ProposalStage } from './stages/Proposal.tsx'
 import { DeliveryStage, deliveryReason } from './stages/Delivery.tsx'
 import { track } from './telemetry.ts'
+import { CourseCheckNotice } from './CourseCheckNotice.tsx'
 import { Versions } from './History.tsx'
 
 export type AskAgent = (text: string) => 'draft' | 'copied' | 'failed'
 
 export interface StudioCtx {
   snap: Snapshot
+  isCurrent: () => boolean
   busy: boolean
   /** 修改策划数据；返回是否已保存。 */
   patch: (body: Record<string, unknown>) => Promise<boolean>
@@ -60,7 +62,9 @@ const toolActivity: Record<string, string> = {
 }
 
 // Subscribe here so streaming tool events do not re-render the entire editor.
-function AgentActivity({ useProjection, sessionId, projectId }: { useProjection: Projection; sessionId: string; projectId: string }) {
+export function AgentActivity({ useProjection, sessionId, projectId, revision, onLatest }: {
+  useProjection: Projection; sessionId: string; projectId: string; revision: number; onLatest: () => void
+}) {
   const exec = useProjection('studyExecution') as ExecutionState | null
   const call = exec?.sessionId === sessionId && exec.activeTurn != null
     ? exec.calls.find(c => c.turn === exec.activeTurn && c.status === 'running' && c.refs?.projectId === projectId && Object.hasOwn(toolActivity, c.name))
@@ -72,11 +76,39 @@ function AgentActivity({ useProjection, sessionId, projectId }: { useProjection:
     const timer = setTimeout(() => refresh(n => n + 1), remaining + 1)
     return () => clearTimeout(timer)
   }, [call?.startedAt])
-  if (!call || !(remaining > 0)) return null
-  return <div role="status" className="sp-live"><Sparkles size={14} />Agent 正在{toolActivity[call.name]}</div>
+  if (call && remaining > 0) return <div role="status" className="sp-live"><Sparkles size={14} />Agent 正在{toolActivity[call.name]}</div>
+  if (exec?.sessionId !== sessionId) return null
+  const update = exec.calls.findLast(c => c.refs.projectId === projectId && (
+    c.name === 'study_planning_update' || c.name === 'study_planning_suggest' || c.name === 'study_planning_write_handbook'))
+  if (update?.status !== 'succeeded' || !update.output) return null
+  // 执行画布会压缩空白、截断长结果。只读完整的结构化回执，不从提示语提取版本。
+  const start = update.output.indexOf('{')
+  if (start < 0) return null
+  let result
+  try { result = JSON.parse(update.output.slice(start)) } catch { return null }
+  if (result?.projectId !== projectId) return null
+  if (update.name !== 'study_planning_update') {
+    const suggestion = update.name === 'study_planning_suggest'
+    if (result.draft !== (suggestion ? 'suggestion' : 'chapter')) return null
+    const label = suggestion ? '方案策划师的建议' : '手册设计师的章节草稿'
+    const next = suggestion ? '请在需求采集或资源计调中核对，采纳由你决定。' : '请在研学手册中核对，出件需另行操作。'
+    const status = result.unverified === true ? '保存结果待核实' : !Number.isSafeInteger(result.revision) ? null
+      : result.replayed === true || result.changed === true ? '已保存' : result.changed === false ? '无变化' : null
+    return status && <div className="sp-notice info" role="status">{label}{status}。{next}</div>
+  }
+  if (result.unverified !== true && (result.replayed !== true || !Number.isSafeInteger(result.revision))) return null
+  return <CourseCheckNotice key={JSON.stringify([sessionId, projectId, update.callId, result.batch, revision])}
+    result={result} revision={revision} onLatest={onLatest} />
 }
 
-export function PlanningStudio({ sessionId, askAgent, useProjection }: { sessionId?: string; askAgent: AskAgent; useProjection?: Projection }) {
+export interface DraftTarget { projectId: string; taskId: string; expiresAt: number; kind: 'course' | 'suggestion' }
+
+type StudioProps = { target?: DraftTarget; sessionId?: string; askAgent: AskAgent; useProjection?: Projection }
+export function PlanningStudio(props: StudioProps) {
+  return <StudioSession key={JSON.stringify([props.sessionId, props.target?.projectId, props.target?.taskId])} {...props} />
+}
+
+function StudioSession({ sessionId, askAgent, useProjection, target }: StudioProps) {
   const [projectId, setProjectId] = useState<string | null | undefined>(undefined)
   const [projects, setProjects] = useState<ProjectOption[]>([])
   const [snap, setSnap] = useState<Snapshot | null>(null)
@@ -86,7 +118,7 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
   const [view, setView] = useState<StageKey | null>(null)
   const viewRef = useRef<StageKey | null>(null)
   // 用户停在哪个阶段：每次切换记一条，用来看各阶段的停留和折返。
-  useEffect(() => { viewRef.current = view; if (view && projectId) track('ui.stage_view', projectId, { stage: view }) }, [view, projectId])
+  useEffect(() => { viewRef.current = view; if (view && projectId && !target) track('ui.stage_view', projectId, { stage: view }) }, [view, projectId, target])
   const history = useRef<HTMLDetailsElement>(null)
   const body = useRef<HTMLElement>(null)
   const destination = useRef<EventItem | null>(null)
@@ -126,6 +158,7 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
   /** projectId 的镜像，给轮询闭包读（轮询的依赖里不放 projectId，否则每次切换都重建计时器）。 */
   const projectIdRef = useRef<string | null | undefined>(undefined)
   const fence = useMemo(createProjectFence, [])
+  useLayoutEffect(() => () => { fence.select(null); snapRef.current = null }, [fence])
   const focus = useRef({ serial: 0, pending: false })
   const selectProject = useCallback((id: string | null) => {
     if (!fence.select(id)) return
@@ -170,6 +203,7 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
   }, [fence])
 
   const syncProject = useCallback(async () => {
+    if (target) return selectProject(target.projectId)
     if (focus.current.pending) return
     const serial = ++focus.current.serial
     try {
@@ -180,10 +214,11 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
     } catch (error) {
       if (serial === focus.current.serial && snapRef.current === null) setLoadError(errText(error))
     }
-  }, [selectProject])
+  }, [selectProject, target])
 
   useEffect(() => {
     void syncProject()
+    if (target) return
     let serial = 0
     const refreshList = () => {
       const request = ++serial
@@ -201,7 +236,7 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
       window.removeEventListener('study:projects-changed', refreshList)
       window.removeEventListener('study:workspace-changed', onWorkspaceChanged)
     }
-  }, [syncProject])
+  }, [syncProject, target])
 
   useEffect(() => { projectIdRef.current = projectId }, [projectId])
 
@@ -241,11 +276,11 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible) }
   }, [fence, loadSnapshot, syncProject])
 
+  const stamp = snap && fence.capture(snap.projectId)
+  const isCurrent = useCallback(() => stamp !== null && fence.isCurrent(stamp) && !focus.current.pending, [fence, stamp])
   const run = useCallback(async (fn: (snapshot: Snapshot) => Promise<Snapshot>): Promise<boolean> => {
     const current = snapRef.current
-    if (!current || saving.current) return false
-    const stamp = fence.capture(current.projectId)
-    if (stamp === null) return false
+    if (!current || saving.current || stamp === null || !isCurrent()) return false
     const attempt = {}
     saving.current = attempt
     setSave('saving')
@@ -290,7 +325,7 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
     } finally {
       if (saving.current === attempt) saving.current = null
     }
-  }, [fence, loadSnapshot])
+  }, [fence, loadSnapshot, stamp, isCurrent])
 
   const say = useCallback((text: string) => {
     const result = askAgent(text)
@@ -303,9 +338,10 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
 
   const ctx = useMemo<StudioCtx | null>(() => snap && {
     snap,
+    isCurrent,
     busy: save === 'saving',
-    patch: body => run(s => planningApi.patch(s.projectId, { expectedRevision: s.revision, ...body })),
-    post: (path, body = {}) => run(s => planningApi.post(s.projectId, path, { expectedRevision: s.revision, ...body })),
+    patch: body => run(s => planningApi.patch(snap.projectId, { expectedRevision: s.revision, ...body })),
+    post: (path, body = {}) => run(s => planningApi.post(snap.projectId, path, { expectedRevision: s.revision, ...body })),
     patchArtifact: (artifactId, body) => run(s => planningApi.patchArtifact(s.projectId, artifactId, { expectedRevision: s.revision, ...body })),
     refreshSnapshot: () => {
       if (snapRef.current?.projectId === snap.projectId) void loadSnapshot(snap.projectId, true)
@@ -314,7 +350,7 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
     goto: setView,
     issuesFor: ref => snap.quality.issues.filter(i => i.ref === ref),
     lastFailure: () => failure.current,
-  }, [snap, save, run, say, loadSnapshot])
+  }, [snap, save, run, say, loadSnapshot, isCurrent])
 
   const switchProject = async (id: string) => {
     if (focus.current.pending) return
@@ -349,6 +385,10 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
   }
   if (!snap || snap.projectId !== projectId || !ctx || !view) return <div className="sp-root"><Skeleton /></div>
 
+  if (target) return <div className="sp-root" style={{ height: 'auto', padding: 12 }}>
+    {notice && <p role="status">{notice.text}</p>}
+    <CurriculumStage ctx={ctx} target={target} />
+  </div>
   const stage = snap.stages.find(s => s.key === view)!
   const index = ORDER.indexOf(view)
   const students = snap.requirements.students?.value
@@ -386,7 +426,8 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
       </nav>
     </header>
 
-    {sessionId && useProjection && <AgentActivity sessionId={sessionId} projectId={snap.projectId} useProjection={useProjection} />}
+    {sessionId && useProjection && <AgentActivity sessionId={sessionId} projectId={snap.projectId} useProjection={useProjection}
+      revision={snap.revision} onLatest={() => { ctx.refreshSnapshot(); ctx.goto('curriculum') }} />}
     {notice && <div className={`sp-notice ${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}>
       {notice.revision ? <Sparkles size={15} /> : notice.tone !== 'info' && <CircleAlert size={15} />}
       <span title={notice.text} className={notice.revision ? 'sp-truncate' : ''}>{notice.revision && `第 ${notice.revision} 版 · `}{notice.text}</span>
@@ -418,7 +459,7 @@ export function PlanningStudio({ sessionId, askAgent, useProjection }: { session
 
     <main ref={body} className="sp-body">
       {view === 'requirements' && <RequirementsStage ctx={ctx} />}
-      {view === 'curriculum' && <CurriculumStage ctx={ctx} />}
+      {view === 'curriculum' && <CurriculumStage key={snap.projectId} ctx={ctx} />}
       {view === 'resources' && <ResourcesStage ctx={ctx} />}
       {view === 'proposal' && <ProposalStage ctx={ctx} />}
       {view === 'handbook' && <ArtifactsStage ctx={ctx} />}

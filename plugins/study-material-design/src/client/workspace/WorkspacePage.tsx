@@ -1,3 +1,4 @@
+import { useDraftReminders } from './DraftReminders.tsx'
 /**
  * Mission Control workspace (首页工作台).
  *
@@ -41,6 +42,7 @@ const PROMPTS: Partial<Record<QuickActionKey, string>> = {
 
 export function WorkspacePage({ useSessionList, openProject, openSession, newSession, startPrompt, select }: WorkspacePageProps) {
   const overview = useOverview()
+  const reminders = useDraftReminders()
   const caps = usePluginCaps()
   const { starred, toggle } = useStarredProjects()
   const { sessionsOf } = useProjectIndex(useSessionList, true)
@@ -63,7 +65,8 @@ export function WorkspacePage({ useSessionList, openProject, openSession, newSes
 
   return <div className="study-page-host ws-host" data-study-pages="" data-study-page="workspace">
     <div className="ws-shell">
-      <WorkspaceTopBar />
+      <WorkspaceTopBar messages={reminders.count} showMessages={reminders.showMessages} />
+      {reminders.dialog}
 
       <StaleBanner status={overview.status} lastSuccessAt={overview.lastSuccessAt} onRetry={overview.reload} />
       {hardFailure && <DataFailure status={overview.status} message={overview.error} onRetry={overview.reload} />}
@@ -85,6 +88,7 @@ export function WorkspacePage({ useSessionList, openProject, openSession, newSes
         </main>
         <aside className="ws-side" aria-label="动态与日程">
           <TodoPanel
+            reminders={reminders}
             status={overview.status}
             todos={overview.data?.todos ?? null}
             sessionsOf={sessionsOf}

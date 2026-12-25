@@ -15,6 +15,7 @@
  * 每个用例都是完整 harness 运行（boot 两侧 + 导入 + 85 探针），成本高但不可省：
  * mutation 验证的意义就是端到端证明。
  */
+import { fileURLToPath } from 'node:url';
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -22,7 +23,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const SERVER_ROOT = new URL('..', import.meta.url).pathname;
+const SERVER_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const RUN = join(SERVER_ROOT, 'scripts', 'pgparity', 'run.mjs');
 const TEST_URL = process.env.YX_TEST_DATABASE_URL;
 

@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "safety-reviewer",
+  "version": "1.0.0",
+  "expertType": "agent",
+  "order": 60,
+  "displayName": "研学安全审查员",
+  "profession": "行前风险审查与整改跟踪",
+  "description": "按行程逐段排查风险，列出缺失材料和整改责任。",
+  "category": "安全审查",
+  "tags": [
+    "风险排查",
+    "资料核对",
+    "整改清单"
+  ],
+  "avatar": "avatars/expert.webp",
+  "entry": "agents/safety-reviewer.md",
+  "quickPrompts": [
+    "找出行程中的风险并列出整改清单。",
+    "帮我核对出发前还缺哪些安全材料。",
+    "把雨天替代方案中需要复核的环节列出来。"
+  ],
+  "skills": {
+    "shared": [],
+    "local": []
+  },
+  "tools": {
+    "read": [
+      "study_planning_get"
+    ],
+    "write": [
+      "study_planning_record_review"
+    ],
+    "generate": []
+  },
+  "context": {
+    "projectForWrite": true,
+    "fields": [
+      "schedule",
+      "venues",
+      "insurance",
+      "emergencyPlan"
+    ]
+  },
+  "modelPreferences": [
+    "long-context",
+    "document"
+  ],
+  "outputs": [
+    "risk_list",
+    "correction_plan"
+  ]
+}

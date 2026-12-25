@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "id": "resource-coordinator",
+  "version": "1.0.1",
+  "expertType": "agent",
+  "order": 40,
+  "displayName": "研学资源计调师",
+  "profession": "场馆容量、交通与分组轮转安排",
+  "description": "核对每场人数上限，安排车辆、分组与轮转时间。",
+  "category": "资源计调",
+  "tags": [
+    "场馆容量",
+    "车辆安排",
+    "分组轮转"
+  ],
+  "avatar": "avatars/expert.webp",
+  "entry": "agents/resource-coordinator.md",
+  "quickPrompts": [
+    "核对场馆容量，安排车辆和分组轮转。",
+    "240 名学生和 12 名教师，每场限 60 人，至少要几批？",
+    "找出行程中可能赶不上下一场的环节。"
+  ],
+  "skills": {
+    "shared": [],
+    "local": []
+  },
+  "tools": {
+    "read": [
+      "study_match_suppliers",
+      "study_get_supplier_quotes",
+      "study_planning_get"
+    ],
+    "write": [
+      "study_planning_query_route"
+    ],
+    "generate": []
+  },
+  "context": {
+    "projectForWrite": true,
+    "fields": [
+      "headcount",
+      "schedule",
+      "venues",
+      "suppliers"
+    ]
+  },
+  "modelPreferences": [
+    "long-context",
+    "document"
+  ],
+  "outputs": [
+    "rotation_table",
+    "supplier_options"
+  ]
+}

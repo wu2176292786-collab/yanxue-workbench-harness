@@ -63,7 +63,7 @@ function itineraryTable(doc: PlanningDoc): string {
   if (items.length === 0) return '（课程规划里还没有行程）';
   const days = [...new Set(items.map((i) => i.day))];
   return days.map((day) => {
-    const rows = items.filter((i) => i.day === day).map((i) => [`${i.startAt}–${i.endAt}`, i.title, KIND[i.kind], i.location ?? '']);
+    const rows = items.filter((i) => i.day === day).map((i) => [`${i.startAt}–${i.endAt}`, i.title, i.groupId && i.groupEvidence ? KIND[i.kind] + '（' + i.groupId + '）' : KIND[i.kind], i.location ?? '']);
     return `${days.length > 1 ? `**第 ${day} 天**\n\n` : ''}${table(['时间', '环节', '类型', '地点'], rows)}`;
   }).join('\n\n');
 }

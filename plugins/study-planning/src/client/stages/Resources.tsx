@@ -18,7 +18,11 @@ const RESOURCE_FIELDS: FormField[] = [
   { key: 'category', label: '类别', type: 'select', options: CATEGORY_OPTIONS },
   { key: 'availability', label: '档期', type: 'select', options: AVAILABILITY_OPTIONS, hint: '和供应方核实过再选「已确认」' },
   { key: 'provider', label: '供应方', type: 'text' },
-  { key: 'capacity', label: '容量', type: 'text', placeholder: '例如 可接待 200 人' },
+  { key: 'capacity', label: '容量', type: 'text', placeholder: '例如 200 人', hint: '场馆仅填已核实的同时接待人数，未核实请留空。' },
+  { key: 'venueDate', label: '场馆适用日期', type: 'date', hint: '场馆名称与行程地点或所需资源保持一致。分日预约请分别登记。' },
+  { key: 'venueStart', label: '适用时段（开始）', type: 'time', hint: '如依据适用全天，起止时间均留空。' },
+  { key: 'venueEnd', label: '适用时段（结束）', type: 'time' },
+  { key: 'venueValidUntil', label: '场馆依据有效至', type: 'date', hint: '核实该日入场安排后，填写有效期和下方依据。' },
   { key: 'contact', label: '联系人', type: 'text' },
   { key: 'evidenceRef', label: '依据', type: 'text', placeholder: '信息出自哪里' },
   { key: 'note', label: '备注', type: 'text', wide: true },
@@ -51,6 +55,8 @@ export function ResourcesStage({ ctx }: { ctx: StudioCtx }) {
 
   const saveResource = (resourceId?: string) => (v: Record<string, string>) => ctx.patch({ resources: { upsert: [{
     ...(resourceId ? { resourceId } : {}), name: v.name, category: v.category, availability: v.availability,
+    venueStart: orNull(v.venueStart), venueEnd: orNull(v.venueEnd),
+    venueDate: orNull(v.venueDate), venueValidUntil: orNull(v.venueValidUntil),
     provider: orNull(v.provider), capacity: orNull(v.capacity), contact: orNull(v.contact), evidenceRef: orNull(v.evidenceRef), note: orNull(v.note),
   }] } })
   const saveBudget = (itemId?: string) => (v: Record<string, string>) => ctx.patch({ budget: { upsert: [{
@@ -142,6 +148,8 @@ function Stat({ label, value, sub, tone, action }: { label: string; value: strin
 }
 
 const resourceForm = (r: ResourceSelection): Record<string, string> => ({
+  venueStart: r.venueStart ?? '', venueEnd: r.venueEnd ?? '',
+  venueDate: r.venueDate ?? '', venueValidUntil: r.venueValidUntil ?? '',
   name: r.name, category: r.category, availability: r.availability, provider: r.provider ?? '', capacity: r.capacity ?? '', contact: r.contact ?? '', evidenceRef: r.evidenceRef ?? '', note: r.note ?? '',
 })
 const budgetForm = (i: BudgetItem): Record<string, string> => ({
@@ -248,6 +256,7 @@ function ResourceRow({ resource, ctx, onEdit }: { resource: ResourceSelection; c
     <div>
       <b>{resource.name}</b> <Chip tone={tone}>{AVAILABILITY_LABEL[resource.availability]}</Chip>
       <p className="sp-muted">{[resource.provider, resource.capacity, resource.contact, resource.evidenceRef && `依据：${resource.evidenceRef}`, resource.note].filter(Boolean).join(' · ') || '还没有补充信息'}</p>
+      {resource.venueDate && <p className="sp-muted">适用日期 {resource.venueDate} {resource.venueStart && `${resource.venueStart}–${resource.venueEnd}`} · 依据有效至 {resource.venueValidUntil || '待核实'}</p>}
       <IssueNotes issues={ctx.issuesFor(resource.resourceId)} />
     </div>
     <button type="button" className="sp-btn small" onClick={onEdit}>编辑</button>

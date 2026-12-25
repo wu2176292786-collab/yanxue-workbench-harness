@@ -1,9 +1,14 @@
+import { venueViews } from './venue-evidence.ts';
+import { recordTransfer, transferViews } from './transfer-evidence.ts';
+import { assertCourseFeasible } from './course-checks.ts';
 import type { StudentA5Summary } from './student-a5/state.ts';
 /**
  * 策划文档的写入规则：把一次修改请求应用到文档上，算出影响并推进版本。
  * 这里是纯函数（不碰存储、不碰 HTTP），路由负责权限和版本比较。
  */
 import { artifactAudience, handbookSummaries, invalidateDelivery, verifyHandbookFile } from './handbook.ts';
+import { checkCourseLock, isCourseLocked } from './course-lock.ts';
+import { CourseConfirmationRequired, recordCourseFields, type CourseRestriction } from './course-fields.ts';
 import { HttpError } from '../errors.ts';
 import { computeBudget, type BudgetSummary } from './budget.ts';
 import { ARTIFACT_DEPS, propagate, type Impact } from './dependency.ts';
@@ -115,11 +120,17 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
     if (touched.length) sections.push(`需求（${touched.join('、')}）`);
   }
 
+  const courseDraft = actor === 'agent' && body.courseDraft === true;
+  const restricted: CourseRestriction[] = [];
+  const savedFields = new Set<string>();
   const itineraryOp = listOp(body.itinerary, 'itinerary');
   if (itineraryOp && itineraryOp.upsert.length + itineraryOp.remove.length > 0) gated.add('curriculum');
   if (itineraryOp) {
     let dirty = false;
     for (const id of itineraryOp.remove) {
+      checkCourseLock(current, id);
+      if (actor === 'agent' && doc.itinerary.some(item => item.itemId === id && item.kind === 'course'))
+        throw new HttpError(403, 'course_delete_confirmation', '删除课程需要用户本人确认。');
       const before = doc.itinerary.length;
       doc.itinerary = doc.itinerary.filter((item) => item.itemId !== id);
       dirty ||= doc.itinerary.length !== before;
@@ -129,6 +140,16 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
       const id = isObj(raw) && typeof raw.itemId === 'string' ? raw.itemId : undefined;
       const index = id ? doc.itinerary.findIndex((item) => item.itemId === id) : -1;
       const next = normalizeItineraryItem(raw, actor, index >= 0 ? doc.itinerary[index] : undefined);
+      // 课程草稿收集整批受限原因，锁定行不进入试算文档，提交前统一拒绝。
+      if (courseDraft && isCourseLocked(current, next.itemId)) {
+        restricted.push({ itemId: next.itemId, reason: 'locked' });
+        continue;
+      }
+      if (actor === 'agent' || next.kind !== 'course') checkCourseLock(current, next.itemId);
+      const before = doc.itinerary[index];
+      if (actor === 'agent' && before && next.kind !== before.kind && (next.kind === 'course' || before.kind === 'course'))
+        throw new HttpError(403, 'course_kind_confirmation', '变更课程类型需要用户本人确认。');
+      recordCourseFields(before, next, actor, actor === 'agent', restricted, savedFields);
       if (index >= 0) { if (same(doc.itinerary[index], next)) continue; doc.itinerary[index] = next; } else doc.itinerary.push(next);
       dirty = true;
       } catch (error) {
@@ -138,6 +159,11 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
     if (doc.itinerary.length > LIMITS.itinerary) return bad(`行程最多 ${LIMITS.itinerary} 条`);
     doc.itinerary.sort((a, b) => a.day - b.day || a.startAt.localeCompare(b.startAt) || a.itemId.localeCompare(b.itemId));
     if (dirty) { changed.add('itinerary'); sections.push('课程行程'); }
+  }
+
+  if (body.transferEvidence !== undefined && recordTransfer(doc, body.transferEvidence, actor)) {
+    changed.add('itinerary');
+    sections.push('转场依据');
   }
 
   // 以写入前的快照为准：同一批请求也不能通过先删关联资源、降级价格来源再改价。
@@ -155,7 +181,7 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
   if (resourceOp) {
     let dirty = false;
     for (const id of resourceOp.remove) {
-      if (actor === 'agent' && doc.resources.some(r => r.resourceId === id && r.availability === 'confirmed')) {
+      if (actor === 'agent' && doc.resources.some(r => r.resourceId === id && (r.availability === 'confirmed' || r.venueDate))) {
         throw new HttpError(403, 'user_only', '已核实档期的资源需由用户撤销。');
       }
       if (linkedIds.has(id)) requireUserForLockedCost();
@@ -273,9 +299,11 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
     if (touched.length) { changed.add('proposal'); sections.push(`方案（${touched.join('、')}）`); }
   }
 
-  if (sections.length === 0) return null;
+  if (sections.length === 0 && !restricted.length) return null;
   // 按阶段顺序过闸门：报的是最靠前那个没确认的阶段。
   for (const stage of STAGES) if (gated.has(stage)) stageGate(current, actor, stage);
+  if (restricted.length) throw new CourseConfirmationRequired(restricted);
+  if (actor === 'agent' && itineraryOp) assertCourseFeasible(doc, beijingDay(now));
   computeBudget(doc); // 提前触发溢出检查，坏数据不落盘。
   doc.revision = current.revision + 1;
   doc.updatedAt = now;
@@ -284,10 +312,11 @@ export function applyPatch(current: PlanningDoc, body: Record<string, unknown>, 
   const impact = propagate(doc, changed, freshSections, current);
   if (current.revision === 0) appendEvent(doc, 'created', actor, '建立策划文档', now);
   const first = sections[0]!;
-  const type = first.startsWith('需求') ? 'requirements' : first === '课程行程' ? 'itinerary' : first === '资源' ? 'resources' : first.startsWith('方案') ? 'proposal' : 'budget';
+  const type = first.startsWith('需求') ? 'requirements' : first === '课程行程' || first === '转场依据' ? 'itinerary' : first === '资源' ? 'resources' : first.startsWith('方案') ? 'proposal' : 'budget';
   const staleList = [...impact.staleStages.map((s) => `${s.label}的确认`), ...impact.staleSections.map((m) => `方案${m.title}`), ...impact.staleArtifacts.map((a) => `「${a.title}」`)];
   const tail = staleList.length ? `；因此过期：${staleList.join('、')}` : '';
-  appendEvent(doc, type, actor, `修改了${sections.join('、')}${tail}`, now);
+  const detail = savedFields.size ? `（课程草稿已自动保存：${[...savedFields].join('、')}）` : '';
+  appendEvent(doc, type, actor, `修改了${sections.join('、')}${detail}${tail}`, now);
   return { doc, impact, changedSections: sections };
 }
 
@@ -438,6 +467,8 @@ export interface Snapshot {
   tripDays: number | null;
   budget: BudgetSummary;
   quality: QualityReport;
+  venues: ReturnType<typeof venueViews>;
+  transfers: ReturnType<typeof transferViews>;
   stages: StageView[];
   /** 用户允许助手不等逐步确认、连续做到的阶段；null = 没有允许（到用户下一次确认或重开阶段为止）。 */
   ahead: AheadStage | null;
@@ -455,7 +486,7 @@ export function snapshotOf(doc: PlanningDoc, projectName: string, now: number, h
     review: doc.review,
     tripDays: tripDays(doc),
     budget: computeBudget(doc),
-    quality,
+    quality, venues: venueViews(doc, beijingDay(now)), transfers: transferViews(doc, beijingDay(now)),
     ...(a5 ? { studentA5Summary: a5 } : {}),
     stages: stageViews(doc, quality, a5),
     ahead: doc.ahead?.through ?? null,

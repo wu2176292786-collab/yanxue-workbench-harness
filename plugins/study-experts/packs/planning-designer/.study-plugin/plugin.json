@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "id": "planning-designer",
+  "version": "1.0.0",
+  "expertType": "agent",
+  "order": 10,
+  "displayName": "研学方案策划师",
+  "profession": "学校需求分析与主题线路策划",
+  "description": "按学段、预算和时间比较线路，整理校方方案。",
+  "category": "方案策划",
+  "tags": [
+    "需求分析",
+    "线路对比",
+    "校方提案"
+  ],
+  "avatar": "avatars/expert.webp",
+  "entry": "agents/planning-designer.md",
+  "quickPrompts": [
+    "按学校需求拟两条主题线路并说明取舍。",
+    "帮我把一天的参观改成有探究任务的研学。",
+    "只调整下午的活动，列出对原方案的影响。"
+  ],
+  "skills": {
+    "shared": [],
+    "local": []
+  },
+  "tools": {
+    "read": [
+      "study_planning_get",
+      "study_search_reference_plans"
+    ],
+    "write": [
+      "study_planning_suggest"
+    ],
+    "generate": []
+  },
+  "context": {
+    "projectForWrite": true,
+    "fields": [
+      "grade",
+      "theme",
+      "budget",
+      "schedule",
+      "approvedPlan"
+    ]
+  },
+  "modelPreferences": [
+    "long-context",
+    "document"
+  ],
+  "outputs": [
+    "study_plan",
+    "route_options"
+  ]
+}

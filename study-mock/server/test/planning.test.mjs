@@ -14,8 +14,8 @@ process.env.AUTH_REQUIRED = 'false';
 import assert from 'node:assert/strict';
 import { test, describe } from 'node:test';
 import { createHmac } from 'node:crypto';
-import { mkdtempSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 process.env.YX_DATA_DIR = mkdtempSync(join(tmpdir(), 'yx-planning-'));
@@ -41,12 +41,12 @@ const A = { authorization: `Bearer ${signToken('t_aaaaaaaaaaaaaaaa')}` };
 const B = { authorization: `Bearer ${signToken('t_bbbbbbbbbbbbbbbb')}` };
 const AGENT = { ...A, 'x-yx-actor': 'agent' };
 
-async function fresh() {
+async function fresh(store) {
   const dir = mkdtempSync(join(tmpdir(), 'yx-planning-app-'));
   const planningFile = join(dir, 'planning.jsonl');
   const build = () => buildApp({
     projectStore: new JsonlProjectStore(join(dir, 'projects.jsonl')),
-    planningStore: new JsonlPlanningStore(planningFile),
+    planningStore: store ?? new JsonlPlanningStore(planningFile),
     storage: new LocalStorageDriver(), authStore: new MemoryAuthStore(), smsSender: new LogSmsSender(),
     drivers: { storage: 'local', authStore: 'memory' },
   });
@@ -274,7 +274,7 @@ describe('策划文档 API', () => {
 
 describe('变更传播与质量门', () => {
   /** 建一份走到「方案 + 两本手册 + 预算表都已登记、前三个阶段已确认」的项目。 */
-  async function prepared() {
+  async function prepared(firstCourse = {}) {
     const ctx = await fresh();
     const { call } = ctx;
     let rev = 0;
@@ -287,7 +287,7 @@ describe('变更传播与质量门', () => {
     await ok('PATCH', '', {
       requirements: { teachers: 20, budgetPerHead: 150000, budgetBasis: 'students', contact: '王老师', schoolStage: 'primary' },
       itinerary: { upsert: [
-        { day: 1, startAt: '09:00', endAt: '11:30', title: '科技馆探究课', kind: 'course', objective: '理解能量转换' },
+        { day: 1, startAt: '09:00', endAt: '11:30', title: '科技馆探究课', kind: 'course', objective: '理解能量转换', ...firstCourse },
         { day: 2, startAt: '09:00', endAt: '11:00', title: '航天基地参访', kind: 'course', objective: '了解航天史' },
         { day: 3, startAt: '09:00', endAt: '10:30', title: '成果汇报', kind: 'course', objective: '表达与复盘' },
       ] },
@@ -442,6 +442,21 @@ describe('变更传播与质量门', () => {
     } finally { await app.close(); }
   });
 
+  test('普通实践课的目标笼统和单一讲授只提醒，人工登记待核先修时才阻止正式交付', async t => {
+    for (const prerequisite of [null, { status: 'pending', basis: '待确认安全讲解要求' }]) {
+      const { app, ok, call, rev } = await prepared({ title: '野外实践', objective: '了解自然', activity: '教师讲解', prerequisite });
+      t.after(() => app.close());
+      let snap = (await call('GET', '')).json();
+      for (const a of snap.artifacts) snap = await ok('PATCH', `/artifacts/${a.artifactId}`, { reviewStatus: 'approved' });
+      const issues = snap.quality.issues.filter(i => i.ref === snap.itinerary[0].itemId);
+      assert.ok(issues.some(i => i.severity === 'warning' && /目标.*具体/.test(i.message)));
+      assert.ok(issues.some(i => i.severity === 'warning' && /活动.*单一/.test(i.message)));
+      const delivery = await call('POST', '/stages/delivery/confirm', { expectedRevision: rev() });
+      assert.equal(delivery.statusCode, prerequisite ? 409 : 200, delivery.body);
+      if (prerequisite) assert.match(delivery.json().message, /先修/);
+    }
+  });
+
   test('时间冲突与超出天数是确定性阻断；正式交付要过硬门槛', async () => {
     const { app, ok, call, rev } = await prepared();
     try {
@@ -591,4 +606,478 @@ test('JSONL 保留超过旧压缩阈值的全部快照，删除后无法恢复',
   assert.equal((await reopened.get('p_a')).revision, 205);
   await reopened.delete('p_a');
   assert.equal(await new JsonlPlanningStore(path).snapshot('p_a', 1), null);
+});
+
+test('未完成课程跨设备取回，查看、暂存和放弃都不写策划历史', async t => {
+  const { app, build, call, base } = await fresh();
+  const other = build();
+  t.after(() => Promise.all([app.close(), other.close()]));
+  const path = '/course-drafts';
+  const payload = { baseRevision: 0, day: 1, values: { kind: 'course', title: '私有试拟' } };
+  const created = await call('POST', path, payload);
+  assert.equal(created.statusCode, 200, created.body);
+  const { draft } = created.json();
+  assert.equal(draft.expiresAt - draft.editedAt, 7 * 86400000);
+  const reopen = () => other.inject({ method: 'GET', url: base + path, headers: A });
+  assert.deepEqual((await reopen()).json().drafts, [draft]);
+  assert.equal((await call('GET', path, undefined, B)).statusCode, 404);
+  assert.equal((await call('GET', path, undefined, AGENT)).statusCode, 403);
+  const ref = { taskId: draft.taskId, version: draft.version };
+  assert.deepEqual((await call('POST', path, { ...payload, ...ref })).json().draft, draft);
+  assert.equal((await call('POST', path + '/discard', ref)).statusCode, 200);
+  assert.deepEqual((await reopen()).json().drafts, []);
+  assert.equal((await call('GET', '')).json().revision, 0);
+  assert.deepEqual((await call('GET', '/history')).json().versions, []);
+});
+
+test('暂存已有课程时保留服务端原值，放弃只移除试拟内容', async t => {
+  const { app, call } = await fresh();
+  t.after(() => app.close());
+  const saved = await call('PATCH', '', { expectedRevision: 0, itinerary: { upsert: [
+    { day: 1, startAt: '09:00', endAt: '10:30', title: '观察课', objective: '观察鸟类' },
+  ] } });
+  const itemId = saved.json().itinerary[0].itemId;
+  const body = { itemId, day: 1, baseRevision: 1, original: { objective: '篡改原值' },
+    values: { kind: 'course', objective: '记录三种候鸟' } };
+  const { draft } = (await call('POST', '/course-drafts', body)).json();
+  assert.equal(draft.original.objective, '观察鸟类');
+  assert.equal(draft.values.title, '观察课');
+  assert.equal((await call('POST', '/course-drafts/discard', { taskId: draft.taskId, version: draft.version })).statusCode, 200);
+  const doc = (await call('GET', '')).json();
+  assert.equal(doc.revision, 1);
+  assert.equal(doc.itinerary[0].objective, '观察鸟类');
+});
+
+test('满七天立即禁止继续处理，后台在无人访问时清理，保留另一设备刚续编的草稿', async t => {
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: start });
+  const { app, build, call, base } = await fresh();
+  const device = build();
+  t.after(() => Promise.all([app.close(), device.close()]));
+  const path = '/course-drafts';
+  const headers = () => ({ authorization: 'Bearer ' + signToken('t_aaaaaaaaaaaaaaaa') });
+  const list = async () => (await call('GET', path, undefined, headers())).json().drafts;
+  const payload = { baseRevision: 0, day: 1, values: { kind: 'course', title: '私有目标' } };
+  const { draft } = (await call('POST', path, payload)).json();
+  const { draft: other } = (await call('POST', path, payload)).json();
+  const ref = { taskId: draft.taskId, version: draft.version };
+  t.mock.timers.setTime(start + 604800000 - 1);
+  assert.deepEqual(await list(), [draft, other]);
+  assert.deepEqual((await call('POST', path, { ...payload, ...ref }, headers())).json().draft, draft);
+  const { draft: edited } = (await device.inject({ method: 'POST', url: base + path, headers: headers(),
+    payload: { ...payload, taskId: other.taskId, version: other.version, values: { kind: 'course', title: '跨设备续编' } } })).json();
+  assert.equal(edited.expiresAt, start + 1209600000 - 1);
+  t.mock.timers.setTime(start + 604800000);
+  assert.deepEqual(await list(), [edited]);
+  assert.equal((await call('POST', path, { ...payload, ...ref }, headers())).statusCode, 404);
+  assert.equal((await call('POST', path + '/discard', ref, headers())).statusCode, 404);
+  assert.equal((await call('POST', path + '/save', { ...ref, expectedRevision: 0,
+    values: { ...payload.values, startAt: '09:00', endAt: '10:00' } }, headers())).statusCode, 404);
+  t.mock.timers.tick(600000);
+  // 回拨时钟，区分仅隐藏与确实清理。此期间不再请求服务。
+  t.mock.timers.setTime(start + 604800000 - 1);
+  assert.deepEqual(await list(), [edited]);
+  assert.equal((await call('GET', '', undefined, headers())).json().revision, 0);
+});
+
+test('停机期间过期的试拟课程在重启时清理，已保存课程、历史和回执独立保留', async t => {
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  const { app, id, build, base, call } = await fresh();
+  await call('POST', '/ahead', { expectedRevision: 0, through: 'curriculum' });
+  const batch = { courseDraft: true, courseProjectId: id, expectedRevision: 1, idempotencyKey: 'course-expiry',
+    itinerary: { upsert: [{ day: 1, title: '保留的课程', startAt: '09:00', endAt: '10:00' }] } };
+  assert.equal((await call('PATCH', '', batch, AGENT)).json().savedRevision, 2);
+  const { itemId } = (await call('GET', '')).json().itinerary[0];
+  const history = (await call('GET', '/history')).json().versions;
+  const saved = await call('POST', '/course-drafts', { day: 1, baseRevision: 2, itemId,
+    values: { kind: 'course', title: '仅供自己对比' } });
+  assert.equal(saved.statusCode, 200);
+  await app.close();
+  t.mock.timers.setTime(start + 8 * 86400000);
+  const reopened = build();
+  t.after(() => reopened.close());
+  await reopened.ready();
+  t.mock.timers.setTime(start);
+  const read = path => reopened.inject({ method: 'GET', url: base + path, headers: A });
+  assert.deepEqual((await read('/course-drafts')).json().drafts, []);
+  const result = await reopened.inject({ method: 'PATCH', url: base, payload: batch, headers: AGENT });
+  assert.deepEqual(result.json(), { projectId: id, revision: 2, savedRevision: 2, changed: false, replayed: true });
+  assert.deepEqual((await read('/history')).json().versions, history);
+  const snap = await read('');
+  assert.doesNotMatch(snap.body, /仅供自己对比/);
+  assert.equal(snap.json().itinerary[0].title, '保留的课程');
+});
+
+const suggestionsPath = '/course-drafts/suggestions';
+async function pendingCourse(t) {
+  const { app, call, id, build, base, planningFile } = await fresh();
+  t.after(() => app.close());
+  await call('POST', '/ahead', { expectedRevision: 0, through: 'curriculum' });
+  const made = await call('PATCH', '', { expectedRevision: 1, itinerary: { upsert: [
+    { title: '物候', day: 1, startAt: '09:00', endAt: '10:00', objective: '观察' },
+  ] } });
+  const { itemId } = made.json().itinerary[0];
+  const patch = { expectedRevision: 2, courseProjectId: id, courseDraft: true, courseReason: '增加记录时间',
+    idempotencyKey: 'suggestion-lesson', itinerary: { upsert: [{ itemId, endAt: '10:20', objective: '详记叶色' }] } };
+  const response = await call('PATCH', '', patch, AGENT);
+  assert.equal(response.json().error, 'course_confirmation_required', response.body);
+  assert.doesNotMatch(response.body, /详记叶色|增加记录时间/);
+  const list = async () => (await call('GET', suggestionsPath)).json().suggestions;
+  return { app, build, base, planningFile, call, patch, list, itemId };
+}
+
+test('整批暂停，只在本人工作台按字段对比建议，重试不新增草稿', async t => {
+  const { call, patch, list } = await pendingCourse(t);
+  const [draft] = await list();
+  assert.equal(draft.baseRevision, 2);
+  assert.equal(draft.reason, '增加记录时间');
+  assert.deepEqual(draft.changes.map(c => [c.title, c.label, c.original, c.proposed, c.restriction]), [
+    ['物候', '结束时间', '10:00', '10:20', 'manual'], ['物候', '学习目标', '观察', '详记叶色', 'manual'],
+  ]);
+  await call('PATCH', '', patch, AGENT);
+  assert.deepEqual(await list(), [draft]);
+  assert.equal((await call('GET', suggestionsPath, undefined, AGENT)).statusCode, 403);
+  assert.equal((await call('GET', suggestionsPath, undefined, B)).statusCode, 404);
+  assert.deepEqual((await call('GET', '/course-drafts')).json().drafts, []);
+  assert.doesNotMatch((await call('GET', '')).body, /详记叶色|增加记录时间/);
+  assert.equal((await call('GET', '')).json().revision, 2);
+});
+
+test('仅采纳选中的课程字段，不接受专家代办或夹带新值，余项拒绝后原值不变', async t => {
+  const { call, list } = await pendingCourse(t);
+  const [draft] = await list();
+  const select = { taskId: draft.taskId, version: draft.version, expectedRevision: 2,
+    action: 'accept', selected: [draft.changes[1].id] };
+  const decide = (body, headers) => call('POST', suggestionsPath, body, headers);
+  assert.equal((await decide(select, AGENT)).statusCode, 403);
+  assert.equal((await decide({ ...select, proposal: { sections: { m05: '替换' } } })).statusCode, 400);
+  assert.equal((await decide({ ...select, selected: [] })).statusCode, 400);
+  const result = await decide(select);
+  assert.equal(result.statusCode, 200, result.body);
+  assert.equal(result.json().itinerary[0].objective, '详记叶色');
+  assert.equal(result.json().itinerary[0].endAt, '10:00');
+  assert.equal(result.json().revision, 3);
+  const [remaining] = await list();
+  assert.deepEqual(remaining.changes, [draft.changes[0]]);
+  assert.notEqual(remaining.version, draft.version);
+  assert.equal((await decide({ ...select, expectedRevision: 3 })).statusCode, 409);
+  const reject = { taskId: draft.taskId, version: remaining.version, expectedRevision: 3, action: 'reject' };
+  assert.equal((await decide(reject)).statusCode, 200);
+  assert.deepEqual(await list(), []);
+  assert.equal((await decide(reject)).statusCode, 404);
+  const snap = (await call('GET', '')).json();
+  assert.equal(snap.revision, 3);
+  assert.equal(snap.itinerary[0].endAt, '10:00');
+});
+
+test('全部采纳只写一次，提交时版本已变则暂停', async t => {
+  for (const stale of [false, true]) {
+    const { call, list, itemId } = await pendingCourse(t);
+    const [draft] = await list();
+    if (stale) await call('POST', '/course-lock', { itemId, action: 'lock', expectedRevision: 2 });
+    const accept = () => call('POST', suggestionsPath, { taskId: draft.taskId, version: draft.version, action: 'accept', expectedRevision: 2 });
+    const replies = await Promise.all([accept(), accept()]);
+    assert.equal(replies.filter(r => r.statusCode === 200).length, stale ? 0 : 1);
+    const snap = (await call('GET', '')).json();
+    assert.equal(snap.revision, 3);
+    assert.equal(snap.itinerary[0].objective, stale ? '观察' : '详记叶色');
+    assert.equal(snap.itinerary[0].endAt, stale ? '10:00' : '10:20');
+    assert.equal((await list()).length, stale ? 1 : 0);
+  }
+});
+
+test('全部采纳遇到时间冲突保持整批待处理，明确缩小范围后仅写所选', async t => {
+  const { call, patch, list, itemId } = await pendingCourse(t);
+  const body = { ...patch, idempotencyKey: 'another-lesson', itinerary: { upsert: [
+    { itemId, endAt: '10:20' }, { day: 1, startAt: '10:10', endAt: '10:40', title: '树叶拓印' },
+  ] } };
+  await call('PATCH', '', body, AGENT);
+  const draft = (await list()).find(d => d.changes.some(c => c.title === '树叶拓印'));
+  const decide = selected => call('POST', suggestionsPath, { taskId: draft.taskId, version: draft.version, action: 'accept', expectedRevision: 2, selected });
+  assert.equal((await decide()).json().error, 'course_infeasible');
+  assert.equal((await call('GET', '')).json().revision, 2);
+  assert.equal((await list()).length, 2);
+  const result = await decide([draft.changes.find(c => c.title === '树叶拓印').id]);
+  assert.equal(result.statusCode, 200, result.body);
+  assert.deepEqual(result.json().itinerary.map(i => [i.title, i.endAt]), [['物候', '10:00'], ['树叶拓印', '10:40']]);
+});
+
+test('同一待确认批次不能替换原始建议或理由', async t => {
+  const { call, patch, list } = await pendingCourse(t);
+  const original = await list();
+  assert.equal((await call('PATCH', '', { ...patch, courseReason: '其他理由' }, AGENT)).json().error, 'course_batch_conflict');
+  assert.deepEqual(await list(), original);
+});
+
+test('同字段并发显示三值，旧选项和全部采纳均不能覆盖，复核后仍按查看版本提交', async t => {
+  const { call, patch, list, itemId } = await pendingCourse(t);
+  const payload = { ...patch, idempotencyKey: 'start-time', itinerary: { upsert: [{ itemId, startAt: '09:30' }] } };
+  await call('PATCH', '', payload, AGENT);
+  const review = async () => (await list()).find(s => s.changes[0].field === 'startAt');
+  const original = await review();
+  const edit = (expectedRevision, startAt) => call('PATCH', '', { expectedRevision,
+    itinerary: { upsert: [{ itemId, startAt, endAt: '11:00' }] } });
+  await edit(2, '10:00');
+  const latest = await review();
+  const [change] = latest.changes;
+  assert.deepEqual([latest.reviewRevision, change.original, change.current, change.proposed, change.conflict],
+    [3, '09:00', '10:00', '09:30', true]);
+  const submit = (selected, expectedRevision) => call('POST', suggestionsPath, { taskId: original.taskId,
+    version: original.version, action: 'accept', expectedRevision, selected });
+  assert.equal((await submit(undefined, 3)).statusCode, 409);
+  assert.equal((await submit([original.changes[0].id], 3)).statusCode, 409);
+  await edit(3, '10:10');
+  assert.equal((await submit([change.id], 3)).statusCode, 409);
+  assert.equal((await submit([change.id], 4)).statusCode, 409);
+  assert.equal((await call('GET', '')).json().itinerary[0].startAt, '10:10');
+  const reviewed = await review();
+  const result = await submit([reviewed.changes[0].id], reviewed.reviewRevision);
+  assert.equal(result.json().itinerary[0].startAt, '09:30');
+});
+
+test('重送原建议时，专家能区分同字段冲突和无关修改，用户可在最新版本只采纳未冲突项', async t => {
+  const { call, patch, list, itemId } = await pendingCourse(t);
+  await call('PATCH', '', { expectedRevision: 2, itinerary: { upsert: [{ itemId, location: '西门' }] } });
+  assert.equal((await call('PATCH', '', patch, AGENT)).json().error, 'course_review_updated');
+  const [review] = await list();
+  assert.ok(review.changes.every(c => !c.conflict));
+  await call('PATCH', '', { expectedRevision: 3, itinerary: { upsert: [{ itemId, endAt: '10:30' }] } });
+  const response = await call('PATCH', '', patch, AGENT);
+  assert.equal(response.json().error, 'course_review_conflict');
+  assert.doesNotMatch(response.body, /西门|10:30|详记叶色/);
+  const [latest] = await list();
+  const result = await call('POST', suggestionsPath, { expectedRevision: 4, taskId: latest.taskId,
+    version: latest.version, action: 'accept', selected: [latest.changes.find(c => !c.conflict).id] });
+  const [row] = result.json().itinerary;
+  assert.deepEqual([row.location, row.endAt, row.objective], ['西门', '10:30', '详记叶色']);
+  const [remaining] = await list();
+  assert.equal(remaining.changes[0].conflict, true);
+  assert.equal(remaining.baseRevision, 2);
+});
+
+test('新增课程采纳后进程中断，重启时只保留未采纳的字段，拒绝旧批次重放', async t => {
+  const { app, build, base, planningFile, call, patch, list, itemId } = await pendingCourse(t);
+  await call('PATCH', '', { ...patch, idempotencyKey: 'mixed-suggestion', itinerary: { upsert: [
+    { itemId, objective: '对比叶脉' }, { day: 1, startAt: '11:00', endAt: '11:30', title: '树叶拓印' },
+  ] } }, AGENT);
+  const draft = (await list()).find(d => d.changes.some(c => c.title === '树叶拓印'));
+  const dir = dirname(planningFile);
+  const file = join(dir, readdirSync(dir).find(name => name.endsWith('.drafts')));
+  const staleFile = readFileSync(file);
+  const action = { taskId: draft.taskId, version: draft.version, expectedRevision: 2, action: 'accept',
+    selected: [draft.changes.find(c => c.title === '树叶拓印').id] };
+  assert.equal((await call('POST', suggestionsPath, action)).statusCode, 200);
+  await app.close();
+  // 模拟项目日志已落盘、私有草稿文件尚未替换时断电。
+  writeFileSync(file, staleFile);
+  const reopened = build();
+  t.after(() => reopened.close());
+  const url = base + suggestionsPath;
+  const cards = (await reopened.inject({ method: 'GET', url, headers: A })).json().suggestions;
+  const remaining = cards.find(d => d.taskId === draft.taskId);
+  assert.deepEqual(remaining.changes.map(c => c.proposed), ['对比叶脉']);
+  const submit = payload => reopened.inject({ method: 'POST', url, headers: A, payload });
+  assert.equal((await submit({ ...action, expectedRevision: 3 })).statusCode, 409);
+  const saved = await submit({ taskId: draft.taskId, version: remaining.version, action: 'accept', expectedRevision: 3 });
+  assert.equal(saved.json().itinerary.length, 2);
+  assert.equal(saved.json().itinerary[0].objective, '对比叶脉');
+});
+
+test('删除、改为交通或草稿到期后，旧选择不能重建课程或覆盖新行程', async t => {
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  for (const mode of ['remove', 'transfer', 'expire']) {
+    const { call: request, list, itemId } = await pendingCourse(t);
+    const call = (method, path, payload) => request(method, path, payload, {
+      authorization: 'Bearer ' + signToken('t_aaaaaaaaaaaaaaaa'),
+    });
+    const [before] = await list();
+    if (mode === 'expire') {
+      t.mock.timers.setTime(before.expiresAt);
+      assert.deepEqual((await call('GET', suggestionsPath)).json().suggestions, []);
+    } else {
+      const itinerary = mode === 'remove' ? { remove: [itemId] } : { upsert: [{ itemId, kind: 'transfer' }] };
+      await call('PATCH', '', { expectedRevision: 2, itinerary });
+      const [review] = await list();
+      assert.ok(review.changes.every(c => c.unavailable));
+    }
+    const latest = (await call('GET', '')).json();
+    const result = await call('POST', suggestionsPath, { taskId: before.taskId, version: before.version,
+      action: 'accept', selected: [before.changes[0].id], expectedRevision: latest.revision });
+    assert.equal(result.statusCode, mode === 'expire' ? 404 : 409, result.body);
+    assert.deepEqual((await call('GET', '')).json().itinerary, latest.itinerary);
+    t.mock.timers.setTime(start);
+  }
+});
+
+test('十节中两节锁定，改选八节仍与保留课程冲突，取消冲突字段后八节只写一次', async t => {
+  const { app, call, id } = await fresh();
+  t.after(() => app.close());
+  const snap = async () => (await call('GET', '')).json();
+  const list = async () => (await call('GET', suggestionsPath)).json().suggestions;
+  await call('POST', '/ahead', { expectedRevision: 0, through: 'curriculum' });
+  const lessons = Array.from({ length: 10 }, (_, i) => ({
+    title: '观察课' + (i + 1), day: 1, startAt: String(8 + i).padStart(2, '0') + ':00',
+    endAt: String(8 + i).padStart(2, '0') + ':40', objective: '原目标',
+  }));
+  const made = await call('PATCH', '', { expectedRevision: 1, itinerary: { upsert: lessons } }, AGENT);
+  assert.equal(made.statusCode, 200, made.body);
+  const rows = made.json().itinerary;
+  await call('PATCH', '', { expectedRevision: 2, itinerary: { upsert: [
+    { itemId: rows[0].itemId, prerequisite: { status: 'pending', basis: '待查课表', courseId: null } },
+    { day: 1, kind: 'transfer', title: '接驳', startAt: '07:00', endAt: '07:30' },
+    { day: 1, kind: 'meal', title: '午饭', startAt: '11:40', endAt: '12:00' },
+    { day: 1, kind: 'rest', title: '休息', startAt: '13:40', endAt: '14:00' },
+  ] } });
+  for (const i of [8, 9]) {
+    const lock = await call('POST', '/course-lock', { itemId: rows[i].itemId, action: 'lock', expectedRevision: i - 5 });
+    assert.equal(lock.statusCode, 200, lock.body);
+  }
+  const before = await snap();
+  const upsert = rows.map(({ itemId }, i) => ({ itemId, objective: '记录叶片' + i, ...(i === 7 && { endAt: '16:10' }) }));
+  const send = itinerary => call('PATCH', '', { expectedRevision: 5, courseProjectId: id, courseDraft: true,
+    idempotencyKey: 'ten-lessons', itinerary }, AGENT);
+  for (const invalid of [{ upsert, remove: [rows[0].itemId] }, { upsert: [...upsert, { itemId: before.itinerary[0].itemId }] },
+    { upsert: [...upsert, { itemId: rows[0].itemId, fieldSources: {} }] }]) {
+    assert.equal((await send(invalid)).json().error, 'invalid_course_draft');
+  }
+  assert.deepEqual(await list(), []);
+  const denied = (await send({ upsert })).json();
+  assert.equal(denied.error, 'course_locked');
+  assert.deepEqual(denied.restricted.filter(r => r.reason === 'locked').map(r => r.itemId), rows.slice(8).map(r => r.itemId));
+  assert.deepEqual((await snap()).itinerary, before.itinerary);
+  const [draft] = await list();
+  assert.equal(draft.changes.length, 11);
+  const decide = (selected, extra) => call('POST', suggestionsPath, { taskId: draft.taskId, version: draft.version,
+    expectedRevision: 5, action: 'accept', selected, ...extra });
+  assert.equal((await decide()).json().error, 'course_locked');
+  const eight = draft.changes.filter(c => c.restriction !== 'locked');
+  assert.equal(eight.length, 9);
+  const allFields = eight.map(c => c.id);
+  assert.equal((await decide(allFields, { dryRun: true })).json().error, 'course_infeasible');
+  const blocked = (await decide(allFields)).json();
+  assert.equal(blocked.error, 'course_infeasible');
+  assert.match(blocked.message, /观察课9.*观察课8.*重叠/);
+  assert.equal((await snap()).revision, 5);
+  assert.deepEqual((await snap()).itinerary, before.itinerary);
+  assert.deepEqual(await list(), [draft]);
+  const corrected = eight.filter(c => c.field === 'objective').map(c => c.id);
+  const preview = (await decide(corrected, { dryRun: true })).json();
+  assert.equal(preview.dryRun, true);
+  assert.match(preview.pending.join(' '), /先修.*待核实/);
+  assert.equal((await decide(corrected, { dryRun: true, action: 'reject' })).statusCode, 400);
+  assert.deepEqual(await list(), [draft]);
+  assert.equal((await snap()).revision, 5);
+  const saved = await decide(corrected);
+  assert.equal(saved.statusCode, 200, saved.body);
+  assert.equal((await decide(corrected)).statusCode, 409);
+  const final = await snap();
+  assert.equal(final.revision, 6);
+  assert.deepEqual(final.itinerary.filter(r => r.kind === 'course').map(r => r.objective),
+    ['记录叶片0', '记录叶片1', '记录叶片2', '记录叶片3', '记录叶片4', '记录叶片5', '记录叶片6', '记录叶片7', '原目标', '原目标']);
+  for (const row of before.itinerary.filter(r => r.kind !== 'course' || [rows[8].itemId, rows[9].itemId].includes(r.itemId)))
+    assert.deepEqual(final.itinerary.find(r => r.itemId === row.itemId), row);
+  assert.equal(final.itinerary.find(r => r.itemId === rows[7].itemId).endAt, '15:40');
+  assert.ok(final.quality.issues.some(i => i.deliveryOnly && /先修.*待核实/.test(i.message)));
+  assert.equal((await list())[0].changes.length, 3);
+});
+
+test('已拒绝和已到期的建议在重启及版本变化后不可重建或进入短期对比缓存', async t => {
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  for (const mode of ['reject', 'expire']) {
+    t.mock.timers.setTime(start);
+    const { app, build, base, call, patch, list } = await pendingCourse(t);
+    const [draft] = await list();
+    if (mode === 'reject') {
+      assert.equal((await call('POST', suggestionsPath, { taskId: draft.taskId, version: draft.version,
+        action: 'reject', expectedRevision: 2 })).statusCode, 200);
+    } else t.mock.timers.setTime(draft.expiresAt);
+    const headers = { authorization: 'Bearer ' + signToken('t_aaaaaaaaaaaaaaaa') };
+    const agent = { ...headers, 'x-yx-actor': 'agent' };
+    const retry = async server => server.inject({ method: 'PATCH', url: base, headers: agent, payload: patch });
+    assert.equal((await retry(app)).json().error, 'course_batch_closed');
+    await app.close();
+    const reopened = build();
+    t.after(() => reopened.close());
+    assert.equal((await retry(reopened)).json().error, 'course_batch_closed');
+    const read = path => reopened.inject({ method: 'GET', url: base + path, headers });
+    assert.deepEqual((await read(suggestionsPath)).json().suggestions, []);
+    assert.equal((await reopened.inject({ method: 'PATCH', url: base, headers,
+      payload: { expectedRevision: 2, requirements: { teachers: 9 } } })).statusCode, 200);
+    assert.equal((await retry(reopened)).json().error, 'course_batch_closed');
+    assert.doesNotMatch((await read('/course-check/' + patch.idempotencyKey)).body, /详记叶色|增加记录时间/);
+    assert.equal((await read('')).json().revision, 3);
+  }
+});
+
+test('第零版从私有草稿提交，草稿和项目版本同时核对且只消费一次', async t => submitFirstDraft(t));
+test('PostgreSQL 第零版并发提交私有草稿', { skip: !process.env.YX_TEST_DATABASE_URL }, async t => {
+  const { createPool, runMigrations } = await import('../src/db/pool.ts');
+  const { PostgresPlanningStore } = await import('../src/planning/store.ts');
+  const schema = 'draft_test_' + crypto.randomUUID().replaceAll('-', '');
+  const pool = createPool(process.env.YX_TEST_DATABASE_URL, { options: '-c search_path=' + schema });
+  t.after(async () => {
+    try { await pool.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE'); }
+    finally { await pool.end(); }
+  });
+  await pool.query('CREATE SCHEMA ' + schema);
+  await runMigrations(pool, join(import.meta.dirname, '..', 'migrations'));
+  await submitFirstDraft(t, new PostgresPlanningStore(pool));
+});
+
+async function submitFirstDraft(t, store) {
+  const { app, call } = await fresh(store);
+  t.after(() => app.close());
+  const path = '/course-drafts';
+  const values = { kind: 'course', title: '观察课', startAt: '09:00', endAt: '10:00' };
+  const { draft } = (await call('POST', path, { baseRevision: 0, day: 1, values })).json();
+  const ref = { taskId: draft.taskId, version: draft.version };
+  const save = (version, headers) => call('POST', path + '/save', { ...ref, version, expectedRevision: 0, values }, headers);
+  assert.equal((await save(ref.version, AGENT)).statusCode, 403);
+  const edited = (await call('POST', path, { ...ref, baseRevision: 0, day: 1,
+    values: { ...values, objective: '设备二续编' } })).json().draft;
+  assert.equal((await save(ref.version)).statusCode, 409);
+  assert.equal((await call('GET', '')).json().revision, 0);
+  const replies = await Promise.all([save(edited.version), save(edited.version)]);
+  assert.equal(replies.filter(r => r.statusCode === 200).length, 1);
+  const current = (await call('GET', '')).json();
+  assert.equal(current.revision, 1);
+  assert.equal(current.itinerary.length, 1);
+  assert.equal(current.itinerary[0].objective, '设备二续编');
+  assert.deepEqual((await call('GET', path)).json().drafts, []);
+}
+
+test('私有草稿显式核对新版本，只合并无关改动，不覆盖同字段、不延长有效期', async t => {
+  for (const concurrent of [{ location: '乙馆' }, { objective: '同事目标' }, { kind: 'transfer' }]) {
+    const { app, call } = await fresh();
+    t.after(() => app.close());
+    const path = '/course-drafts';
+    const create = await call('PATCH', '', { expectedRevision: 0, itinerary: { upsert: [
+      { day: 1, title: '观鸟', startAt: '09:00', endAt: '10:00', objective: '原目标', location: '甲馆' },
+    ] } });
+    const { itemId } = create.json().itinerary[0];
+    const { draft } = (await call('POST', path, { baseRevision: 1, itemId, day: 1,
+      values: { kind: 'course', objective: '我的目标' } })).json();
+    await call('PATCH', '', { expectedRevision: 1, itinerary: { upsert: [{ itemId, ...concurrent }] } });
+    const ref = { taskId: draft.taskId, version: draft.version, expectedRevision: 2 };
+    assert.equal((await call('POST', path + '/save', { ...ref, values: draft.values })).statusCode, 409);
+    const response = await call('POST', path + '/rebase', ref);
+    assert.equal((await call('GET', '')).json().revision, 2);
+    if (!concurrent.location) {
+      assert.equal(response.statusCode, 409);
+      assert.deepEqual((await call('GET', path)).json().drafts, [draft]);
+      continue;
+    }
+    assert.equal(response.statusCode, 200, response.body);
+    const revised = response.json().draft;
+    assert.deepEqual([revised.baseRevision, revised.expiresAt, revised.values.location], [2, draft.expiresAt, '乙馆']);
+    assert.notEqual(revised.version, draft.version);
+    const result = await call('POST', path + '/save', { ...ref, version: revised.version, values: revised.values });
+    assert.equal(result.statusCode, 200, result.body);
+    assert.equal(result.json().itinerary[0].location, '乙馆');
+    assert.equal(result.json().itinerary[0].objective, '我的目标');
+    assert.equal(result.json().revision, 3);
+  }
 });

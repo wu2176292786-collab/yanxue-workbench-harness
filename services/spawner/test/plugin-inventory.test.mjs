@@ -1,6 +1,6 @@
 /** 镜像内置插件清单：管理后台「已安装插件」的只读事实源。 */
 import { test, describe } from "node:test";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
@@ -46,18 +46,28 @@ describe("builtin plugin inventory", () => {
   });
 });
 
-test("exported material crop script is inventoried by bytes without publishing developer scripts", t => {
+test("inventory covers exported expert packs and crop script without publishing private instructions or developer scripts", t => {
   const out = mkdtempSync(join(tmpdir(), "study-builtin-export-"));
   t.after(() => rmSync(out, { recursive: true, force: true }));
   const put = (file, bytes) => {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, bytes);
   };
-  for (const plugin of profileDirs()) {
+  for (const plugin of profileDirs("study-experts")) {
     const manifest = JSON.parse(readFileSync(join(root, "plugins", plugin, "package.json")));
     for (const file of ["package.json", "cordis.patch.yml", manifest.main, manifest.exports?.["./client"]].filter(Boolean))
       put(join(out, plugin, file), "fixture");
   }
+  for (const file of ["packs", "inspect.mjs"]) {
+    cpSync(join(root, "plugins/study-experts", file), join(out, "study-experts", file), { recursive: true });
+  }
+  const experts = buildInventory(out, "study-experts").plugins.find(p => p.packageName === "dsh-study-experts");
+  const roles = experts.files.filter(f => f.path.startsWith("packs/") && f.path.endsWith(".md"));
+  assert.equal(roles.length, 7);
+  assert.ok(roles.every(f => f.kind === "data" && !f.content && f.sha256));
+  assert.equal(experts.files.filter(f => f.path.endsWith(".study-plugin/plugin.json")).length, 7);
+  assert.equal(experts.files.filter(f => f.path.endsWith("expert.webp")).length, 7);
+  assert.ok(experts.files.some(f => f.path === "inspect.mjs"));
   const name = "study-material-design";
   const relative = "scripts/crop-to-ratio.py";
   const bytes = readFileSync(join(root, "plugins", name, relative));

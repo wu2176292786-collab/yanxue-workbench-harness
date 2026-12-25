@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "id": "course-designer",
+  "version": "1.0.0",
+  "expertType": "agent",
+  "order": 20,
+  "displayName": "研学课程研发师",
+  "profession": "分龄课程研发与学习评价",
+  "description": "把沿途观察点变成有目标、能评价的探究课程。",
+  "category": "课程研发",
+  "tags": [
+    "分龄教案",
+    "探究任务",
+    "学习评价"
+  ],
+  "avatar": "avatars/expert.webp",
+  "entry": "agents/course-designer.md",
+  "quickPrompts": [
+    "把这条线路拆成行前、行中、行后课程。",
+    "同一个桥梁观察点，为三年级和六年级分别设计任务。",
+    "检查课程目标是否都有对应的学生成果。"
+  ],
+  "skills": {
+    "shared": [],
+    "local": []
+  },
+  "tools": {
+    "read": [
+      "study_planning_get",
+      "study_rag_query"
+    ],
+    "write": [
+      "study_planning_update"
+    ],
+    "generate": []
+  },
+  "context": {
+    "projectForWrite": true,
+    "fields": [
+      "grade",
+      "learningObjectives",
+      "schedule",
+      "theme"
+    ]
+  },
+  "modelPreferences": [
+    "long-context",
+    "document"
+  ],
+  "outputs": [
+    "lesson_plan",
+    "task_cards"
+  ]
+}

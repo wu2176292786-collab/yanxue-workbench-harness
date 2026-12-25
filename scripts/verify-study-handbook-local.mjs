@@ -74,7 +74,7 @@ test('双版入库、真实 Word/PDF/PPTX、审核由人完成，并在改稿后
   const tools = new Map()
   office({tools:{register(tool){tools.set(tool.name,tool)}},effect(){}},{outputDir:join(temp,'manual'),studyApiBase:base,fontFamily:'PingFang SC'})
   let handler
-  proxy({ tools:{register(){}},skills:{register(){}},systemPrompt:{context(){}},inject(){},effect(f){f()},
+  proxy({ on(){},tools:{register(){}},skills:{register(){}},systemPrompt:{context(){}},inject(){},effect(f){f()},
     webServer:{register(route){handler=route.handler}} },{studyApiBase:base,stateFile:join(temp,'proxy.json')})
   const server = createServer(handler)
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))

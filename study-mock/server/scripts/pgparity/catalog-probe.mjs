@@ -11,12 +11,13 @@
  * 扫描器是有意的「保守机器」：只认单引号字面量路径（允许跨行），其余全算动态。
  * 宁可误报动态（动态必须逐条解释）不可漏报。
  */
+import { fileURLToPath } from 'node:url';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { LITERAL_ROUTES, DYNAMIC_ROUTES, SCAN_EXPECTED, coverageStats } from './catalog.mjs';
 import { probeIds } from './probes.mjs';
 
-const SRC = new URL('../../src/', import.meta.url).pathname;
+const SRC = fileURLToPath(new URL('../../src/', import.meta.url));
 
 function collectTsFiles(dir) {
   const out = [];

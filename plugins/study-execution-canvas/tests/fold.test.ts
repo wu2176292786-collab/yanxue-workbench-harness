@@ -102,3 +102,20 @@ test('工具结果和日志使用中文错误说明，未知代码显示操作�
     assert.equal(result.events.at(-1)?.outputSummary, label)
   }
 })
+
+test('实时与回放的策划记录只保留项目和回执信息，不展示未采纳的课程正文', () => {
+  const args = { projectId: 'p_1', courseReason: '私有理由', itinerary: { upsert: [{ activity: '私有活动' }] }, prompt: '私有内容' }
+  const receipt = { projectId: 'p_1', revision: 8, savedRevision: 8, changed: true }
+  const stream = [
+    { seq: 1, type: 'tool/call', data: { callId: 'c1', name: 'study_planning_update', arguments: JSON.stringify(args) } },
+    { seq: 2, type: 'tool/result', data: { message: { toolCallId: 'c1', content: [
+      { type: 'text', text: '已保存。\n' + JSON.stringify({ ...receipt, extra: '私有备注' }) },
+    ] } } },
+  ]
+  const live = foldEvent(initialState(SESSION), stream[0]!)
+  assert.doesNotMatch(JSON.stringify(live), /私有/)
+  const replay = foldAll(SESSION, stream)
+  assert.doesNotMatch(JSON.stringify(replay), /私有/)
+  assert.equal(replay.calls[0]!.refs.projectId, 'p_1')
+  assert.deepEqual(JSON.parse(replay.calls[0]!.output!), receipt)
+})

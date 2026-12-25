@@ -39,7 +39,8 @@ export interface InstanceConfig {
   /** M1 镜像，默认 yx-harness:m1。 */
   image: string;
   /** 单账号灰度，仅影响新建容器。两项均未配置时关闭。 */
-  canary: Readonly<{ userId: string; imageId: string }> | null;
+  canary: Readonly<{ userId: string; imageId: string;
+    pilot?: { studyApiBase: string; tenantTokenSecret: string; bindings: string } }> | null;
   /** 生产应为 tenant-net；空串表示 Docker 默认网络（仅本地调试）。 */
   network: string;
   /**
@@ -509,6 +510,34 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
       add("YX_INSTANCE_CANARY_IMAGE_ID 必须是本机完整 Docker 镜像 ID（sha256: 加 64 位小写十六进制）");
     } else {
       canary = { userId: canaryUserId, imageId: canaryImageId };
+    }
+  }
+
+  const pilotBase = env.YX_INSTANCE_CANARY_STUDY_API_BASE?.trim();
+  const pilotSecret = env.YX_INSTANCE_CANARY_TENANT_SECRET?.trim();
+  const bindings = env.YX_INSTANCE_CANARY_BINDINGS?.trim() || "[]";
+  if (pilotBase || pilotSecret || bindings !== "[]") {
+    if (!canary || pilotBase !== "http://study-pilot:8896" ||
+        pilotBase === env.YX_INSTANCE_STUDY_API_BASE?.trim().replace(/\/+$/, "") ||
+        !pilotSecret || pilotSecret.length < 32 || pilotSecret === tenantTokenSecret ||
+        PLACEHOLDER_SECRETS.has(pilotSecret.toLowerCase()) || /(change-me|replace-me|changeme)/i.test(pilotSecret)) {
+      add("YX_INSTANCE_CANARY_STUDY_API_BASE 与独立 YX_INSTANCE_CANARY_TENANT_SECRET 必须和固定镜像一起配置");
+    } else {
+      try {
+        const entries = JSON.parse(bindings);
+        if (!Array.isArray(entries) || entries.length > 28 ||
+            entries.some(b => !b || ![b.session,b.project,b.task,b.role].every(v => typeof v === "string" && v.trim()) ||
+              Object.keys(b).length !== 6 || !/^[a-f0-9]{64}$/.test(b.task) ||
+              !["resource-coordinator","cost-estimator","planning-designer","course-designer",
+                "handbook-designer","safety-reviewer","material-designer"].includes(b.role) ||
+              !(b.expert === null || b.expert === b.role) || !Number.isSafeInteger(b.expires)) ||
+            ["session","project","task"].some(k => new Set(entries.map(b => b[k])).size !== entries.length)) {
+          throw Error();
+        }
+        canary = { ...canary, pilot: { studyApiBase: pilotBase, tenantTokenSecret: pilotSecret, bindings } };
+      } catch {
+        add("YX_INSTANCE_CANARY_BINDINGS 必须是独立任务绑定列表");
+      }
     }
   }
 

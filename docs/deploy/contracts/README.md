@@ -7,6 +7,7 @@
 | [spawner-instance.md](spawner-instance.md) | Spawner ↔ 用户实例 | TASK-1.1、1.2、3.3、3.4、4.1、4.2 | M1、M3、M4、M6 | v0.2 已回填 SPIKE-01/02，待评审 |
 | [instance-gateway.md](instance-gateway.md) | 实例 ↔ 模型网关 | TASK-2.1、2.2、2.3、2.5 | M1、M2、M5、M6 | v0.2 已回填 SPIKE-04 容器实测，待评审 |
 | [instance-backend.md](instance-backend.md) | 实例 ↔ 研学后端 | TASK-5.1、5.2 | M5、M6 | v0.2 已核对 SPIKE，待评审 |
+| [exp-09-pilot.md](exp-09-pilot.md) | 调度器、实例与隔离项目服务 | EXP-09 | EXP-09 | 待交叉评审 |
 
 > 评审入口：[REVIEW-NOTES.md](REVIEW-NOTES.md) —— 逐条列出契约现状、实测依据与需要主控拍板的决策项。
 
@@ -16,7 +17,7 @@
 |---|---|---|
 | 虚拟密钥 | 实例内唯一模型凭据；文本与生图共用同一 key | [spawner-instance.md](spawner-instance.md) §4.3、[instance-gateway.md](instance-gateway.md) §2 |
 | 租户凭据 | 只在实例环境变量中；插件附加到研学后端请求 | [spawner-instance.md](spawner-instance.md) §4.2、[instance-backend.md](instance-backend.md) §3/§5 |
-| 实例出站 | 只允许 `gateway:4000` 与 `study-backend:8896` | [spawner-instance.md](spawner-instance.md) §6 |
+| 实例出站 | 默认业务地址为 `gateway:4000` 与 `study-backend:8896`。EXP-09 待验证例外仅替换目标的项目地址，见[单实例契约](exp-09-pilot.md) | [spawner-instance.md](spawner-instance.md) §6 |
 | 实例 token | 只由 Spawner 持有；浏览器与研学后端都看不到 | [spawner-instance.md](spawner-instance.md) §8 |
 | 错误可识别性 | 网关错误码必须能被前端从字符串中还原（`[YX:<code>]`） | [instance-gateway.md](instance-gateway.md) §6 |
 | 真实密钥 | 只允许存在网关；实例与研学后端都不得持有上游真实密钥 | 三份契约 |

@@ -12,12 +12,16 @@
  * 已知失败记在 scripts/check-baseline.json：某一步允许最多失败几个用例。超过就算新增失败；
  * 少于基线会提示把基线调低。基线不是豁免——结果表里每次都把它们列出来。
  */
+import { reviewScope } from './review-scope.mjs'
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
+// Optional project-local Python environment, using the same packages as CI.
+const artworkBin = join(root, '.tools/artwork-venv/bin')
+if (existsSync(join(artworkBin, 'python3'))) process.env.PATH = artworkBin + delimiter + process.env.PATH
 const argv = process.argv.slice(2)
 const flag = name => argv.includes(`--${name}`)
 const value = name => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined }
@@ -31,14 +35,15 @@ const packages = ['plugins', 'services'].flatMap(group => readdirSync(join(root,
 
 /** 跨包检查：不属于任何一个包的那些。 */
 const EXTRA = [
+  { id: 'repo:review-scope', title: '本地审查文件范围', cmd: ['node', '--test', 'scripts/review-scope.test.mjs'] },
   { id: 'repo:studio-core-mirror', title: '图像工作台物料层两份文件一致', cmd: ['node', 'scripts/sync-studio-core.mjs', '--check'] },
   // 一小组只查「肯定是错」的规则（没用到的 import 和变量、switch 漏 break、先用后声明……），不管代码风格。
   { id: 'repo:lint', title: 'lint（biome.json）', needs: ['scripts/lint'], cmd: ['scripts/lint/node_modules/.bin/biome', 'lint', '--max-diagnostics=200'] },
   { id: 'repo:evals-self-test', title: 'Agent 评测的自检（检查项分得出好坏）', needs: ['study-mock/server', 'plugins/study-material-design'], cmd: ['node', 'evals/run.mjs', '--self-test'] },
   { id: 'repo:evals-gate', title: '评测门槛判定的测试', cmd: ['node', '--test', 'evals/gate.test.mjs'] },
   { id: 'repo:gateway-hook', title: '网关钩子（白名单与错误映射）', cmd: ['python3', '-m', 'unittest', 'discover', '-s', 'deploy/gateway/hooks', '-p', 'test_*.py'] },
-  // 其中一项要读 Harness 运行时自带的界面脚本，所以依赖 runtime/ 装好。
-  { id: 'repo:harness-image-scripts', title: '实例镜像的构建期补丁与入口脚本', needs: ['runtime'], cmd: ['node', '--test', ...readdirSync(join(root, 'deploy/images/harness')).filter(f => f.endsWith('.test.mjs')).map(f => `deploy/images/harness/${f}`)] },
+  // 镜像测试还会导入专家、工作台、策划插件和本地后端源码。即使 --only 未选中插件，也需要其锁文件依赖。
+  { id: 'repo:harness-image-scripts', title: '实例镜像的构建期补丁与入口脚本', needs: ['runtime', 'plugins/study-experts', 'plugins/study-material-design', 'plugins/study-planning', 'study-mock/server'], cmd: ['node', '--test', ...readdirSync(join(root, 'deploy/images/harness')).filter(f => f.endsWith('.test.mjs')).map(f => `deploy/images/harness/${f}`)] },
   // 生产 compose 链校验：要 docker compose（本机没有时该步按环境不满足退出 2，记 fail——CI 必跑）。
   { id: 'repo:compose-validatable', title: '生产 compose 链可校验（变量覆盖/渲染/内网地址）', cmd: ['node', 'scripts/check-compose.mjs'] },
   { id: 'repo:compose-addresses-selftest', title: '内网地址冲突检查器的自检', cmd: ['node', 'scripts/check-compose-addresses.mjs', '--self-test'] },
@@ -75,10 +80,17 @@ if (only) {
   selected = packages.filter(pkg => wanted.includes(pkg.dir))
 }
 const since = value('changed')
+if (flag('changed') && (!since || since.startsWith('--'))) { console.error('--changed 需要比较基准'); process.exit(2) }
 if (since) {
-  const diff = spawnSync('git', ['diff', '--name-only', `${since}...HEAD`], { cwd: root, encoding: 'utf8' })
-  if (diff.status !== 0) { console.error(`读不到相对 ${since} 的改动：${diff.stderr.trim()}`); process.exit(2) }
-  const files = diff.stdout.split('\n').filter(Boolean)
+  let files
+  try {
+    const scope = reviewScope(root, since)
+    files = scope.files
+    if (scope.untracked.length) console.warn('已纳入未跟踪文件', scope.untracked.length, '个，审查前请运行 node scripts/review-scope.mjs')
+  } catch (error) {
+    console.error(error.message)
+    process.exit(2)
+  }
   // 插件之间有直接引用源码的情况：改了任何插件，就把所有插件都跑一遍，免得漏掉被连带弄坏的。
   const pluginTouched = files.some(file => file.startsWith('plugins/'))
   selected = selected.filter(pkg => files.some(file => file.startsWith(`${pkg.dir}/`)) || (pluginTouched && pkg.dir.startsWith('plugins/')))

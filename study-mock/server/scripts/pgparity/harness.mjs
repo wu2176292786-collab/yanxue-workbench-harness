@@ -21,6 +21,7 @@
  * AUTH_DEV_MODE=true、YX_TELEMETRY=off、不配 SMS/LLM/浏览器证明密钥外的外部服务。
  */
 
+import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { cpSync, mkdirSync, writeFileSync, rmSync, utimesSync, createWriteStream } from 'node:fs';
 import { join } from 'node:path';
@@ -28,7 +29,7 @@ import { createServer } from 'node:net';
 import { writeParitySnapshot, FIXTURE_USERS, T0 } from './fixture.mjs';
 import { mintTenantJwt, mintBrowserProof, bearer, TENANT_SECRET, BROWSER_PROOF_KEY } from './mint.mjs';
 
-const SERVER_ROOT = new URL('../../', import.meta.url).pathname;
+const SERVER_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const TSX = join(SERVER_ROOT, 'node_modules', '.bin', 'tsx');
 
 export function freePort() {
