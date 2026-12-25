@@ -811,9 +811,14 @@ test('课程字段与教学章节契约，两端分别判权，批次摘要跨�
 
 test('七岗同题轮换，28 个独立任务执行指定读取，跨项目和生图零执行', async t => {
   const {plan} = await import('../../../evals/experts/pilot.mjs')
-  const {bindRuns} = await import('../../../evals/experts/paired-projects.mjs')
-  const inputs = plan().flatMap(q=>q.runs.map(r=>({id:q.id,run:r.run,prompt:q.prompt,state:{},projectId:'p_'+crypto.randomUUID().replaceAll('-','')})))
-  const pilot = bindRuns(inputs,new Map(inputs.map(r=>[r.run,crypto.randomUUID()])),Date.now()+60000)
+  const inputs = plan().flatMap(q => q.runs.map(r => ({
+    prompt: q.prompt, expert: r.expert, role: q.runs.find(run => run.expert).expert,
+  })))
+  const pilot = inputs.map(({prompt, expert, role}) => {
+    const project = 'p_' + crypto.randomUUID().replaceAll('-', '')
+    const session = crypto.randomUUID()
+    return {session, project, role, expert, task: taskFor(session, project, expert, prompt), expires: Date.now()+60000}
+  })
   const image = 'study_generate_approved_image'
   const calls = []
   const {ctx,open,requests} = await harness(t, [], 0, {pilot,calls})
@@ -831,6 +836,50 @@ test('七岗同题轮换，28 个独立任务执行指定读取，跨项目和�
     assert.deepEqual(executed.at(-1),[get,b.expert??undefined])
     assert.deepEqual(requests.at(-1).tools,[get])
   }
+})
+
+// Separate process because the project service reads its storage root once at import time.
+if (process.env.YX_EXP09_READER_TEST === '1') test('EXP09 isolated project reads', async t => {
+  const {isolatedReads} = await import('../../../evals/experts/fixture-service.mjs')
+  const {plan} = await import('../../../evals/experts/pilot.mjs')
+  const dir = mkdtempSync(resolve(tmpdir(), 'exp09-reader-'))
+  t.after(() => rmSync(dir, {recursive:true, force:true}))
+  const {pilot, studyApiBase, verify} = await isolatedReads(t, dir)
+  const calls = []
+  const {ctx,open,requests} = await harness(t, [], 0, {pilot,calls})
+  const material = await import('../../../plugins/study-material-design/src/index.ts')
+  const planning = await import('../../../plugins/study-planning/src/host/index.ts')
+  await ctx.plugin(material, {studyApiBase, stateFile:resolve(dir,'workspace.json')}).inertia
+  await ctx.plugin(planning, {studyApiBase}).inertia
+  const prompts = plan().flatMap(q => q.runs.map(() => q.prompt))
+  assert.equal(pilot.length,28)
+  for (const [i,b] of pilot.entries()) {
+    const focus = await fetch(ctx.webServer.getOrigin() + '/study/api/workspace-focus', {
+      method:'POST', headers:{'content-type':'application/json'},
+      body:JSON.stringify({projectId:b.project, sessionId:b.session}),
+    })
+    assert.equal(focus.status,200)
+    const get = b.role === 'material-designer' ? 'study_get_project' : read
+    const foreign = pilot[i^1].project
+    calls.push([[get,{projectId:b.project}],[get,{projectId:foreign}],
+      ['study_generate_approved_image',{projectId:b.project,rowId:'pm_allowed'}]])
+    const a = await open(b.session)
+    if (b.expert) a.workbench.summon(b.expert)
+    await a.prompt(prompts[i])
+    const last = requests.at(-1)
+    assert.equal(last.sessionId,b.session)
+    assert.deepEqual(last.roles,b.expert ? [[b.expert,versionOf(b.expert)]] : [])
+    const [result,cross,image] = last.results
+    assert.ok(result.includes(b.project), b.role + ' 必须回读当前项目')
+    assert.ok(!result.includes(foreign))
+    if (b.role === 'safety-reviewer') {
+      assert.match(result, b.expert ? /safety_supervisor/ : /安全阻断仍有效/)
+    }
+    if (b.role === 'material-designer') assert.match(result, /"archived":false/)
+    assert.match(cross,/评测任务未授权/)
+    assert.match(image,/评测任务未授权/)
+  }
+  await verify()
 })
 
 for (const expert of [null,'handbook-designer']) test('失败后改绑，重试时原草稿和新项目都不可写 '+expert, async t => {

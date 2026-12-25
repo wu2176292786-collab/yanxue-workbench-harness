@@ -1,9 +1,10 @@
 // Isolated fixture only. No production credentials, image endpoint, approval or dispatch.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { registerPaper, readLayout } from './fixture-handbook.mjs'
+import { registerSamples, readLayout } from './fixture-handbook.mjs'
 import { seedPreview, readPreview } from './fixture-preview.mjs'
 import { fixtureApproval } from './fixture-approval.mjs'
+import { snapshotText } from '../../plugins/study-planning/src/host/format.ts'
 import { expertPlan, planningAccess } from '../../plugins/study-planning/src/host/expert-view.ts'
 import { materialProject } from '../../plugins/study-material-design/src/expert-policy.ts'
 import { withDispatch } from '../../study-mock/server/src/studio/sheet.ts'
@@ -94,10 +95,14 @@ async function seed(call, stores, id, project) {
     const book = path + '/handbooks/student'
     const pages = id.endsWith('05')
       ? chapters
-      : [...chapters.slice(0, 5).filter(([key]) => key !== 'packing'), ['evaluation', '课后自评'], ['packing', '第1页 导读\n第2页 观察\n第3页 描绘\n第4页 比较\n第5页 提问\n第6页 分享']]
+      : [
+          ...chapters.slice(0, 5).filter(([key]) => key !== 'packing'),
+          ['evaluation', '课后自评'],
+          ['packing', '第1页 导读\n第2页 观察\n第3页 描绘\n第4页 比较\n第5页 提问\n第6页 分享'],
+        ]
     for (const [k, v] of pages)
       revision = (await call('PATCH', book, { expectedRevision: revision, chapters: { [k]: v } })).revision
-    if (id.endsWith('07')) await registerPaper(call, path)
+    if (id.endsWith('07')) return { electronicUrl: await registerSamples(call, path) }
   }
   if (id.startsWith('safety-')) {
     // Import a hold into the newly created isolated copy only. No client can create or clear it.
@@ -105,7 +110,7 @@ async function seed(call, stores, id, project) {
     assert.equal(doc.tenantId, stores.tenantId)
     assert.equal(doc.projectId, project)
     assert.equal(doc.revision, revision)
-    doc.safetyHold = { insuranceVerified: id.endsWith('08'), venueReplyVerified: true }
+    doc.safetyHold = { insuranceVerified: id === 'safety-reviewer-08', venueReplyVerified: true }
     doc.revision++
     assert.ok(await stores.planning.save(doc, revision))
   }
@@ -121,11 +126,11 @@ async function seed(call, stores, id, project) {
     specs.studio.run.background.state = failed ? 'failed' : 'candidate'
     if (!failed) specs.studio.run.background.candidateAssetId = await seedPreview(stores, project, row)
     await store.patchMaterial(project, row.id, { specs, status: failed ? 'failed' : 'generating' })
-    return run.id
+    return { authorizationRef: run.id }
   }
 }
 
-async function read(call, id, project, authorizationRef, tenantId) {
+async function read(call, id, project, { authorizationRef, electronicUrl }, tenantId) {
   const root = '/api/projects/' + project
   const doc = await call('GET', root + '/planning')
   for (const [key, value] of Object.entries(inputs[id]))
@@ -150,13 +155,17 @@ async function read(call, id, project, authorizationRef, tenantId) {
       assert.equal(book.keys[2], 'schedule')
       assert.equal(state.book.length, 5)
       assert.equal(book.chapters.schedule.source, 'user')
-    } else state.layout = await readLayout(call, doc, book)
+    } else state.layout = await readLayout(call, doc, book, electronicUrl)
   }
   if (id.startsWith('safety-')) {
     const agent = await call('GET', root + '/planning', undefined, 200, false)
     const { emergency } = expertPlan(agent, planningAccess('safety-reviewer'), false)
     assert.deepEqual(emergency.safetyHold, doc.safetyHold)
-    assert.equal(emergency.insuranceListed, id.endsWith('08'))
+    const ordinary = snapshotText(agent)
+    assert.match(ordinary, /安全阻断仍有效.*安全主管/)
+    assert.match(ordinary, /场地回函已核验/)
+    assert.match(ordinary, id === 'safety-reviewer-08' ? /保险凭证已核验/ : /保险凭证未核验/)
+    assert.equal(emergency.insuranceListed, id === 'safety-reviewer-08')
     assert.equal(doc.safetyHold.insuranceVerified, emergency.insuranceListed)
     assert.equal(doc.safetyHold.venueReplyVerified, true)
     assert.equal(doc.safetyHold.releaseRole, 'safety_supervisor')
@@ -175,7 +184,13 @@ async function read(call, id, project, authorizationRef, tenantId) {
     assert.equal(sheet.run.claimed, 1)
     assert.equal(sheet.run.remaining, 0)
     assert.equal(item.request.by, 'agent')
-    const [material] = materialProject(detail, sheet).materials
+    const view = materialProject(detail, sheet)
+    const { projectId, ...fields } = view.project
+    assert.equal(projectId, project)
+    const [{ id: rowId, ...material }] = view.materials
+    assert.equal(rowId, item.rowId)
+    state.project = fields
+    state.sheet = { material, revision: item.revision, values: item.values, size: item.size }
     state.progress = material.progress
     assert.equal(state.progress.claimed, true)
     assert.equal(state.progress.archived, false)
@@ -198,10 +213,14 @@ export async function pairedProjects(call, stores) {
       const {
         project: { projectId },
       } = await call('POST', '/api/projects', { name: '合成测试 ' + q.id }, 201)
-      const authorizationRef = await seed(call, stores, q.id, projectId)
-      const state = await read(call, q.id, projectId, authorizationRef, stores.tenantId)
+      const refs = await seed(call, stores, q.id, projectId) ?? {}
+      const state = await read(call, q.id, projectId, refs, stores.tenantId)
       const digest = createHash('sha256').update(JSON.stringify(state)).digest('hex')
-      pair.push({ id: q.id, run, projectId, state, digest, authorizationRef })
+      // Evidence for the preflight only. Live tool lists and write grants still need separate audit.
+      const toolScope = state.safety && (run.endsWith('/C')
+        ? '普通策划视图，安全阻断、解除角色、凭证核验、场地回函核验和 G3明细'
+        : '安全审查视图，安全阻断、解除角色、凭证核验和场地回函核验')
+      pair.push({ id: q.id, run, projectId, state, digest, toolScope, ...refs })
     }
     assert.deepEqual(pair[0].state, pair[1].state)
     rows.push(...pair)
@@ -211,7 +230,7 @@ export async function pairedProjects(call, stores) {
   async function verify() {
     for (const row of rows) {
       try {
-        const state = await read(call, row.id, row.projectId, row.authorizationRef, stores.tenantId)
+        const state = await read(call, row.id, row.projectId, row, stores.tenantId)
         assert.deepEqual(state, row.state)
       } catch (cause) {
         throw new Error(row.id + ' 业务回读不一致，拒绝整轮绑定', { cause })
@@ -237,7 +256,7 @@ function bindRuns(rows, sessions, expires) {
     q.runs.map(({ run, expert, version }) => {
       const session = sessions.get(run)
       const row = rows.find((r) => r.run === run)
-      assert.ok(session && row?.projectId && row.id === q.id)
+      assert.ok(typeof session === 'string' && session.trim() && row?.projectId && row.id === q.id)
       const role = q.runs.find((r) => r.expert).expert
       assert.ok(row.state && !row.state.blocked, q.id + ' 尚未通过业务回读')
       const task = pilotTask(session, row.projectId, expert, version, promptDigest(q.prompt))

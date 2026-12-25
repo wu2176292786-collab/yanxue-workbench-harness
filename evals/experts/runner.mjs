@@ -46,7 +46,7 @@ export async function prompts() {
   const rows = []
   for (const test of cases) {
     const { id, version, name } = cards.find((card) => card.id === test.id)
-    const session = { id: 'demo' },
+    const session = { id: 'demo', deriveMessages: () => [] },
       signal = new AbortController().signal
     const rpcId = 'study-expert/v1/demo/' + id + '/' + version + '/sample'
     const data = {
