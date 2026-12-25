@@ -5,8 +5,13 @@ export type Fit = 'safe'|'cover'|'inset'
 export function supportsFit(id:string){return ['handbook','banner','badge'].includes(id)}
 
 export function frameFor(item:DeskItem,design:Design) {
+  if(!design.fit || design.fit==='cover') return
+  return originalFrame(item,design)
+}
+
+export function originalFrame(item:DeskItem,design:Design) {
   const ref=design.background
-  if(!ref || !design.fit || design.fit==='cover') return
+  if(!ref) return
   return item.versions.find(v=>v.frame && v.design.background?.id===ref.id &&
     v.design.background.ownerId===ref.ownerId && v.design.background.version===ref.version)?.frame
 }

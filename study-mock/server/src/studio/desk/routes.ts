@@ -1,4 +1,6 @@
-import { frameFor } from './framing.ts';
+import { longBannerEnabled } from './bannerSpec.ts';
+import {paidPilot,paidSettings} from './paid.ts';
+import { originalFrame } from './framing.ts';
 import { measureFrame } from './measure.ts';
 import { registerBundleRoute } from './bundle.ts';
 import { redactResults, resultVisible } from './results.ts';
@@ -68,11 +70,16 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
     throw new Error('YX_DESK_TENANT_MODE 需独立生产库和浏览器密钥，迁移试点须绑定原租户与实例');
   }
   const enabled = isAbsolute(path) && (local || pilot || mode === 'on');
+  function boundPilot(req: FastifyRequest) {
+    const claims = req.tenant;
+    return pilot && !!claims && claims.sub === tenant && claims.inst === instance &&
+      hasScope(claims, 'study:read') && hasScope(claims, 'study:write');
+  }
   function allowed(req: FastifyRequest) {
     if (!enabled || local) return enabled;
+    if (pilot) return boundPilot(req) && (!tenantKeys || actorOf(req) === 'user');
     const claims = req.tenant;
     if (!claims || !hasScope(claims,'study:read') || !hasScope(claims,'study:write')) return false;
-    if (pilot) return claims.sub === tenant && claims.inst === instance && (!tenantKeys || actorOf(req) === 'user');
     return /^t_[a-f0-9]{16}$/.test(claims.sub) && /^inst_[a-f0-9]{16}$/.test(claims.inst ?? '') &&
       actorOf(req) === 'user';
   }
@@ -83,8 +90,12 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
   });
   if (!enabled) return;
   if (tenantKeys) assertPrivateDesk(path, FILES_DIR);
-  if (mode === 'pilot') assertMigratedPilot(path, tenant);
-  const store = openDesk(path, tenantKeys);
+  const settings = paidSettings(pilot);
+  const migratedPaid = mode === 'pilot' && assertMigratedPilot(path, tenant);
+  if (mode === 'pilot' && migratedPaid !== !!settings) {
+    throw new Error('YX_DESK_TENANT_MODE 试点付费历史与运行配置不符');
+  }
+  const store = openDesk(path, tenantKeys, migratedPaid);
   if (local) startQueue(app,store,ctx);
   else app.addHook('onClose',async () => store.close());
 
@@ -151,12 +162,36 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       id: a.id, filename: a.filename, width: a.width, height: a.height,
       ownerId: a.tenantId ?? a.ownerUserId ?? a.workspaceId ?? 'local',
       version: a.updatedAt,
+      // 只提供素材登记类别，不向设计台透传任意标签或备注。
+      source: ['studio-background','studio-candidate','studio-print','agent','upload'].includes(a.source ?? '')
+        ? a.source : 'other',
       url: '/study/api/projects/' + encodeURIComponent(projectId) + '/studio/desk/assets/' + a.id +
         '?version=' + encodeURIComponent(a.updatedAt),
     }));
   }
 
 
+  const pilotKey = (id:string) => tenantKeys ? tenantDeskKey(tenant,id) : id;
+  const loadPaid:Parameters<typeof paidPilot>[3]=async id=>{
+    const project=await ctx.requireProjectStore().getProject(id);
+    if(!project||project.userId||project.workspaceId||project.tenantId!==tenant||project.status!=='active')throw unavailable();
+    const rows=(await ctx.assetStore?.list(null,{tenantId:tenant,projectId:id,workspaceIds:[],trashed:false})??[])
+      .filter(a=>a.projectId===id&&a.tenantId===tenant&&!a.trashedAt&&/^a_[0-9a-f-]+$/.test(a.id)&&['image/png','image/jpeg'].includes(a.contentType));
+    const assets=deskAssets(rows,id);
+    const planning=await ctx.planningStore?.get(id);
+    const sheetRows=await ctx.requireProjectStore().listMaterials(id);
+    const {revision,state}=store.load(pilotKey(id));
+    return {revision,ctx:{project,assets,state,sheetRows,brief:briefView(project,planning,state,null),
+      access:{role:'owner',actorId:tenant,canWrite:true},now:Date.now(),
+      asset(id,version){const a=assets.find(a=>a.id===id&&a.version===version);if(!a)throw unavailable();return a}},
+      file(id,version){
+        const row=rows.find(a=>a.id===id&&a.updatedAt===version);
+        const path=row&&ctx.storage.localPath(assetFileUrl(row).slice('/api/files/'.length));
+        if(!path)throw unavailable();
+        return path;
+      }};
+  };
+  const paid=paidPilot(app,store,boundPilot,loadPaid,settings,pilotKey);
   const delivery:Delivery = async req=>{
     const {id} = req.params as {id:string};
     const {revision,actorId} = (req.body ?? {}) as Record<string,unknown>;
@@ -208,9 +243,15 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
 
   app.get(url + '/results/:resultId', async (req,reply) => {
     reply.header('Cache-Control','private, no-store');
-    if (!local) throw unavailable();
     const {id,resultId}=req.params as {id:string; resultId:string};
     const {access}=await authorize(req,id);
+    if(!local){
+      if(!paid)throw unavailable();
+      const snapshot=await loadPaid(id);
+      const file=paid.result(id,resultId,snapshot);
+      if(!file)throw unavailable();
+      return reply.header('X-Content-Type-Options','nosniff').type(file.type).send(file.bytes);
+    }
     const {state}=store.load(id);
     const job=jobs(state).find(job=>job.status==='succeeded' && job.results.includes(resultId));
     if (!job || !resultVisible({state,access,assets:deskAssets(await images(req,id),id)},job)) {
@@ -239,13 +280,14 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       const assets = deskAssets(rows,projectId);
       const team = project.workspaceId && !req.tenant ? await ctx.workspaceStore?.getWorkspace(project.workspaceId) : null;
       const planning = await ctx.planningStore?.get(projectId);
-      const sheetRows = (await ctx.requireProjectStore().listMaterials(projectId))
+      const originals = await ctx.requireProjectStore().listMaterials(projectId);
+      const sheetRows = originals
         .map(row => {
           const {id, materialId, quantity} = row;
           const spec = studioSpecOf(row)?.spec;
           return {id, materialId, quantity, proposed: spec?.addedBy === 'agent' && !spec.confirmed};
         });
-      const details = { projectId, project: facts(project), access, assets, sheetRows };
+      const details = { projectId, project: facts(project), access, assets, sheetRows, longBanner:longBannerEnabled() || undefined };
       const {revision, command, payload} = (req.body ?? {}) as Record<string, unknown>;
       if (!local && write && typeof command==='string' && (Object.hasOwn(quoteCommands,command) ||
           ['submitGeneration','submitBatch','cancelBatchJob','reconcileGeneration','adoptGeneration'].includes(command))) {
@@ -255,13 +297,13 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       if (write && (command==='saveDraft' || command==='copyDraft') && access.canWrite) {
         const request=payload as {itemId?:string;design?:Design}|null;
         const design=request?.design, ref=design?.background;
-        if (ref && design.fit!=='cover') {
+        if (ref) {
           const basis=store.load(deskKey);
           if (basis.revision!==revision) conflict();
           const item=items(basis.state).find(i=>i.id===request?.itemId && !i.removedAt);
           const index=assets.findIndex(a=>a.id===ref.id && a.ownerId===ref.ownerId && a.version===ref.version);
           const row=rows[index];
-          if (row && item && ['banner','handbook'].includes(item.materialId) && !frameFor(item,{...design,fit:'safe'})) {
+          if (row && item && (item.materialId==='banner' || (item.materialId==='handbook' && design.fit!=='cover')) && !originalFrame(item,design)) {
             const file=ctx.storage.localPath(assetFileUrl(row).slice('/api/files/'.length));
             if (file) {
               measured=await measureFrame(file).catch(()=>undefined);
@@ -277,18 +319,24 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       const submit = write && (command==='submitGeneration' || command==='submitBatch');
       // 异步核对绑定批准编号，事务内重读同一编号；重放在复核前直接返回已建任务。
       const verifiedQuoteId = submit ? await verifiedApproval(project,ctx.workspaceStore,store.load(deskKey).state) : undefined;
+      if(write&&paid&&typeof command==='string'&&['paidQuote','paidConfirm','paidCancel'].includes(command)){
+        const loaded=await loadPaid(projectId);
+        if(loaded.revision!==revision||!payload||typeof payload!=='object'||Array.isArray(payload))conflict();
+        await paid.action(loaded,command,payload as Record<string,unknown>);
+        return respond(true);
+      }
       // 先独立提交目录变价事件，之后即使旧版请求被拒绝，也不能回滚失效记录。
       const pricing=store.load(deskKey);
       if (local && expireRepriced(pricing.state)) store.save(deskKey,pricing,Date.now());
       return submit ? store.transaction(respond) : respond();
 
-      function respond() {
+      function respond(readOnly=false) {
         const snapshot = store.load(deskKey);
         const brief = () => briefView(project, planning, snapshot.state, team);
         const view = () => {
           const facts = brief();
           const source = {brief:facts,state:snapshot.state,assets};
-          return {generation:generationView({state:snapshot.state,access}),brief: facts, directions: directions(facts),
+          return {paid:paid?.view({ctx:{...context,sheetRows:originals}}),generation:generationView({state:snapshot.state,access}),brief: facts, directions: directions(facts),
             factChanges:factChanges(source), proofs:proofs(source), effectiveFinalIds:effectiveFinalIds(source)};
         };
         const now = Date.now();
@@ -301,7 +349,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
             return item;
           },
         };
-        if (!write) {
+        if (!write||readOnly) {
           if (local) expireChangedQuote(context);
           redactResults(context);
           redactItems(snapshot.state, assets);

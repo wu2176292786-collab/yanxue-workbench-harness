@@ -6,6 +6,7 @@ import { HttpError } from '../../errors.ts';
 import { requiredFontFiles } from '../compositor/fonts.ts';
 import { artwork, type Graphic } from './artwork.ts';
 import { assertAssets, current, getItem, itemSize, type AssetRef, type DeskItem } from './items.ts';
+import { externalIssues, proof } from './proof.ts';
 import { sampleName } from './sampleName.ts';
 import type { DeskContext } from './types.ts';
 
@@ -17,12 +18,36 @@ export interface DeliverySource {
 
 export type Delivery = (req:FastifyRequest)=>Promise<DeliverySource>;
 
-export function sampleItem({ctx}:DeliverySource, itemId:unknown, version:unknown) {
+export function sampleItem({ctx}:Pick<DeliverySource,'ctx'>, itemId:unknown, version:unknown) {
   const item = getItem(ctx,itemId,version);
   const saved = current(item);
   if (!saved.version || saved.blocked) throw new HttpError(409,'sample_unavailable','请先保存可用版本');
   assertAssets(ctx,saved.design);
+  if (externalIssues(saved.design).some(i=>i.level==='error')) throw new HttpError(409,'external_content','含禁出信息，请先清除再下载');
   return item;
+}
+
+export function assertTextReview(item:DeskItem, input:unknown) {
+  const {version,design}=current(item);
+  const checked=input as {itemId:string;version:number}|undefined;
+  if (externalIssues(design).some(i=>i.code==='text-privacy') &&
+      (checked?.itemId!==item.id || checked.version!==version))
+    throw new HttpError(409,'text_review_required','请人工核对本版文字不含个人资料和内部信息');
+}
+
+// 图片内文字无法自动判断，要求下载人在本次请求中逐层确认当前件、稿件版本和素材版本。
+export function assertImageReview(item:DeskItem, input:unknown) {
+  const {version,design}=current(item);
+  const checked=input as {itemId:string;version:number;background?:AssetRef;logo?:AssetRef} | undefined;
+  for (const key of ['background','logo'] as const) {
+    const ref=design[key];
+    if (!ref) continue;
+    const seen=checked?.[key];
+    if (checked?.itemId!==item.id || checked.version!==version || seen?.id!==ref.id ||
+        seen.ownerId!==ref.ownerId || seen.version!==ref.version) {
+      throw new HttpError(409,'image_review_required','请逐一人工核对本版底图、标识中的文字、隐私和对外使用授权');
+    }
+  }
 }
 
 const escape = (s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
@@ -75,10 +100,20 @@ export async function samplePng(source:DeliverySource, item:DeskItem) {
   const svg = await artworkSvg(source,item);
   const mark = '仅供审稿 · 禁止送印　'+item.name+' #'+String(item.number).padStart(3,'0')+'　V'+current(item).version;
   const banner = item.materialId==='banner';
-  const stamp = '<g transform="translate(16 12) scale('+(banner?1.8:1)+')">'+
-    '<rect width="674" height="56" rx="8" fill="#10254b" opacity=".9"/>'+
-    '<text x="337" y="38" text-anchor="middle" font-family="Source Han Sans CN, PingFang SC, Microsoft YaHei, sans-serif" '+
-    'font-size="26" font-weight="700" fill="#fff">'+escape(mark)+'</text></g>';
+  // 只输出受控的类别，校稿说明可能引用尚未上稿的简报、来源和内部批注。
+  const {issues} = proof(source.ctx,item);
+  const labels:Record<string,string> = {bounds:'超出边界',date:'日期不符',school:'校名不符',theme:'主题不符',
+    headcount:'人数不符',title:'缺少标题',spec:'规格异常',margin:'靠近裁边',resolution:'清晰度不足',
+    contrast:'对比度低',repetition:'疑似重复字','badge-quantity':'核对份数','badge-overlap':'姓名区重叠'};
+  const warnings = [...new Set(issues.filter(i=>i.level!=='unknown' || i.required)
+    .sort((a,b)=>Number(b.level==='error')-Number(a.level==='error'))
+    .map(i=>labels[i.code] ?? (i.required?'简报待核实':'排版待核实')))];
+  const hint = warnings.length ? '警示 · '+warnings.slice(0,3).join('、')+(warnings.length>3?'等':'') : '请人工核对文字和版面';
+  const stamp = '<g transform="translate(16 10) scale('+(banner?2.3:1)+')" text-anchor="middle" '+
+    'font-family="Source Han Sans CN, PingFang SC, Microsoft YaHei, sans-serif" font-size="26" font-weight="700">'+
+    '<rect width="740" height="76" rx="8" fill="#10254b" opacity=".96"/>'+
+    '<text x="370" y="31" fill="#fff">'+escape(mark)+'</text>'+
+    '<text x="370" y="64" fill="#ffda7d">'+escape(hint)+'</text></g>';
   // 像素宽、高都取规格的同一整数倍，避免 A2 或胸牌各边独立取整后改变比例。
   const {w} = itemSize(item);
   const pixels = w * Math.round((banner ? 4000 : 1200)/w);
@@ -91,9 +126,12 @@ export async function samplePng(source:DeliverySource, item:DeskItem) {
 export function registerSampleRoute(app:FastifyInstance, url:string, delivery:Delivery) {
   app.post(url+'/sample',async (req,reply)=>{
     reply.header('Cache-Control','private, no-store');
-    const {itemId,version} = (req.body ?? {}) as Record<string,unknown>;
+    const {itemId,version,reviewedImages,reviewedText,verifyOnly} = (req.body ?? {}) as Record<string,unknown>;
     const source = await delivery(req);
     const item = sampleItem(source,itemId,version);
+    assertTextReview(item,reviewedText);
+    assertImageReview(item,reviewedImages);
+    if (verifyOnly===true) return reply.code(204).send();
     const png = await samplePng(source,item);
     sampleItem(await delivery(req),itemId,version);
     return reply.header('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(sampleName(item)))
