@@ -85,7 +85,7 @@ async function withLogo(t) {
   });
   const save = {itemId,version:1,design:{title:'研学 <A> & B',background:null,logo}};
   assert.equal((await post(2,'saveDraft',save)).statusCode,200);
-  return {...desk,logo,save,sample:()=>download(A,{revision:3,version:2})};
+  return {...desk,logo,save,sample:()=>download(A,{revision:3,version:2,reviewedImages:{itemId,version:2,logo}})};
 }
 
 test('内联获准标识并清除原图元数据，生成期间素材转出项目则不发文件',async t=>{
@@ -143,4 +143,61 @@ test('四类审稿图的像素比例等于所选规格，文件名标明母版�
     assert.equal(width*h,height*w,label);
     assert.ok(decodeURIComponent(res.headers['content-disposition']).includes(label+'-第1版-审稿.png'));
   }
+});
+
+test('简报改变后审稿图带上可见警示，不泄露简报原文',async t=>{
+  const {post,download,A,itemId,app,projectId}=await poster(t,{owner:true,project:{activityDate:'2027-05-15'}});
+  await post(2,'saveDraft',{itemId,version:1,design:{title:'海河研学',background:null,date:'2027-05-15'}});
+  const image=async activityDate=>{
+    const result=await app.inject({method:'PATCH',url:'/api/projects/'+projectId,headers:A,payload:{activityDate}});
+    assert.equal(result.statusCode,200);
+    const response=await download(A,{revision:3,version:2});
+    assert.equal(response.statusCode,200);
+    return sharp(response.rawPayload).removeAlpha().raw().toBuffer();
+  };
+  const correct=await image('2027-05-15');
+  const stale=await image('2027-05-16');
+  assert.equal(stale.equals(correct),false,'同版日期已不符，应在 PNG 像素中警示');
+  assert.ok(stale.equals(await image('2027-06-23')),'警示仅显示问题类别，不能带出未上稿的新日期');
+});
+
+test('带标识和底图的审稿件逐层核对隐私，不能沿用另一件、旧版或其他素材的确认',async t=>{
+  const {post,itemId,logo,download,A}=await withLogo(t);
+  const design={title:'湿地探索',background:logo,logo};
+  assert.equal((await post(3,'saveDraft',{itemId,version:2,design})).statusCode,200);
+  const reviewed={itemId,version:3,logo,background:logo};
+  const request=reviewedImages=>download(A,{revision:4,itemId,version:3,reviewedImages});
+  for (const choice of [undefined,true,{...reviewed,logo:null},{...reviewed,background:null},
+    {...reviewed,logo:{...logo,version:'other'}},{...reviewed,itemId:'other'},{...reviewed,version:2}]) {
+    const res=await request(choice);
+    assert.equal(res.statusCode,409);
+    assert.equal(res.json().error,'image_review_required');
+    assert.equal(res.headers['content-disposition'],undefined);
+  }
+  assert.equal((await request(reviewed)).statusCode,200);
+});
+
+test('打包不能绕过含图样张人工核对，确认仅对该件生效',async t=>{
+  const {app,A,url,doc,itemId,logo,post}=await withLogo(t);
+  const copy=(await post(3,'restoreCopy',{itemId,version:2})).json().state.items.at(-1);
+  const first={itemId,version:2,status:'editing',reviewedImages:{itemId,version:2,logo}};
+  const second={itemId:copy.id,version:1,status:'editing'};
+  const bundle=reviewedImages=>app.inject({url:url+'/bundle',headers:A,method:'POST',payload:{
+    actorId:doc.access.actorId,revision:4,mode:'review',lines:[first,{...second,reviewedImages}]}});
+  const res=await bundle(first.reviewedImages);
+  assert.equal(res.statusCode,409);
+  assert.equal(res.json().error,'image_review_required');
+  assert.equal((await bundle({itemId:copy.id,version:1,logo})).statusCode,200);
+});
+
+test('带国家码的联系方式和内部字段标签不能作为画面文字出件',async t=>{
+  const {itemId,post,download,A}=await poster(t);
+  const design={title:'海河探索',subtitle:'内部批注：核算中',body:'电话 +86 138-0000-1001',activity:'internal_cost: 7213',date:'prompt: INTERNAL',background:null};
+  const saved=await post(2,'saveDraft',{itemId,version:1,design});
+  const res=await download(A,{revision:3,version:2});
+  assert.equal(res.statusCode,409);
+  assert.equal(res.json().error,'external_content');
+  const issues=saved.json().proofs[itemId].issues;
+  assert.deepEqual(issues.filter(i=>['internal','personal'].includes(i.code)).map(i=>i.layer).sort(),
+    ['activity','body','date','subtitle']);
 });
