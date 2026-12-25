@@ -31,7 +31,7 @@ export async function isolatedService(dir, tenantId, instanceId) {
   const { LocalStorageDriver } = await import('../../study-mock/server/src/storage/index.ts')
   const { LogSmsSender } = await import('../../study-mock/server/src/auth/sms.ts')
   const { JsonlAssetStore } = await import('../../study-mock/server/src/assets/store.ts')
-  const stores = { tenantId, storage: new LocalStorageDriver() }
+  const stores = { tenantId, instanceId, storage: new LocalStorageDriver() }
   const start = () =>
     buildApp({
       projectStore: (stores.projects = new JsonlProjectStore(join(dir, 'projects.jsonl'))),

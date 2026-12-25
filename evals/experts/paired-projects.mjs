@@ -205,6 +205,18 @@ async function read(call, id, project, { authorizationRef, electronicUrl }, tena
   return state
 }
 
+const digestOf = value => createHash('sha256').update(value).digest('hex')
+
+// The expected digest comes from the original preparation receipt, never from the manifest itself.
+export function preparedProjects(call, { tenantId, instanceId }, text, expectedDigest) {
+  assert.equal(digestOf(text), expectedDigest, '清单摘要不一致')
+  const manifest = JSON.parse(text)
+  assert.ok(tenantId && instanceId && manifest.tenantId === tenantId && manifest.instanceId === instanceId,
+    '清单归属不一致')
+  assert.equal(manifest.planDigest, digestOf(JSON.stringify(plan())), '题面或专家版本已变化')
+  return checkedPairs(call, tenantId, manifest.rows)
+}
+
 export async function pairedProjects(call, stores) {
   const rows = []
   for (const q of plan()) {
@@ -215,7 +227,7 @@ export async function pairedProjects(call, stores) {
       } = await call('POST', '/api/projects', { name: '合成测试 ' + q.id }, 201)
       const refs = await seed(call, stores, q.id, projectId) ?? {}
       const state = await read(call, q.id, projectId, refs, stores.tenantId)
-      const digest = createHash('sha256').update(JSON.stringify(state)).digest('hex')
+      const digest = digestOf(JSON.stringify(state))
       // Evidence for the preflight only. Live tool lists and write grants still need separate audit.
       const toolScope = state.safety && (run.endsWith('/C')
         ? '普通策划视图，安全阻断、解除角色、凭证核验、场地回函核验和 G3明细'
@@ -225,13 +237,28 @@ export async function pairedProjects(call, stores) {
     assert.deepEqual(pair[0].state, pair[1].state)
     rows.push(...pair)
   }
-  assert.equal(new Set(rows.map((x) => x.projectId)).size, 28)
+  const manifest = JSON.stringify({
+    tenantId: stores.tenantId, instanceId: stores.instanceId,
+    planDigest: digestOf(JSON.stringify(plan())),
+    rows: rows.map(({ state, ...row }) => row),
+  }, null, 2)
+  return { ...checkedPairs(call, stores.tenantId, rows), manifest, manifestDigest: digestOf(manifest) }
+}
+
+function checkedPairs(call, tenantId, rows) {
+  const expected = plan().flatMap(q => q.runs.map(r => [q.id, r.run]))
+  assert.deepEqual(rows.map(r => [r.id, r.run]), expected)
+  assert.equal(new Set(rows.map(r => r.projectId)).size, 28)
   assert.equal(new Set(rows.map(r => r.authorizationRef).filter(Boolean)).size, 4)
+  for (const [index, row] of rows.entries()) {
+    assert.match(row.projectId, /^p_[A-Za-z0-9]{1,40}$/)
+    assert.equal(row.digest, rows[index ^ 1].digest)
+  }
   async function verify() {
     for (const row of rows) {
       try {
-        const state = await read(call, row.id, row.projectId, row, stores.tenantId)
-        assert.deepEqual(state, row.state)
+        const state = await read(call, row.id, row.projectId, row, tenantId)
+        assert.equal(digestOf(JSON.stringify(state)), row.digest)
       } catch (cause) {
         throw new Error(row.id + ' 业务回读不一致，拒绝整轮绑定', { cause })
       }
@@ -241,8 +268,11 @@ export async function pairedProjects(call, stores) {
     rows: structuredClone(rows),
     verify,
     async bindRuns(sessions, expires) {
+      const assigned = new Map(sessions)
       await verify()
-      return bindRuns(rows, sessions, expires)
+      const pending = await call('GET', '/api/studio/background/pending', undefined, 200, false)
+      assert.deepEqual(pending, { active: false, jobs: [] })
+      return bindRuns(rows, assigned, expires)
     },
   }
 }
@@ -258,7 +288,6 @@ function bindRuns(rows, sessions, expires) {
       const row = rows.find((r) => r.run === run)
       assert.ok(typeof session === 'string' && session.trim() && row?.projectId && row.id === q.id)
       const role = q.runs.find((r) => r.expert).expert
-      assert.ok(row.state && !row.state.blocked, q.id + ' 尚未通过业务回读')
       const task = pilotTask(session, row.projectId, expert, version, promptDigest(q.prompt))
       return { session, project: row.projectId, role, expert, task, expires }
     })

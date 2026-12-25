@@ -17,18 +17,17 @@ mkdirSync(dir, { mode: 0o700 })
 const data = join(dir, 'data')
 mkdirSync(data)
 const service = await isolatedService(data, tenant, instance)
-let summary
+let pairs
 try {
   const { pairedProjects } = await import('./paired-projects.mjs')
-  const pairs = await pairedProjects(service.call, service.stores)
+  pairs = await pairedProjects(service.call, service.stores)
   await service.restart()
   await pairs.verify()
   const pending = await service.call('GET', '/api/studio/background/pending', undefined, 200, false)
   assert.deepEqual(pending, { active: false, jobs: [] })
-  summary = pairs.rows.map(({ state, ...row }) => row)
 } finally {
   await service.close()
 }
 unlinkSync(join(data, 'keys.json'))
-writeFileSync(join(dir, 'manifest.json'), JSON.stringify(summary, null, 2), { flag: 'wx', mode: 0o600 })
-console.log(JSON.stringify({ projects: summary.length, pairs: summary.length / 2 }))
+writeFileSync(join(dir, 'manifest.json'), pairs.manifest, { flag: 'wx', mode: 0o600 })
+console.log(JSON.stringify({ projects: pairs.rows.length, pairs: pairs.rows.length / 2, manifestDigest: pairs.manifestDigest }))
