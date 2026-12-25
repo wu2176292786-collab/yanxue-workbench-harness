@@ -22,6 +22,7 @@ import { DesignEditor } from './DesignEditor.tsx'
 import { useDraft } from './useDraft.ts'
 import { Zoom } from './Artboard.tsx'
 import { formatNames, sizeOptions } from './formats.ts'
+import { ProjectAssetsButton } from './AssetPicker.tsx'
 import { TemplateShelf } from './TemplateShelf.tsx'
 import { useDesignEditor } from './useDesignEditor.ts'
 import { designCss } from './designCss.ts'
@@ -219,6 +220,7 @@ export function DesignSlot() {
             <span>{itemLabel(i)}{doc.factChanges?.[i.id] && <small style={{color:'#954800'}}>{i.status==='locked'?'终稿待复核':'资料有变更'}</small>}<small>{dimensions(i)} · {i.quantity} 份</small><small>{statuses[i.status]} · {draft.changes[i.id] ? '未保存' : '第 '+current(i).version+' 版'}</small></span>
           </button>)}
         </div>
+        {intent==='single' && active && !draft.disabled && <ProjectAssetsButton editor={editor}/>}
         {overview && doc.access.canWrite && <button className="md-add" type="button" onClick={()=>setIntent('single')}><Plus size={16}/>添加物料</button>}
         {!overview && !ledger && active && draft.design && <TemplateShelf item={active} design={draft.design}
           update={editor.update} disabled={draft.disabled}/>}

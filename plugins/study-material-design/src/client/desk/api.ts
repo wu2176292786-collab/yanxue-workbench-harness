@@ -36,7 +36,7 @@ export interface DeskDoc {
   project: DeskProject
   access: { actorId: string; role: string; canWrite: boolean }
   sheetRows?: Array<{ id: string; materialId: string; quantity: number; proposed?: boolean }>
-  assets: Array<{ id: string; filename: string; width: number; height: number; version: string; ownerId: string; url: string }>
+  assets: Array<{ id: string; filename: string; source?: string | null; width: number; height: number; version: string; ownerId: string; url: string }>
   revision: number
   updatedAt: number | null
   state: Record<string, unknown>
