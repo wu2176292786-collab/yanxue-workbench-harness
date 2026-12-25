@@ -18,7 +18,7 @@ export interface DeliverySource {
 
 export type Delivery = (req:FastifyRequest)=>Promise<DeliverySource>;
 
-export function sampleItem({ctx}:DeliverySource, itemId:unknown, version:unknown) {
+export function sampleItem({ctx}:Pick<DeliverySource,'ctx'>, itemId:unknown, version:unknown) {
   const item = getItem(ctx,itemId,version);
   const saved = current(item);
   if (!saved.version || saved.blocked) throw new HttpError(409,'sample_unavailable','请先保存可用版本');
