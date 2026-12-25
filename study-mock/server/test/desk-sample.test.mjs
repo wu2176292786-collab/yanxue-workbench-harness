@@ -225,3 +225,60 @@ test('图内文字审稿保留原比例，警示独占一栏，不压住原画�
   assert.deepEqual(rgb(Math.round(width/2),height-2),[255,0,255]);
   assert.ok(!sample.rawPayload.includes(Buffer.from('FORBIDDEN-81235')));
 });
+
+test('重存、复制和重新选用同一含字素材都不能抹去或替换原文，换图可重新排字',async t=>{
+  const {post,get,doc,itemId,logo,download,A,assetStore,storage,projectId,workspaceId}=await withLogo(t,12);
+  const {layout}=await import('../src/studio/desk/layout.ts');
+  const {artwork}=await import('../src/studio/desk/artwork.ts');
+  const pictureText={kind:'all',words:{title:'原文'}};
+  const design={title:'原文',background:logo,pictureText};
+  const payload={itemId,version:3,expectedActorId:doc.access.actorId};
+  assert.equal((await post(3,'saveDraft',{itemId,version:2,design})).statusCode,200);
+  for(const cmd of ['saveDraft','copyDraft']){
+    for(const changed of [
+      {title:'原文',background:logo},
+      {...design,title:'改字',pictureText:{kind:'all',words:{title:'改字'}}},
+      {...design,pictureText:{kind:'heading',words:{title:'原文'}}},
+    ]){
+      const res=await post(4,cmd,{...payload,design:changed});
+      assert.equal(res.statusCode,409);
+      assert.equal(res.json().error,'image_words_fixed');
+    }
+  }
+  const read=(await get()).json();
+  assert.equal(read.revision,4);
+  assert.equal(read.state.items.length,1);
+  const save=await post(4,'saveDraft',{...payload,design:{...design,fit:'cover'}});
+  assert.equal(save.statusCode,200);
+  const copy=await post(5,'copyDraft',{...payload,design});
+  assert.equal(copy.statusCode,200);
+  const copies=copy.json().state.items;
+  assert.equal(copies.length,2);
+  for(const item of copies){
+    const {design:d,version}=item.versions.at(-1);
+    assert.deepEqual(d.pictureText,pictureText);
+    assert.equal(d.fit,undefined);
+    assert.deepEqual(layout(item,d).boxes,[]);
+    const svg=JSON.stringify(artwork(item,d,()=>'/test.png').root);
+    assert.match(svg,/"preserveAspectRatio":"xMidYMid meet"/);
+    assert.doesNotMatch(svg,/"tag":"text"|原文/);
+    const sample=await download(A,{revision:6,itemId:item.id,version,reviewedImages:{itemId:item.id,version,background:logo}});
+    assert.equal(sample.statusCode,200);
+  }
+  const plain={...logo,id:'a_cdb202'};
+  const bytes=await sharp({create:{width:8,height:12,channels:3,background:'#0000ff'}}).png().toBuffer();
+  await storage.put('uploads-assets/'+plain.id+'.png',bytes,'image/png');
+  await assetStore.create({id:plain.id,kind:'upload',filename:'plain.png',contentType:'image/png',
+    size:bytes.length,width:8,height:12,folderId:null,tags:[],ownerUserId:plain.ownerId,
+    projectId,workspaceId,trashedAt:null,createdAt:plain.version,updatedAt:plain.version});
+  const next=await post(6,'saveDraft',{itemId,version:4,design:{title:'新标题',background:plain}});
+  assert.equal(next.statusCode,200);
+  const item=next.json().state.items[0];
+  const latest=item.versions.at(-1).design;
+  assert.equal(latest.pictureText,undefined);
+  assert.deepEqual(layout(item,latest).boxes.map(b=>b.layer),['title']);
+  for(const [cmd,version] of [['saveDraft',5],['copyDraft',3]]){
+    const retry=await post(7,cmd,{...payload,version,design:{title:'新标题',background:logo}});
+    assert.equal(retry.statusCode,409);
+  }
+});

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {consistentWords,permitsLettering,validWords} from './pictureText.ts';
 import { bannerSpec } from './bannerSpec.ts';
 import { originalFrame, supportsFit } from './framing.ts';
@@ -180,7 +181,14 @@ export function readDesign(ctx: DeskContext, input: unknown): Design {
 
 export function appendVersion(ctx: DeskContext, item: DeskItem, design: Design) {
   assertEditable(item);
-  if(design.pictureText&&(!permitsLettering(item.materialId)||!consistentWords(design)))
+  // 复制会新建空白件。按授权素材三元组追溯整个项目的原稿，换图后再选回也不能改写像素中的原文。
+  const ref = design.background;
+  const changedWords = ref && items(ctx.state).some(row => row.versions.some(({design: prior}) => {
+    const old = prior.background;
+    return old?.id === ref.id && old.ownerId === ref.ownerId && old.version === ref.version &&
+      !isDeepStrictEqual(prior.pictureText, design.pictureText);
+  }));
+  if (changedWords || (design.pictureText && (!permitsLettering(item.materialId) || !consistentWords(design))))
     throw new HttpError(409,'image_words_fixed','图内文字需通过改图修改，也可更换无字底图后重新排版');
   assertAssets(ctx, current(item).design);
   assertAssets(ctx, design);
