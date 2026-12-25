@@ -62,3 +62,32 @@ test('单独套用主视觉配色不移动标题、日期或活动名，不改�
   const geometry=(d:Design)=>layout(item,d).boxes.map(({style:{color,...rest}})=>rest)
   assert.deepEqual(geometry(next),geometry(design))
 })
+
+test('海报长标题自动均分两行，不让末字单独成行，缩小后排回一行',()=>{
+  const item = {materialId:'poster',sizeIndex:0} as DeskItem
+  const design:Design = {title:'沿着海河读天津',background:null}
+  const rows = (d:Design)=>layout(item,d).boxes[0]!.lines.map(line=>line.text)
+  assert.deepEqual(rows(design),['沿着海河','读天津'])
+  assert.deepEqual(rows({...design,title:'沿着海河\n读天津'}),['沿着海河','读天津'])
+  assert.deepEqual(rows({...design,title:'沿着\n海河读天津'}),['沿着','海河读天津'])
+  assert.deepEqual(rows({...design,template:'orbit'}),['沿着海河读天津'])
+})
+
+test('七字主标题配上副标题和正文，四种成品的默认排版不与日期、活动名和标识重叠',()=>{
+  for (const [materialId,sizeIndex] of [['poster',0],['poster',3],['poster',6],['banner',7],['badge',3],['handbook',0]] as const) {
+    const item = {materialId,sizeIndex} as DeskItem
+    for (const template of templates) {
+      const {boxes} = layout(item,{template:template.id,title:'沿着海河读天津',subtitle:'城市与水',body:'观察桥梁结构，记录水位。',activity:'阳光小学 · 湿地探索营',
+        date:'2027-05-15',background:null,logo:{id:'a_cd',ownerId:'local',version:'1'}})
+      assert.equal(boxes.length,6)
+      for (const [i,a] of boxes.entries()) {
+        assert(!a.overflow)
+        for (const b of boxes.slice(i+1)) {
+          assert(a.left+a.width<=b.left || b.left+b.width<=a.left ||
+            a.top+a.height<=b.top || b.top+b.height<=a.top,
+            [materialId,sizeIndex,template.id,a.layer,b.layer].join(' '))
+        }
+      }
+    }
+  }
+})

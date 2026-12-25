@@ -7,7 +7,7 @@ import { defaultSizeIndex, MATERIAL_BY_ID } from '../materials.ts';
 import type { DeskCommands, DeskContext, DeskAsset } from './types.ts';
 
 export type AssetRef = Pick<DeskAsset, 'id' | 'version' | 'ownerId'>;
-export type ElementLayer = 'title' | 'activity' | 'date' | 'logo';
+export type ElementLayer = 'title' | 'subtitle' | 'body' | 'activity' | 'date' | 'logo';
 export interface LayerStyle {
   x: number;
   y: number;
@@ -19,6 +19,8 @@ export interface LayerStyle {
 export interface Design {
   fit?: import('./framing.ts').Fit;
   palette?: [string,string,string];
+  subtitle?: string;
+  body?: string;
   activity?: string;
   date?: string;
   logo?: AssetRef | null;
@@ -124,7 +126,7 @@ export function readDesign(ctx: DeskContext, input: unknown): Design {
     if (design.background) design.fit=data.fit;
   }
   if (data.logo !== undefined) design.logo = readRef(data.logo);
-  for (const key of ['date', 'activity'] as const) {
+  for (const key of ['date', 'activity', 'subtitle', 'body'] as const) {
     const value = data[key];
     if (value === undefined) continue;
     if (typeof value !== 'string' || value.length > 200) invalidDesign();
@@ -142,7 +144,7 @@ export function readDesign(ctx: DeskContext, input: unknown): Design {
   if (data.styles !== undefined) {
     if (!data.styles || typeof data.styles !== 'object' || Array.isArray(data.styles)) invalidDesign();
     design.styles = {};
-    for (const layer of ['title','activity','date','logo'] as const) {
+    for (const layer of ['title','subtitle','body','activity','date','logo'] as const) {
       const style = data.styles[layer];
       if (style === undefined) continue;
       if (!style || typeof style !== 'object') invalidDesign();

@@ -95,6 +95,12 @@ export function DesignEditor({item,draft,editor,remove,copy,busy}:{item:DeskItem
       editor={{...editor,select:layer=>{show(false); editor.select(layer)}}}/>
     {editor.right && <section className="md-inspector">
       <div><strong>{itemLabel(item)}</strong><small>{dimensions(item)} · {statuses[item.status]}</small></div>
+      <style>{`
+        .md-inspector textarea{box-sizing:border-box;width:100%;font:inherit;resize:vertical;min-height:58px;
+          padding:7px 8px;border:1px solid var(--md-line);background:var(--md-paper);color:inherit;border-radius:8px}
+        .md-inspector .md-tabs{flex-wrap:wrap}
+        .md-inspector .md-tabs button{flex-basis:20%}
+      `}</style>
       {item.materialId==='badge' && <small>仅制作胸牌母版，姓名、编号与分组为占位内容。请勿填写实名信息。</small>}
       {item.materialId==='handbook' && <small>仅设计手册封面，活动名可填写项目名称。</small>}
       <div className="md-line">
@@ -107,12 +113,14 @@ export function DesignEditor({item,draft,editor,remove,copy,busy}:{item:DeskItem
       </div>
       {chat.open ? <DesignAssistant key={item.id} item={item} design={design} editor={editor} disabled={disabled}/> : <>
         <PageProperties key={item.id} item={item} design={design} disabled={busy || dirty || saving} copy={copy}/>
-        {(['title','activity','date'] as const).map(layer=>
-          <label key={layer}>{layerNames[layer]}
-            <input id={'md-input-'+layer} disabled={disabled} maxLength={200} value={design[layer] ?? ''}
+        {(['title','subtitle','body','activity','date'] as const).map(layer=>{
+          const Input = layer==='body' ? 'textarea' : 'input'
+          return <label key={layer}>{layerNames[layer]}
+            <Input id={'md-input-'+layer} disabled={disabled} maxLength={200} value={design[layer] ?? ''}
               onFocus={()=>editor.select(layer)} onChange={e=>editor.update({...design,[layer]:e.target.value})}
               placeholder={'填写'+layerNames[layer]}/>
-          </label>)}
+          </label>
+        })}
         <Properties item={item} design={design} editor={editor} disabled={disabled}/>
         <AssetPicker item={item} source="logo" design={design} editor={editor} disabled={disabled}/>
         <AssetPicker item={item} source="background" design={design} editor={editor} disabled={disabled}/>
