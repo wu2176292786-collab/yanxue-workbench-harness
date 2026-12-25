@@ -88,7 +88,7 @@ export async function checkBilling({origin,pool,config,target,other,fresh,calls,
           body.set('model',edit);body.set('prompt','test')
         }else{
           headers['content-type']='application/json'
-          if(task.model===text)headers['x-yx-desk']='v1'
+          if(task.model===text||task.marker)headers['x-yx-desk']='v1'
           body=JSON.stringify({model:task.model,stream:false,prompt:'test'})
         }
         const url=task.model===text?'chat/completions':task.model===edit?'images/edits':'images/generations'
@@ -97,6 +97,7 @@ export async function checkBilling({origin,pool,config,target,other,fresh,calls,
       assert.equal((await (await send(textTask)).json()).id,answerId)
       assert.equal((await send(textTask)).status,409)
       assert.equal((await send({...textTask,id:'bad-task'})).status,400)
+      assert.equal((await send({model:base,id:randomUUID(),marker:true})).status,400)
       assert.equal(requests,1)
       assert.deepEqual(await read(textTask),{})
       await db.query('INSERT INTO "LiteLLM_SpendLogs" VALUES($1,$2,$3,0.001,1000,50,1050,now(),$4)',[callId,hash,text,'false'])

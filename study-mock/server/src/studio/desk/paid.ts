@@ -324,6 +324,8 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
       if(!action||!stamp||expected!==stamp||!ticket||!/^[-A-Za-z0-9_]{4,60}$/.test(ticket)||
         typeof reason!=='string'||reason.trim().length<6||reason.length>180||privateTopic(reason)||
         !(action==='close'?canClose:action==='recheck'&&canRecheck)||!receipt||!cost)return deny('凭据不全或已变化，请重新查账');
+      if(t.lateAt&&db.prepare(`SELECT 1 FROM desk_reviews WHERE task=? AND action='close'
+        AND (lower(ticket)=lower(?) OR reason=?)`).get(id,ticket,reason.trim()))return deny('请使用新工单并说明迟到结果的核对依据');
       const before={status:t.status,reason:t.reason,evidence:t.evidence};
       if(action==='recheck')settle(t,{...cost,receipt});
       else{

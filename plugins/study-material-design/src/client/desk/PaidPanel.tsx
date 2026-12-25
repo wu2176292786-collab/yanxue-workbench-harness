@@ -90,7 +90,7 @@ export function PaidPanel({dirty,preset}:{dirty:Record<string,unknown>;preset?:Q
         <small>{t.model} · 上限 {t.cap} 积分{t.actual!==undefined?(t.status==='unknown'?' · 账单待核实 ':' · 实扣 ')+t.actual+' 积分':''}</small>
         {t.reason&&<small>{t.reason}</small>}
         {t.status==='queued'&&<button disabled={busy} onClick={()=>void send('paidCancel',{id:t.id})}>取消排队</button>}
-        {(t.status==='unknown'||t.status==='invalid')&&<p>请保留任务号 {t.id} 联系管理员核账。</p>}
+        {(t.status==='unknown'||t.status==='invalid'||t.status==='closed')&&<p>请保留任务号 {t.id} 联系管理员核账。</p>}
         {t.status==='ready'&&t.result&&<>
           {t.stale&&<small>原稿已变化，结果只归原版本。</small>}
           {t.mode!=='text'&&<img loading="lazy" src={url} width={132} alt="候选图"/>}

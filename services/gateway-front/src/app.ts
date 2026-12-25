@@ -550,6 +550,11 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     const url = new URL(req.url ?? "/", "http://gateway.local");
     const path = url.pathname;
     const id = requestId(headerValue(req, "x-request-id"));
+    // Reject a misplaced pilot marker before any image handling or reservation.
+    const deskMarker=headerValue(req,'x-yx-desk');
+    if(deskMarker!==null&&(deskMarker!=='v1'||req.url!=='/v1/chat/completions'||req.method!=='POST')){
+      sendError(res,{status:400,code:'invalid_request',details:{}},id);return;
+    }
     const isA5 = path === A5_GENERATE;
     const kind = isA5 ? 'image_generation' : routeKind(path);
     if (path === A5_RESULT || path === A5_STATUS) {
@@ -1212,7 +1217,7 @@ export function createGatewayFront(config: FrontConfig, deps: GatewayFrontDeps =
     if(headerValue(req,'x-yx-desk')==='v1'){
       const task=headerValue(req,'idempotency-key')??'';
       if(!deskRedis){sendError(res,{status:503,code:'upstream_error',details:{}},id);return}
-      if(!body||req.url!=='/v1/chat/completions'||req.method!=='POST'||!/^[a-f0-9-]{36}$/.test(task)||
+      if(!body||!/^[a-f0-9-]{36}$/.test(task)||
          !jsonModel(body)||JSON.parse(body.toString()).stream!==false){
         sendError(res,{status:400,code:'invalid_request',details:{}},id);return;
       }

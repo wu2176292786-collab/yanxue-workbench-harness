@@ -116,6 +116,10 @@ test('结案后的首份迟到结果单独留存，恢复仍须管理员重读�
   assert.equal(get(id).status,'closed');assert.equal(get(id).result,undefined);
   const v=(await review(id)).json();
   assert.ok(v.lateAt);assert.equal(v.canClose,false);assert.equal(v.canRecheck,true);
-  assert.equal((await review(id,'recheck',{...args,stamp:v.stamp})).statusCode,200);
+  const next={ticket:'FIN-504',reason:'已核实迟到的文字结果与账单相符',stamp:v.stamp};
+  for(const reuse of [{ticket:'fin-503'},{reason:args.reason}]){
+    assert.equal((await review(id,'recheck',{...next,...reuse})).statusCode,409);
+  }
+  assert.equal((await review(id,'recheck',next)).statusCode,200);
   assert.equal(get(id).status,'ready');assert.equal(x.records.length,1);
 });
