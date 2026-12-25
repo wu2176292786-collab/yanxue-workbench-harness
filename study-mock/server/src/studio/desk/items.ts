@@ -177,10 +177,11 @@ export function appendVersion(ctx: DeskContext, item: DeskItem, design: Design) 
 }
 
 // 副本使用独立编号，不继承原清单行、审批或定稿。旧库按人印制的胸牌从原版人数回填。
-export function copyVersion(ctx:DeskContext,item:DeskItem,source:DesignVersion,design:Design) {
-  itemCommands.createItem!(ctx,{materialId:item.materialId,sizeIndex:item.sizeIndex});
+export function copyVersion(ctx:DeskContext,item:DeskItem,source:DesignVersion,design:Design,sizeIndex:unknown=item.sizeIndex) {
+  itemCommands.createItem!(ctx,{materialId:item.materialId,sizeIndex});
   const copy=items(ctx.state).at(-1)!;
   const count=Number(source.facts?.headcount);
+  copy.name=item.name;
   copy.quantity=source.quantity ?? (item.perStudent && Number.isSafeInteger(count) && count>0 ? count : item.quantity);
   copy.perStudent=item.perStudent;
   current(copy).quantity=copy.quantity;
@@ -189,13 +190,24 @@ export function copyVersion(ctx:DeskContext,item:DeskItem,source:DesignVersion,d
 }
 
 export const itemCommands: DeskCommands = {
-  createItem(ctx, { materialId = 'poster', sizeIndex, rowId }) {
+  createItem(ctx, { materialId = 'poster', sizeIndex, rowId, quantity: requested, purpose }) {
     const material = typeof materialId === 'string' && ['poster','banner','badge','handbook'].includes(materialId)
       && MATERIAL_BY_ID.get(materialId);
     if (material && sizeIndex === undefined) sizeIndex = defaultSizeIndex(material);
     if (!material || typeof sizeIndex !== 'number' || !Number.isInteger(sizeIndex) || !material.sizes[sizeIndex] ||
         ((materialId === 'banner' || materialId === 'handbook') && sizeIndex !== defaultSizeIndex(material))) {
       throw new HttpError(400, 'invalid_item', '请选择适用的物料和规格');
+    }
+    let name = materialId === 'badge' ? '胸牌母版' : materialId === 'handbook' ? '手册封面' : material.name;
+    let title = '';
+    if (purpose !== undefined) {
+      if (materialId==='badge' && (purpose==='学生' || purpose==='教师' || purpose==='工作人员')) {
+        title = purpose;
+        name = purpose + name;
+      } else if ((materialId==='poster' && (purpose==='活动海报' || purpose==='招生海报')) ||
+                 (materialId==='banner' && purpose==='欢迎条幅')) {
+        name = purpose;
+      } else throw new HttpError(400, 'invalid_purpose', '请选择支持的用途或胸牌角色');
     }
     const all = items(ctx.state);
     // 仅引用获准项目中的原行。独立新增与移除均不改写旧工作台清单或任务。
@@ -205,16 +217,20 @@ export const itemCommands: DeskCommands = {
       throw new HttpError(409, 'duplicate_row', '此行已有设计，请打开原稿');
     }
     const facts = projectFacts(ctx.brief);
-    const perStudent = !row && materialId==='badge' && ctx.brief.fields.headcount.confirmed &&
+    if (requested !== undefined && (typeof requested !== 'number' || !Number.isInteger(requested) ||
+        requested < 1 || requested > 100000 || (row && requested !== row.quantity))) {
+      throw new HttpError(400, 'invalid_quantity', '请核对印刷份数，须为 1 至 100000 的整数且与来源清单一致');
+    }
+    const perStudent = requested === undefined && !row && materialId==='badge' &&
+      (purpose===undefined || purpose==='学生') && ctx.brief.fields.headcount.confirmed &&
       Number.isSafeInteger(Number(facts.headcount)) && Number(facts.headcount)>0;
     const activity=activityLine(facts);
-    const design = {title:'',background:null,activity:activity.length<=200 ? activity : '',
+    const design = {title,background:null,activity:activity.length<=200 ? activity : '',
       date:facts.activityDate.length<=200 ? facts.activityDate : ''};
-    const quantity=row?.quantity ?? (perStudent ? Number(facts.headcount) : 1);
+    const quantity=row?.quantity ?? requested ?? (perStudent ? Number(facts.headcount) : 1);
     all.push({
       id: randomUUID(), number: all.length + 1,
-      name: materialId === 'badge' ? '胸牌母版' : materialId === 'handbook' ? '手册封面' : material.name,
-      materialId: material.id, sizeIndex,
+      name, materialId: material.id, sizeIndex,
       rowId: row?.id ?? null, perStudent, quantity, status: 'pending', removedAt: null,
       versions: [{version: 0, quantity, authorId: ctx.access.actorId, createdAt: ctx.now, design, facts}],
     });

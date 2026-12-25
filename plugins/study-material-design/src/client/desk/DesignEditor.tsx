@@ -1,3 +1,4 @@
+import {PageProperties} from './PageProperties.tsx'
 import {supportsFit} from './framing.ts'
 import {FitOptions} from './FitOptions.tsx'
 import {DesignAssistant} from './DesignAssistant.tsx'
@@ -82,7 +83,7 @@ function Properties({item,design,editor,disabled}:{item:DeskItem;design:Design;e
   </fieldset>
 }
 
-export function DesignEditor({item,draft,editor,remove}:{item:DeskItem;draft:Draft;editor:Editor;remove():void}) {
+export function DesignEditor({item,draft,editor,remove,copy,busy}:{item:DeskItem;draft:Draft;editor:Editor;remove():void;copy(sizeIndex:number):void;busy:boolean}) {
   const {doc} = useDesk()
   const {design,disabled,saving,error,dirty,save} = draft
   const version = current(item)
@@ -105,6 +106,7 @@ export function DesignEditor({item,draft,editor,remove}:{item:DeskItem;draft:Dra
           <button type="button" key={layer} onClick={()=>editor.select(layer)} aria-pressed={editor.layer===layer}>{layerNames[layer]}</button>)}
       </div>
       {chat.open ? <DesignAssistant key={item.id} item={item} design={design} editor={editor} disabled={disabled}/> : <>
+        <PageProperties key={item.id} item={item} design={design} disabled={busy || dirty || saving} copy={copy}/>
         {(['title','activity','date'] as const).map(layer=>
           <label key={layer}>{layerNames[layer]}
             <input id={'md-input-'+layer} disabled={disabled} maxLength={200} value={design[layer] ?? ''}
