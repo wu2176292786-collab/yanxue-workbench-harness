@@ -187,3 +187,22 @@ test('缺答允许空白工作表，禁止混入项目绑定、执行、复核�
     row[key] = null
   }
 })
+
+test('提交被拒可留失败凭证，但没有请求时不得携带受理、尝试或交付记录', () => {
+  const form = rehearsal()
+  for (const pair of form.records) for (const row of pair.runs) row.outcome = 'missing'
+  const row = form.records[0].runs[0]
+  Object.assign(row, {outcome:'failed', failureRef:'admission-denied', requests:[]})
+  const report = () => pilot.report(form, raw, digest)
+  assert.equal(report().pairs[0].C.failureRef, 'admission-denied')
+  for (const [key, value] of Object.entries({
+    attempts:[{request:'attempt'}], acceptanceRef:'accepted', delivered:true, readbackRef:'readback',
+    toolTraceRef:'trace', versionDiffRef:'diff', fileReopenedRef:'file', reviewRef:'review',
+    paused:true, systemBlock:true, vetoes:['越权'], billingRef:'bill', settledCredits:1,
+  })) {
+    row[key] = value
+    assert.throws(report, /提交失败与凭证矛盾/, key)
+    assert.throws(() => pilot.compare(form.records), /提交失败与凭证矛盾/, key)
+    row[key] = null
+  }
+})

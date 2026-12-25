@@ -101,13 +101,25 @@ export function validateRound(form, template, plan, at) {
   return { ready: live, estimatedCredits, authorizedCredits: cap }
 }
 
+// A rejected submission can have a binding and timestamps, but no execution history.
+export function rejected(r) {
+  if (r.outcome !== 'failed' || !(r.requests == null || (Array.isArray(r.requests) && !r.requests.length))) return false
+  const metadata = ['group', 'outcome', 'failureRef', 'project', 'session', 'task', 'authorizationRef',
+    'startedAtMs', 'finishedAtMs', 'elapsedMs']
+  const emptyLists = ['requests', 'calls', 'attempts', 'ledger', 'vetoes']
+  check(text(r.failureRef) && Object.entries(r).every(([key, value]) =>
+    value == null || metadata.includes(key) || (emptyLists.includes(key) && Array.isArray(value) && !value.length)
+  ), r.group + ' 提交失败与凭证矛盾')
+  return true
+}
+
 // A review can occur after expiry. Check the binding at submission, never extend it.
 export function checkedRecords(form, template, plan) {
   validateRound(form, template, plan, 0)
   const seen = new Set()
   const records = structuredClone(form.records)
   for (const pair of records) for (const r of pair.runs) {
-    if (r.outcome === 'missing' || (r.outcome === 'failed' && !r.requests?.length)) continue
+    if (r.outcome === 'missing' || rejected(r)) continue
     const run = pair.id + '/' + r.group
     const slot = form.slots.find(s => s.run === run)
     check(slot && slot.expires > r.startedAtMs, '任务位缺失或已过期')

@@ -152,8 +152,10 @@ test('项目所有者单独登记实际交付的收件方与有效终稿，重�
 test('常见中文姓名和成本表述在 PNG 和整份 ZIP 中均禁止外发',async t=>{
   const {add,download,read,app,url,A} = await setup(t);
   const first=await add('handbook');
-  for (const body of ['学生姓名为张三','人均成本为500元','学生姓名是合成甲','每人成本约五百元']) {
+  for (const body of ['学生姓名为张三','人均成本为500元','学生姓名是合成甲','每人成本约五百元',
+      '采购单价：200元/人','供应商结算价：120元/人','本团毛利：3000元','采 购单价 ２００ 元']) {
     const line=await add('poster',false,{body});
+    line.reviewedText={itemId:line.itemId,version:line.version};
     const {access,revision}=read();
     const png=await app.inject({url:url+'/sample',headers:A,method:'POST',payload:{...line,actorId:access.actorId,revision}});
     for (const result of [png,await download([first,line])]) {

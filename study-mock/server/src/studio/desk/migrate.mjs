@@ -9,12 +9,23 @@ function requireValid(ok) {
   if (!ok) throw new Error('invalid desk snapshot');
 }
 
+// json_tree exposes every decoded key, including repeated and escaped spellings
+// that JSON.parse alone would collapse. Match recovery's per-object uniqueness.
+function objectReader(db) {
+  const duplicate=db.prepare("SELECT 1 FROM json_tree(?) WHERE typeof(key)='text' GROUP BY parent,key HAVING count(*)>1 LIMIT 1");
+  return raw=>{
+    const value=JSON.parse(raw);
+    requireValid(value && typeof value==='object' && !Array.isArray(value) && !duplicate.get(raw));
+    return value;
+  };
+}
+
 // A torn event can revoke ownership. Unlike normal JSONL replay we must reject it.
-function checkOwners(log, tenant, ids) {
+function checkOwners(log, tenant, ids, parse) {
   const owners = new Map();
   for (const line of log.split('\n')) {
     if (!line.trim()) continue;
-    const { projectId, kind, record, patch } = JSON.parse(line);
+    const { projectId, kind, record, patch } = parse(line);
     requireValid(typeof projectId === 'string' && ['create','patch','delete'].includes(kind));
     if (!ids.has(projectId)) continue;
     if (kind === 'create') {
@@ -43,11 +54,12 @@ const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
 // Only the indexed project key changes. The signed business identity stays intact.
 function ledger(db, tenant, scoped) {
   assertPilotLedger(db,tenant,scoped);
+  const parse=objectReader(db);
   const hash=createHash('sha256');
   const receipts=new Map();
   let paid=0, reviews=0;
   for (const row of db.prepare('SELECT rowid,* FROM desk_paid ORDER BY rowid').iterate()) {
-    const task=JSON.parse(row.task);
+    const task=parse(row.task);
     requireValid(text(row.id) && ['ready','invalid','rejected','cancelled','closed'].includes(task.status) &&
       task.waiting===undefined && !(task.status==='closed' && task.lateAt!==undefined));
     requireValid(task.status==='cancelled' ? task.sent===undefined :
@@ -68,7 +80,7 @@ function ledger(db, tenant, scoped) {
     paid++;
   }
   for (const row of db.prepare('SELECT * FROM desk_reviews ORDER BY seq').iterate()) {
-    const record=JSON.parse(row.record);
+    const record=parse(row.record);
     requireValid(positiveInteger(row.at) && ['close','recheck'].includes(row.action) &&
       text(record.cost?.receipt) && record.cost.receipt===receipts.get(row.task) &&
       Number.isFinite(record.cost.charge) && record.cost.charge>0 && record.cost.charge<=Number.MAX_SAFE_INTEGER &&
@@ -104,10 +116,11 @@ async function copy(source, target) {
     const history=paid ? ledger(from,tenant,false) : {};
     const rows=readRows(from);
     requireValid(rows.length);
-    checkOwners(projects,tenant,new Set(rows.map(r=>r.project)));
+    const parse=objectReader(from);
+    checkOwners(projects,tenant,new Set(rows.map(r=>r.project)),parse);
     for (const row of rows) {
-      const state=JSON.parse(row.state);
-      requireValid(row.revision>0 && row.updatedAt>0 && state && typeof state==='object' && !Array.isArray(state));
+      parse(row.state);
+      requireValid(row.revision>0 && row.updatedAt>0);
       row.project=tenantDeskKey(tenant,row.project);
     }
     const tmp=mkdtempSync(join(dirname(target),'.desk-copy-'));
