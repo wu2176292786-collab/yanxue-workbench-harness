@@ -122,7 +122,7 @@ export function paidPilot(app:FastifyInstance,store:Store,allowed:(r:FastifyRequ
       const item=items(s.ctx.state).find(i=>i.id===t.item);
       const v=item?.versions.find(v=>v.version===t.version);
       if(!v||v.blocked||!visible(s.ctx.assets,v.design))return null;
-      const {fingerprint,receipt,project,source,evidence,approvedBy,waiting,received,invalidOutput,...row}=t;
+      const {fingerprint,receipt,project,source,evidence,approvedBy,waiting,invalidOutput,...row}=t;
       return {...row,label:'#'+String(item!.number).padStart(3,'0')+' '+item!.name,stale:item?.removedAt!=null||current(item!).version!==t.version||item?.status!=='editing'
         ||!sourceCurrent(s.ctx,item!)||changesFor(s.ctx,item!).length>0,
         expired:t.status==='quoted'&&!active(t,s)};
