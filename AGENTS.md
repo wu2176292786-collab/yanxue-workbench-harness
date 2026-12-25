@@ -18,3 +18,10 @@
 
 - 使用 Node 24。另起临时 `DSH_HOME` 和端口，保留 3180、8896 的既有服务。测试使用本地模拟模型，付费调用、真实生图或线上变更另行确认。
 - 审查前运行 `node scripts/review-scope.mjs <基准>`，核对新增文件。按范围运行 `node scripts/check.mjs --changed <基准>` 或 `--only <包路径>`。提 PR 前运行 `node scripts/check.mjs --install`，按任务卡记录结果、跳过项及未验证风险。
+
+## Maintaining this file
+
+Keep this file for knowledge useful to almost every future agent session in this project.
+Do not repeat what the codebase already shows; point to the authoritative file or command instead.
+Prefer rewriting or pruning existing entries over appending new ones.
+When updating this file, preserve this bar for all agents and keep entries concise.
