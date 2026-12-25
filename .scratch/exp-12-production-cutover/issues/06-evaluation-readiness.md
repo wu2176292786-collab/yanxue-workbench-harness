@@ -88,3 +88,9 @@ node evals/experts/pilot.mjs slots "$manifest" "$digest" > "$root/slots.json"
 - `node --test evals/experts/{pilot,pilot-readiness,pilot-preflight,prepare-pilot,serve-pilot}.test.mjs` 共 22 项。包括缺证、任务失败、低分、拦截、主动暂停、未结算、重试、超限和权限差异。
 - `YX_EXP09_ROUND=1 node --test --test-name-pattern='EXP09 isolated paired round' deploy/images/harness/experts.test.mjs` 首次缺 python-docx，指定项目 Office 虚拟环境的 DSH_OFFICE_PYTHON 后通过 1/1。真实 Harness 和业务工具使用临时存储与离线模型，演练故障、重试、违规拒绝及合成账本核对。
 - `node scripts/check.mjs --changed 50dfab6` 通过 16/16，无跳过。后续复核凭证校验及汇总补充已用专项测试和 Biome 核验。未执行全仓 PR 检查，未发起 PR。
+
+### 2026-12-25 · Devin 交叉评审修订
+
+在 `task/exp-12-review`（基准 `7d4a4b8`）复现缺答记录夹带项目标识仍被接受的问题。现在 `records` 中的缺答行只填 `group` 和 `outcome=missing`，其余字段保留模板的 null 或省略。预先分配的项目、会话及授权仍放在 `slots`。如已有请求、重试、工具调用或失败凭证，须按实际结果归档，禁止标为缺答。显式标记全部缺答仍可出具缺口报告，完成对数为 0，整轮结算为 null。
+
+Node 24.15.0 下运行 `node --test evals/experts/{pilot,pilot-readiness,pilot-preflight,prepare-pilot,serve-pilot}.test.mjs` 通过 23/23。新增回归覆盖工作表的 `report` 和旧数组的 `compare`，分别验证绑定、调用、否决项、重试及结算证据冲突。仅本地合成测试，未复查线上钱包、模型和网关，未产生真实评测覆盖。实际开测仍依赖 T05、现场预检和含重试的串行预算控制。

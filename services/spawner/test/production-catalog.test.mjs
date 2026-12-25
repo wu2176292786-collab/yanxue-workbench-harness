@@ -41,7 +41,8 @@ test('production drops only verified legacy overrides, scopes downloads and fail
     name:'dsh-study-'+n, version:['0.4.10','0.1.2','0.3.6'][i],
     sha256:createHash('sha256').update(n).digest('hex'),
   }))
-  const config=loadConfig({...base,YX_INSTANCE_PRODUCTION_PLUGINS:JSON.stringify(pins)})
+  const reader=key()
+  const config=loadConfig({...base,YX_INSTANCE_CATALOG_TOKEN:reader,YX_INSTANCE_PRODUCTION_PLUGINS:JSON.stringify(pins)})
   const ids=pins.map((p,i)=>'pp_'+String(i).padStart(16,'0'))
   const paths=ids.map(id=>'/internal/plugins/'+id+'.tgz')
   const plugins=pins.map(({name,version},i)=>({name,version,url:config.platform.internalBaseUrl+paths[i]}))
@@ -65,6 +66,19 @@ test('production drops only verified legacy overrides, scopes downloads and fail
   assert.equal((await get(paths[0])).status,404)
   assert.equal(await (await get(paths[2])).text(),'photo-deck')
   assert.equal(await (await get(paths[0],common)).text(),'material-design')
+  const catalog=await (await get(undefined,reader)).json()
+  assert.deepEqual(catalog,copy)
+  const path=new URL(catalog.plugins[0].url).pathname
+  const download=await get(path,reader)
+  assert.equal(download.status,200)
+  assert.equal(await download.text(),'material-design')
+  for (const credential of [reader,token])
+    assert.equal((await get(paths[2],credential,'POST')).status,404)
+  // Unpublishing must revoke the reader's access even while the file and row remain.
+  source.plugins=plugins.slice(1)
+  assert.equal((await get(path,reader)).status,404)
+  assert.equal(await (await get(path,common)).text(),'material-design')
+  source.plugins=plugins
   source.disabledPlugins.push('dsh-study-planning')
   assert.equal((await get()).status,503)
   source.disabledPlugins.pop()
