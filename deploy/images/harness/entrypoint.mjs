@@ -517,7 +517,13 @@ const tenantToken = (process.env.YX_TENANT_TOKEN ?? '').trim()
   }
   let existing = ''
   try { existing = readFileSync(target, 'utf8').trim() } catch { /* 没有旧文件 */ }
-  if (existing && expiryOf(existing) > expiryOf(tenantToken)) {
+  const keepRenewal = existing && expiryOf(existing) > expiryOf(tenantToken)
+  if (process.env.YX_EXPERT_PROFILE === 'study-experts') {
+    // Probe the credential plugins will actually read, including an online renewal.
+    const { checkPilotService } = await import('./plugin-controls.mjs')
+    await checkPilotService({ ...process.env, YX_TENANT_TOKEN: keepRenewal ? existing : tenantToken })
+  }
+  if (keepRenewal) {
     console.error('[entrypoint] 数据卷里的租户凭据比容器首签更新（在线续签的结果）：保留卷内凭据，不回滚')
   } else {
     writeReadOnlyFile(target, tenantToken)

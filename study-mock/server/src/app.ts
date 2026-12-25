@@ -123,6 +123,8 @@ export interface AppDeps {
   workspaceStore?: WorkspaceStore;
   /** Study Planning Studio documents; routes return 503 when absent. */
   planningStore?: PlanningStore;
+  /** 独立推进策划草稿时钟，凭据和浏览器签名仍按实际时间验证。 */
+  planningNow?: () => number;
   /** 地图查询（路线/车程）；默认从进程环境装配，测试可注入 mock。 */
   mapClient?: MapClient;
   /** 企业业务上下文中心（供应商库、参考库、企业档案）；不提供时 /api/context/* 返回 503。 */
@@ -1208,6 +1210,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     startWorker: deps.learningWorker ?? (process.env.NODE_ENV !== 'test' && process.env.YX_LEARNING_WORKER !== 'off'),
   });
   registerPlanningRoutes(app, {
+    now: deps.planningNow,
     draftMembers: async id => {
       const store = deps.workspaceStore;
       return store && (await store.getWorkspace(id))?.kind === 'team' ? store.listMembers(id) : [];

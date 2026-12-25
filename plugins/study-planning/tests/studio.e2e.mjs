@@ -6,7 +6,7 @@ import { createServer as secureServer } from 'node:https'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
 import { InstanceProxy } from '../../../services/spawner/src/proxy/instance-proxy.ts'
@@ -39,7 +39,8 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
   const { MemoryAuthStore } = await import('../../../study-mock/server/src/auth/store.ts')
   const { LogSmsSender } = await import('../../../study-mock/server/src/auth/sms.ts')
   const store = new JsonlPlanningStore(join(dir, 'planning.jsonl'))
-  const app = buildApp({ projectStore: new JsonlProjectStore(join(dir, 'projects.jsonl')), planningStore: store,
+  let offset = 0
+  const app = buildApp({ planningNow: () => Date.now() + offset, projectStore: new JsonlProjectStore(join(dir, 'projects.jsonl')), planningStore: store,
     contextStore: new JsonlContextStore(join(dir, 'context.jsonl')),
     storage: new LocalStorageDriver(), authStore: new MemoryAuthStore(), smsSender: new LogSmsSender(),
     drivers: { storage: 'local', authStore: 'memory' } })
@@ -79,12 +80,19 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
   const agent = (projectId, expectedRevision, requirements) => tools.get('study_planning_update').execute(
     { projectId, expectedRevision, requirements }, { callId: String(expectedRevision) })
   const bundle = await build({ bundle: true, write: false, jsx: 'automatic', platform: 'browser',
+    alias: { react: resolve('node_modules/react'), 'react-dom': resolve('node_modules/react-dom') },
     stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
       import { createRoot } from 'react-dom/client'
       import { PlanningStudio } from './src/client/Studio.tsx'
       import { STUDIO_CSS } from './src/client/styles.ts'
       document.head.appendChild(document.createElement('style')).textContent = STUDIO_CSS
-      createRoot(document.getElementById('app')).render(<PlanningStudio askAgent={() => 'failed'}/>)
+      import { WorkspacePage } from '../study-material-design/src/client/workspace/WorkspacePage.tsx'
+      import { apply } from './src/client/index.tsx'
+      const home = location.hash === '#home'
+      if (home) apply({effect:f=>f(), sidebarRightTabs:{register(){}}, slots:{inject(){}}})
+      createRoot(document.getElementById('app')).render(home
+        ? <WorkspacePage useSessionList={f=>f({ids:[],byId:{}})} />
+        : <PlanningStudio askAgent={() => 'failed'}/>)
     ` } })
   const listen = async server => {
     servers.push(server)
@@ -239,9 +247,51 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
   assert.equal(await device.getByLabel('学习目标').count(), 0)
   assert.equal(await device.getByText(/识别三种候鸟|继续处理/).count(), 0)
   await device.getByText('湿地观鸟课', { exact: true }).waitFor()
+  // Only the business clock advances. Browser proof and tenant credentials stay on wall time.
+  offset = 6.5 * 86400000
+  const checkReminders = async (target, expected) => {
+    const response = target.waitForResponse(r => r.url().endsWith('/workspace/draft-reminders'))
+    await target.goto(origin + '/#home')
+    const res = await response
+    assert.equal(res.status(), 200)
+    const channels = await res.json()
+    for (const rows of [channels.todos, channels.messages]) {
+      assert.equal(rows.length, expected)
+      if (expected) assert.equal(rows[0].projectId, second)
+    }
+    if (expected) {
+      const todo = target.locator('section[aria-labelledby="ws-todo-title"] button').filter({ hasText: /课程草稿.*城市水系/ })
+      await todo.waitFor()
+      assert.equal(await todo.count(), 1)
+      await target.getByRole('button', { name: '站内消息' }).click()
+      const message = target.getByRole('dialog').getByRole('button', { name: /城市水系/ })
+      await message.waitFor()
+      assert.equal(await message.count(), 1)
+      await message.click()
+      await target.getByRole('dialog').getByText('查看差异').click()
+      await target.getByRole('dialog').getByText(/识别三种候鸟/).first().waitFor()
+    }
+    return channels
+  }
+  const openHome = async () => {
+    const target = await browser.newPage({ ignoreHTTPSErrors: true })
+    target.setDefaultTimeout(6000)
+    await target.route('**/*', route => new URL(route.request().url()).origin === origin
+      ? route.continue() : route.abort())
+    return target
+  }
+  const home = await openHome()
+  const reminders = await checkReminders(home, 1)
+  const otherHome = await openHome()
+  assert.deepEqual(await checkReminders(otherHome, 1), reminders)
+  await otherHome.close()
   await page.getByText('放弃草稿').click()
   await page.getByText('继续处理').waitFor({ state: 'detached' })
   await device.close()
+  await home.goto('about:blank')
+  await checkReminders(home, 0)
+  await home.close()
+  offset = 0
   assert.equal((await store.get(second)).itinerary[0].objective, null)
 
   const snap = await tools.get('study_planning_get').execute({ projectId: second }, { agent: expert })
@@ -288,6 +338,73 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
   // 不点重试、不刷新页面：等轮询（5 秒一拍）自己把数据读回来。
   await page.waitForFunction(() => document.querySelector('#sp-req-school')?.value === '实验小学', null, { timeout: 12000 })
   assert.equal(await page.getByText('策划工作台暂时打不开', { exact: true }).count(), 0)
+
+  // Two independent copies, with the same teacher-confirmed fields and reason.
+  const copies = [await create('课程对照 C'), await create('课程对照 D')]
+  await page.reload()
+  for (const projectId of copies) {
+    const path = '/study/api/projects/' + projectId + '/planning'
+    const result = await page.evaluate(async path => {
+      const send = async (url, method, body) => {
+        const response = await fetch(url, { method, headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body) })
+        if (!response.ok) throw Error(await response.text())
+        return response.json()
+      }
+      const group = { day: 1, kind: 'course', location: '候鸟馆', groupEvidence: '排班表', groupSize: 60 }
+      const venue = { name: '候鸟馆', category: 'base', availability: 'confirmed', venueDate: '2027-04-12',
+        venueValidUntil: '2099-12-31', evidenceRef: '分时预约' }
+      await send(path, 'PATCH', { expectedRevision: 0, requirements: { startDate: venue.venueDate },
+        itinerary: { upsert: [
+          { ...group, groupId: '甲', startAt: '09:00', endAt: '10:00', title: '甲班', objective: '教师确认目标' },
+          { ...group, groupId: '乙', startAt: '10:00', endAt: '10:30', title: '乙班' },
+        ] },
+        resources: { upsert: [{ ...venue, capacity: '160' },
+          { ...venue, venueStart: '09:30', venueEnd: '10:00', capacity: '80' }] },
+      })
+      return send(path + '/ahead', 'POST', { expectedRevision: 1, through: 'curriculum' })
+    }, path)
+    const read = () => page.evaluate(async url => (await fetch(url)).json(), path)
+    const before = await read()
+    assert.equal(result.revision, before.revision)
+    const { itemId } = before.itinerary[0]
+    await assert.rejects(tools.get('study_planning_update').execute({
+      projectId, expectedRevision: before.revision, courseReason: '等候观测窗口',
+      itinerary: { upsert: [{ itemId, startAt: '09:30', objective: '替代观察目标' },
+        { itemId: before.itinerary[1].itemId, startAt: '09:30' }] },
+    }, { agent: projectId === copies[1] ? expert : {} }), /确认|未保存|采纳/)
+    await page.getByLabel('切换项目').selectOption(projectId)
+    await page.locator('.sp-stages button').nth(1).click()
+    const card = page.locator('article').filter({ hasText: '课程修改对比' })
+    await card.waitFor()
+    const text = await card.innerText()
+    assert.doesNotMatch(text, /专家建议/)
+    assert.match(text, /原内容\s*09:00[\s\S]*09:30/)
+    assert.match(text, /原内容\s*教师确认目标[\s\S]*替代观察目标/)
+    assert.match(text, /修改理由\s*等候观测窗口/)
+    const after = await read()
+    assert.equal(after.revision, before.revision)
+    assert.deepEqual(after.itinerary, before.itinerary)
+    // Only select the second class. The first class must still count against the venue limit.
+    const clash = card.getByRole('checkbox', { name: /乙班.*开始时间/ })
+    await clash.check()
+    await card.getByText('试算所选').click()
+    await card.getByText(/试算未通过.*09:30–10:00.*120 人.*80 人.*40 人/).waitFor()
+    assert.equal((await read()).revision, before.revision)
+    await clash.uncheck()
+    await card.getByRole('checkbox', { name: /甲班.*开始时间/ }).check()
+    await card.getByText('试算所选').click()
+    await card.getByText(/整表试算通过/).waitFor()
+    const applied = page.waitForResponse(r => r.url().endsWith('/suggestions') && r.request().method() === 'POST')
+    await card.getByText('采纳所选（1）').click()
+    assert.equal((await applied).status(), 200)
+    await page.getByText(/已采纳，课程草稿已更新/).waitFor()
+    const saved = await read()
+    assert.equal(saved.revision, before.revision + 1)
+    assert.equal(saved.itinerary[0].startAt, '09:30')
+    assert.equal(saved.itinerary[0].objective, '教师确认目标')
+    assert.deepEqual(saved.itinerary[1], before.itinerary[1])
+  }
 
   assert.deepEqual(stale, [])
   assert.deepEqual(errors, [])

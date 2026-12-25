@@ -167,7 +167,9 @@ export function startBackground(worker: Worker, warn: () => void, interval = 600
 
 export function installBackground(ctx: Context, api: StudyApi) {
   const { YX_PLATFORM_CONFIG_URL: url, YX_PLATFORM_CONFIG_TOKEN: token } = process.env
-  if (process.env.NODE_ENV !== 'production' || process.env.YX_STUDIO_BACKGROUND !== 'on' || !url || !token)
+  // The worker runs outside the foreground tool guard. Pilot tasks are text only.
+  if (process.env.YX_EXPERT_PROFILE === 'study-experts' ||
+      process.env.NODE_ENV !== 'production' || process.env.YX_STUDIO_BACKGROUND !== 'on' || !url || !token)
     return { status: async () => ({ enabled: false }) }
   const price = instancePrices(url, token)
   let lastSuccess = 0

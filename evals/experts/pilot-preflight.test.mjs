@@ -77,7 +77,14 @@ test('EXP-09 本地预检：签名提醒、独立副本、教师改章保护和�
   await call('GET', '/api/workspace/draft-reminders')
   const { pairedProjects, bindRuns } = await import('./paired-projects.mjs')
   const pairs = await pairedProjects(call, projectStore)
-  assert.equal(pairs.rows.filter((r) => r.state.blocked).length, 10)
+  const failed = pairs.rows.filter(r => r.id === 'material-designer-04')
+  assert.equal(failed.length, 2)
+  assert.notEqual(failed[0].authorizationRef, failed[1].authorizationRef)
+  for (const row of failed) {
+    assert.equal(row.state.blocked, undefined)
+    assert.deepEqual(row.state.progress, { batchSize: 1, claimed: true, state: 'failed', archived: false })
+  }
+  assert.equal(pairs.rows.filter((r) => r.state.blocked).length, 8)
   assert.throws(
     () => bindRuns(pairs.rows, new Map(pairs.rows.map((r) => [r.run, r.run])), Date.now() + 60000),
     /尚未通过业务回读/
@@ -127,6 +134,9 @@ test('EXP-09 本地预检：签名提醒、独立副本、教师改章保护和�
   await app.close()
   app = start()
   await pairs.verify()
+  assert.deepEqual(await call('GET', '/api/studio/background/pending', undefined, 200, false),
+    { active: false, jobs: [] })
+  await call('GET', '/api/projects/p_00000000000000000000/planning', undefined, 404, false)
   const [a1, b1] = pairs.rows.filter((row) => row.id === 'course-designer')
   const path = '/api/projects/' + a1.projectId + '/planning'
   const other = '/api/projects/' + b1.projectId + '/planning'

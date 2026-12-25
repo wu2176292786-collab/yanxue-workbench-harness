@@ -9,7 +9,7 @@ export { createCatalog }
 
 interface Message { content?: readonly { type: string; text?: string }[]; id: string; role: string; source: { kind: string; rpcId?: string; studyExpertProjectId?: string | null } }
 interface Request { signal: AbortSignal; sessionId: string; messages: readonly Message[]; tools?: readonly {name: string}[] }
-interface Session { id: string }
+interface Session { id: string; deriveMessages(): readonly Message[] }
 interface Agent { session: Session }
 interface Step { agent: Agent; signal: AbortSignal; messages: readonly Message[] }
 const toolKinds = ['read','write','generate'] as const
@@ -61,6 +61,7 @@ interface Host {
   events: {dispatch(type: 'bail', args: string[]): unknown[]}
   tools: {guard(check: (exec: {agent?: Agent; name: string; arguments: unknown}) => string | undefined): void}
   bail(name: 'study-experts/bound-project', input: {sessionId: string}): string | undefined
+  bail(name: 'study-experts/attachment-access', input: { sessionId: string; projectId: string; signal: AbortSignal }): Promise<boolean> | undefined
   bail(name: 'study-experts/authorize-tool', input: Authorization): unknown
   on(name: 'study-experts/draft-task', callback: (input: {agent: Agent; name: string; args: unknown}) => string | undefined): void
   on(name: 'study-experts/active-role', callback: (input: {agent: Agent}) => string | undefined): void
@@ -91,7 +92,7 @@ function projectHistory(messages: readonly Message[], current: BindingState['cur
       visible = !moved && scope(source.rpcId) === active &&
         (source.studyExpertProjectId ?? null) === (current?.projectId ?? null)
       // Keep only authored text outside the live project and role. Never edit the log.
-      if (visible && (current?.projectId || message.id === current?.id)) return [message]
+      if (visible && (current?.projectId || (!active && message.id === current?.id))) return [message]
       const content = message.content?.filter(block => block.type === 'text')
         .map(({text}) => ({type:'text', text}))
       return content?.length ? [{...message, content}] : []
@@ -145,6 +146,9 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
   // Read the same admitted message for both model dispatch and execution. A driver
   // may reuse a signal across turns, so only use it to locate the owning session.
   const sessions = new WeakMap<AbortSignal, Session>()
+  const verifiedFiles = new WeakMap<AbortSignal, string>()
+  const hasFiles = (messages: readonly Message[]) => messages.some(m =>
+    m.source.kind === 'user' && m.content?.some(block => block.type !== 'text'))
   const offered = new WeakMap<Session, Set<string>>()
   ctx.on('agent/pre-step', async ({agent, messages, signal}, next) => {
     const decision = await next()
@@ -154,6 +158,19 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
     }
     offered.delete(agent.session)
     sessions.set(signal, agent.session)
+    verifiedFiles.delete(signal)
+    // The incoming turn has not been appended to the session yet.
+    const state = tasks.stateOf(agent.session)
+    const projectId = input?.source.kind === 'retry' ? state.failed?.projectId :
+      input ? input.source.studyExpertProjectId : state.current?.projectId
+    if (!pilot && projectId && (hasFiles(messages) || hasFiles(agent.session.deriveMessages()))) {
+      try {
+        const allowed = await ctx.bail('study-experts/attachment-access', {
+          sessionId: agent.session.id, projectId, signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]),
+        })
+        if (allowed === true) verifiedFiles.set(signal, projectId)
+      } catch { /* Fail closed, without exposing project errors to the model. */ }
+    }
     return decision
   })
   function currentTask(session: Session) {
@@ -226,7 +243,9 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
         (m.source.kind === 'user' && m.id !== state.current?.id && m.content?.some(b => b.type !== 'text')))) return
     const moved = projectHasChanged(sessionId, state.current?.projectId)
     const role = pilot && session.id === sessionId && pilotRole(session)
-    const history = projectHistory(messages, state.current, moved || (!!pilot && !role))
+    const inaccessible = hasFiles(messages) && !!state.current?.projectId &&
+      verifiedFiles.get(signal) !== state.current.projectId
+    const history = projectHistory(messages, state.current, moved || inaccessible || (!!pilot && !role))
     const task = currentTask(session)
     if (pilot) {
       requestTools = role ? requestTools.filter(tool => pilotKind(role, tool.name)) : []

@@ -85,7 +85,7 @@ export interface StudioSheetItem {
   note?: string
   requestedAs?: string | null
   /** 在不在用户批准的生成批次里；claimed = 已经按这份批准发起过；valid = 批准后内容没改过。 */
-  run?: { id: string; claimed: boolean; valid: boolean; background?: {state:string; price:number; reason?:string}; inputs?: { model: string; useHero: boolean; heroAssetId: string | null } } | null
+  run?: { id: string; claimed: boolean; valid: boolean; background?: {state:string; count?:number; price:number; reason?:string}; inputs?: { model: string; useHero: boolean; heroAssetId: string | null } } | null
   acceptance?: { by: 'user'; at: number; acceptedWarnings: boolean } | null
   /** 归档的那张图的自检结果。 */
   check?: { level: 'ok' | 'warn' | 'unknown'; pixels: { width: number; height: number } | null; items: { key: string; level: 'ok' | 'warn' | 'unknown'; text: string }[] } | null

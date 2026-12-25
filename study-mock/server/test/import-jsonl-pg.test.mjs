@@ -941,6 +941,65 @@ describe('课程副本导入两次后保留原回执、部分采纳与私有草�
   assert.deepEqual(await store.drafts.get(key,proposal.taskId),{...proposal,version:'current',changes:proposal.changes.slice(1)})
   assert.deepEqual(await store.drafts.get(key,'expired'),{taskId:'expired',closed:true})
   assert.deepEqual(await store.drafts.list({...key,owner:'tenant:t_beta'}),[])
+  // Reopen the imported project through the actual HTTP authorization layer.
+  const secret = () => createHash('sha256').update(randomUUID()).digest('hex')
+  const options = { NODE_ENV: 'test', YX_DATA_DIR: dir, TENANT_AUTH_MODE: 'optional',
+    TENANT_TOKEN_SECRET: secret(), YX_BROWSER_PROOF_KEY: secret(), YX_LOCAL_TRUST_BROWSER: '0',
+    AUTH_REQUIRED: 'true', DATABASE_URL: '' }
+  for (const [key, value] of Object.entries(options)) {
+    const original = process.env[key]
+    t.after(() => {
+      if (original === undefined) delete process.env[key]
+      else process.env[key] = original
+    })
+    process.env[key] = value
+  }
+  const { signTenantToken } = await import('../../../services/spawner/src/tenant-token.ts')
+  const { signBrowser } = await import('../../../services/spawner/src/proxy/browser-proof.ts')
+  const { buildApp } = await import('../src/app.ts')
+  const { PostgresProjectStore } = await import('../src/projects/store.ts')
+  const { MemoryAuthStore } = await import('../src/auth/store.ts')
+  const { LocalStorageDriver } = await import('../src/storage/index.ts')
+  const { LogSmsSender } = await import('../src/auth/sms.ts')
+  const authStore = new MemoryAuthStore()
+  const member = TRUSTED_USERS.find(u => u.id === 'u_imp_member')
+  const memberToken = secret()
+  await authStore.createUser(member)
+  await authStore.createSession({ token: memberToken, userId: member.id, expiresAt: now + 60000 })
+  const app = buildApp({ projectStore: new PostgresProjectStore(pool), planningStore: new PostgresPlanningStore(pool),
+    storage: new LocalStorageDriver(), authStore, smsSender: new LogSmsSender(), learningWorker: false,
+    drivers: { storage: 'local', authStore: 'memory' } })
+  const request = async (tenantId, suffix = '') => {
+    const url = '/api/projects/' + projectId + '/planning/course-drafts' + suffix
+    const instanceId = 'inst_fixture'
+    const token = tenantId ? signTenantToken({ tenantId, instanceId, config: {
+      tenantTokenSecret: process.env.TENANT_TOKEN_SECRET, tenantTokenTtlSeconds: 600,
+      tenantTokenIssuer: 'yanxue-spawner', tenantTokenAudience: 'yanxue-study-backend' } }).token : memberToken
+    const headers = { authorization: 'Bearer ' + token }
+    if (tenantId) headers['x-yx-browser-proof'] = signBrowser(process.env.YX_BROWSER_PROOF_KEY,
+      tenantId, instanceId, 'GET', url, '', Buffer.alloc(0))
+    return app.inject({ method: 'GET', url, headers })
+  }
+  try {
+    const own = await request('t_alpha')
+    assert.equal(own.statusCode, 200, own.body)
+    assert.deepEqual(own.json().drafts, [draft])
+    const suggestions = await request('t_alpha', '/suggestions')
+    assert.equal(suggestions.statusCode, 200, suggestions.body)
+    const pending = suggestions.json().suggestions
+    assert.equal(pending.length, 1)
+    // This historical fixture has no itinerary. Retain the evidence and never offer to apply it.
+    assert.deepEqual(pending[0].changes.map(c => [c.id, c.unavailable, c.conflict]), [['two', true, true]])
+    for (const actor of [null, 't_beta']) {
+      for (const suffix of ['', '/suggestions', '/shared/course-1']) {
+        const denied = await request(actor, suffix)
+        assert.equal(denied.statusCode, 404, denied.body)
+        assert.doesNotMatch(denied.body, /观鸟|观察|course-1|course-2/)
+      }
+    }
+  } finally {
+    await app.close()
+  }
   writeFileSync(side,JSON.stringify([{...key,projectId:'orphan',draft}]))
   await assert.rejects(run(), /草稿/)
 })

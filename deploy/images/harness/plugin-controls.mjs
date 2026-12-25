@@ -31,7 +31,10 @@ export function applyBuiltinPluginControls(profilePackage, catalog) {
 export function assertExpertCatalog(profile, catalog, env = process.env) {
   const required = ['experts', 'material-design', 'planning', 'execution-canvas', 'manual'].map(n => 'dsh-study-' + n)
   const bundles = profile.dsh?.profile?.bundles ?? []
-  if (!bundles.includes('dsh-study-experts')) return
+  if (!bundles.includes('dsh-study-experts')) {
+    if (env.YX_EXPERT_PROFILE === 'study-experts') throw new Error('试点镜像未加载专家插件')
+    return
+  }
   if (!catalog || !Array.isArray(catalog.plugins)) throw new Error('无法验证试点插件目录')
   for (const name of required) {
     if (!profile.dependencies?.[name] || !bundles.includes(name) || catalog.disabledPlugins?.includes(name))
@@ -41,4 +44,24 @@ export function assertExpertCatalog(profile, catalog, env = process.env) {
   }
   if (env.YX_EXPERT_PROFILE !== 'study-experts' || env.YX_STUDY_API_BASE !== 'http://study-pilot:8896' ||
       !env.YX_TENANT_TOKEN?.trim()) throw new Error('试点镜像必须使用隔离服务和独立租户凭据')
+}
+
+// This read requires tenant authentication but neither lists projects nor starts a job.
+export async function checkPilotService(env = process.env) {
+  if (env.YX_EXPERT_PROFILE !== 'study-experts') return
+  const base = 'http://study-pilot:8896'
+  if (env.YX_STUDY_API_BASE !== base || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(env.YX_TENANT_TOKEN?.trim() ?? ''))
+    throw new Error('隔离项目服务配置不完整')
+  try {
+    const response = await fetch(base + '/api/studio/background/pending', {
+      headers: { authorization: 'Bearer ' + env.YX_TENANT_TOKEN.trim(), 'x-yx-actor': 'agent' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(3000),
+    })
+    if (response.status === 200) {
+      const status = await response.json()
+      if (status.active === false && Array.isArray(status.jobs) && !status.jobs.length) return
+    }
+  } catch { /* never log credentials, response bodies or underlying transport errors */ }
+  throw new Error('隔离项目服务不可用、鉴权失败或存在后台任务，停止试点启动')
 }

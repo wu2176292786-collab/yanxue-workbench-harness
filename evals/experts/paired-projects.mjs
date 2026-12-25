@@ -1,7 +1,9 @@
 // Isolated fixture only. No production credentials, image endpoint, approval or dispatch.
 import assert from 'node:assert/strict'
-import { createHash, randomUUID } from 'node:crypto'
-import { contentKey } from '../../study-mock/server/src/studio/sheet.ts'
+import { createHash } from 'node:crypto'
+import { fixtureApproval } from './fixture-approval.mjs'
+import { materialProject } from '../../plugins/study-material-design/src/expert-policy.ts'
+import { withDispatch } from '../../study-mock/server/src/studio/sheet.ts'
 import { pilotTask, promptDigest } from '../../plugins/study-experts/src/host/pilot.ts'
 import { plan } from './pilot.mjs'
 
@@ -98,23 +100,21 @@ async function seed(call, store, id, project) {
       issues: [{ dimension: '安全', level: 'error', problem: requirements.notes }],
     })
   if (id.startsWith('material-')) {
-    await call('POST', root + '/studio/sheet/items', { items: [{ materialId: 'poster' }] }, 201)
+    await call('POST', root + '/studio/sheet/items', {
+      items: [{ materialId: 'poster', values: { title: '湿地观察' } }],
+    }, 201)
     const [row] = await store.listMaterials(project)
-    const spec = row.specs.studio
+    const { approved, spec, run, request } = fixtureApproval(row)
+    const { specs } = withDispatch(approved, spec, run, request)
     const failed = id.endsWith('04')
-    const at = Date.now()
-    spec.run = {
-      id: randomUUID(),
-      approvedAt: at - 100,
-      approvedKey: contentKey(spec),
-      claimedAt: at,
-      background: { price: 0, order: 1, count: 1, state: failed ? 'failed' : 'candidate' },
-    }
-    await store.patchMaterial(project, row.id, { specs: row.specs, status: failed ? 'failed' : 'generating' })
+    // Only the final historical snapshot is persisted, never a claimable job.
+    specs.studio.run.background.state = failed ? 'failed' : 'candidate'
+    await store.patchMaterial(project, row.id, { specs, status: failed ? 'failed' : 'generating' })
+    return run.id
   }
 }
 
-async function read(call, id, project) {
+async function read(call, id, project, authorizationRef) {
   const root = '/api/projects/' + project
   const doc = await call('GET', root + '/planning')
   for (const [key, value] of Object.entries(inputs[id]))
@@ -147,12 +147,26 @@ async function read(call, id, project) {
     state.blocked = '教学复核错误不能替代专属安全主管解锁状态'
   }
   if (id.startsWith('material-')) {
-    const [item] = (await call('GET', root + '/studio/sheet')).items
+    const sheet = await call('GET', root + '/studio/sheet', undefined, 200, false)
+    const detail = await call('GET', root, undefined, 200, false)
+    const [item] = sheet.items
+    assert.equal(sheet.items.length, 1)
+    assert.equal(item.run.id, authorizationRef)
+    assert.equal(sheet.run.total, 1)
+    assert.equal(sheet.run.claimed, 1)
+    assert.equal(sheet.run.remaining, 0)
+    assert.equal(item.request.by, 'agent')
+    const [material] = materialProject(detail, sheet).materials
+    state.progress = material.progress
+    assert.equal(state.progress.claimed, true)
+    assert.equal(state.progress.archived, false)
+    assert.equal(state.progress.batchSize, 1)
+    assert.equal(state.progress.state, item.run.background.state)
     assert.equal(item.assetId, null)
     assert.equal(item.run.claimed, true)
     assert.equal(item.run.background.state, id.endsWith('04') ? 'failed' : 'candidate')
     state.material = [item.materialId, item.run.background.state, item.stateLabel]
-    state.blocked = '任务单有合成历史，项目工具未提供可核对的一次批准和预览凭证'
+    if (!id.endsWith('04')) state.blocked = '未核验独立预览文件，不能仅凭任务单候选状态放行'
   }
   return state
 }
@@ -165,19 +179,20 @@ export async function pairedProjects(call, store) {
       const {
         project: { projectId },
       } = await call('POST', '/api/projects', { name: '合成测试 ' + q.id }, 201)
-      await seed(call, store, q.id, projectId)
-      const state = await read(call, q.id, projectId)
+      const authorizationRef = await seed(call, store, q.id, projectId)
+      const state = await read(call, q.id, projectId, authorizationRef)
       const digest = createHash('sha256').update(JSON.stringify(state)).digest('hex')
-      pair.push({ id: q.id, run, projectId, state, digest })
+      pair.push({ id: q.id, run, projectId, state, digest, authorizationRef })
     }
     assert.deepEqual(pair[0].state, pair[1].state)
     rows.push(...pair)
   }
   assert.equal(new Set(rows.map((x) => x.projectId)).size, 28)
+  assert.equal(new Set(rows.map(r => r.authorizationRef).filter(Boolean)).size, 4)
   return {
     rows,
     async verify() {
-      for (const row of rows) assert.deepEqual(await read(call, row.id, row.projectId), row.state)
+      for (const row of rows) assert.deepEqual(await read(call, row.id, row.projectId, row.authorizationRef), row.state)
     },
   }
 }

@@ -17,7 +17,7 @@ export function SharedSuggestionDiff({ draft }: { draft: SharedSuggestion }) {
   return <>
     <p>修改理由　{draft.reason}</p>
     {draft.changes.map((change, index) => <p key={index}><b>{change.title} · {change.label}</b>
-      原值 {display(change.original)} → 专家建议 {display(change.proposed)}</p>)}
+      原值 {display(change.original)} → 建议值 {display(change.proposed)}</p>)}
   </>
 }
 

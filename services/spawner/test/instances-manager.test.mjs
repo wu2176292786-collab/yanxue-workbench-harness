@@ -201,7 +201,8 @@ describeDb("instance lifecycle (fake runtime)", () => {
     const other = await makeUser("canaryTest02");
     const base = "http://study-pilot:8896";
     const secret = "x".repeat(48);
-    const overrides = { ...pin(target), YX_INSTANCE_CANARY_STUDY_API_BASE: base, YX_INSTANCE_CANARY_TENANT_SECRET: secret };
+    const overrides = { ...pin(target), YX_STUDIO_BACKGROUND: "on", YX_PLATFORM_CONFIG_TOKEN: "p".repeat(48),
+      YX_INSTANCE_CANARY_STUDY_API_BASE: base, YX_INSTANCE_CANARY_TENANT_SECRET: secret };
     const { manager, runtime, keys, config } = await makeManager(overrides);
     await manager.ensureInstance(target);
     await manager.ensureInstance(other);
@@ -209,6 +210,8 @@ describeDb("instance lifecycle (fake runtime)", () => {
     const [normal] = runtime.createsForTenant(other.tenantId);
     const scoped = { ...config.instances, tenantTokenSecret: secret };
     assert.equal(test.spec.env.YX_STUDY_API_BASE, base);
+    assert.equal(test.spec.env.YX_STUDIO_BACKGROUND, "off");
+    assert.equal(normal.spec.env.YX_STUDIO_BACKGROUND, "on");
     assert.equal(normal.spec.env.YX_STUDY_API_BASE, config.instances.studyApiBase);
     assert.equal(verifyTenantToken(test.spec.env.YX_TENANT_TOKEN, scoped).sub, target.tenantId);
     assert.equal(verifyTenantToken(normal.spec.env.YX_TENANT_TOKEN, scoped), null);

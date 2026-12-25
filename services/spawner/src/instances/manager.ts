@@ -1000,7 +1000,11 @@ export class InstanceManager {
         ...(config.pilot && { labels: { "yx.study-pilot": "1" } }),
         env: {
           ...this.buildTenantEnv(current.id, host, user.tenantId, tenantToken, key.key),
-          ...(config.pilot && { YX_STUDY_API_BASE: config.studyApiBase, YX_EXPERT_PILOT_BINDINGS: config.pilot.bindings }),
+          ...(config.pilot && {
+            YX_STUDY_API_BASE: config.studyApiBase,
+            YX_EXPERT_PILOT_BINDINGS: config.pilot.bindings,
+            YX_STUDIO_BACKGROUND: "off",
+          }),
         },
       });
 

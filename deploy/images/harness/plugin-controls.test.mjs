@@ -46,10 +46,37 @@ test('灰度镜像不能带着缺失、停用或被分发包替换的专家依�
   const pilot = {dependencies, dsh:{profile:{bundles:Object.keys(dependencies)}}}
   assert.doesNotThrow(() => assertExpertCatalog(manifest(), null))
   const env = {YX_EXPERT_PROFILE:'study-experts', YX_STUDY_API_BASE:'http://study-pilot:8896', YX_TENANT_TOKEN:'mock'}
+  assert.throws(() => assertExpertCatalog(manifest(), {plugins:[]}, env), /未加载/)
   assert.doesNotThrow(() => assertExpertCatalog(pilot, {plugins:[], models:[{}]},env))
   for (const changed of [{YX_TENANT_TOKEN:''},{YX_STUDY_API_BASE:'http://study-backend:8896'},{YX_EXPERT_PROFILE:'study-lite'}])
     assert.throws(() => assertExpertCatalog(pilot,{plugins:[]},{...env,...changed}),/隔离/)
   assert.throws(() => assertExpertCatalog(pilot,null), /目录/)
   assert.throws(() => assertExpertCatalog(pilot,{plugins:[{name:'dsh-study-planning'}]}), /替换/)
   assert.throws(() => assertExpertCatalog(pilot,{plugins:[],disabledPlugins:['dsh-study-experts']}), /停用/)
+})
+
+test('试点启动用独立凭据只查隔离服务，断连、重定向、拒绝或异常响应均停止', async (t) => {
+  const { checkPilotService } = await import('./plugin-controls.mjs')
+  const env = { YX_EXPERT_PROFILE: 'study-experts', YX_STUDY_API_BASE: 'http://study-pilot:8896', YX_TENANT_TOKEN: 'test.mock.token' }
+  let response
+  const request = t.mock.method(globalThis, 'fetch', async () => {
+    if (!response) throw Error('connection refused')
+    return response
+  })
+  await checkPilotService({ YX_EXPERT_PROFILE: 'study-lite' })
+  await assert.rejects(checkPilotService({ ...env, YX_TENANT_TOKEN: 'malformed' }), /隔离项目服务/)
+  assert.equal(request.mock.callCount(), 0)
+  for (response of [null, Response.redirect('http://study-backend:8896'), new Response(null, { status: 401 }),
+    new Response(null, { status: 503 }), Response.json({}), Response.json({ active: true, jobs: [] })]) {
+    await assert.rejects(checkPilotService(env), /隔离项目服务/)
+  }
+  response = Response.json({ active: false, jobs: [] })
+  await checkPilotService(env)
+  assert.equal(request.mock.callCount(), 7)
+  for (const { arguments: [url, options] } of request.mock.calls) {
+    assert.equal(String(url), 'http://study-pilot:8896/api/studio/background/pending')
+    assert.equal(options.redirect, 'error')
+    assert.equal(options.headers.authorization, 'Bearer test.mock.token')
+    assert.equal(options.headers['x-yx-actor'], 'agent')
+  }
 })
