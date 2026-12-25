@@ -196,6 +196,27 @@ describeDb("instance lifecycle (fake runtime)", () => {
     }
   });
 
+  test("changing pilot scope does not recreate an active ordinary container during reconciliation", async () => {
+    const target = await makeUser("pilotBusy001");
+    const { manager, runtime, keys } = await makeManager(pin(target));
+    await manager.ensureInstance(target);
+    const [live] = runtime.activeContainers();
+    const next = await restartManager(manager, runtime, keys, {
+      ...pin(target, "b"), YX_INSTANCE_CANARY_STUDY_API_BASE: "http://study-pilot:8896",
+      YX_INSTANCE_CANARY_TENANT_SECRET: "x".repeat(48),
+    });
+    await assert.rejects(next.ensureInstance(target), /试点配置/);
+    assert.equal(runtime.createsForTenant(target.tenantId).length, 1);
+    assert.equal(runtime.activeContainers()[0].id, live.id);
+  });
+
+  test("pilot rejects an ordinary image even with a healthy login page", async () => {
+    const target = await makeUser("badPilot0001");
+    const { manager } = await makeManager({ ...pin(target), YX_INSTANCE_CANARY_STUDY_API_BASE: "http://study-pilot:8896",
+      YX_INSTANCE_CANARY_TENANT_SECRET: "x".repeat(48) });
+    await assert.rejects(manager.ensureInstance(target), /工作台启动没有完成/);
+  });
+
   test("canary uses isolated project service and disjoint credentials, rollback restores the original route", async () => {
     const target = await makeUser("canaryTest01");
     const other = await makeUser("canaryTest02");
@@ -203,7 +224,7 @@ describeDb("instance lifecycle (fake runtime)", () => {
     const secret = "x".repeat(48);
     const overrides = { ...pin(target), YX_STUDIO_BACKGROUND: "on", YX_PLATFORM_CONFIG_TOKEN: "p".repeat(48),
       YX_INSTANCE_CANARY_STUDY_API_BASE: base, YX_INSTANCE_CANARY_TENANT_SECRET: secret };
-    const { manager, runtime, keys, config } = await makeManager(overrides);
+    const { manager, runtime, keys, config } = await makeManager(overrides, { expertImage: true });
     await manager.ensureInstance(target);
     await manager.ensureInstance(other);
     const [test] = runtime.createsForTenant(target.tenantId);
@@ -211,6 +232,10 @@ describeDb("instance lifecycle (fake runtime)", () => {
     const scoped = { ...config.instances, tenantTokenSecret: secret };
     assert.equal(test.spec.env.YX_STUDY_API_BASE, base);
     assert.equal(test.spec.env.YX_STUDIO_BACKGROUND, "off");
+    assert.equal(test.spec.env.YX_GATEWAY_VIRTUAL_KEY, "");
+    assert.notEqual(test.spec.env.DSH_IMAGE_GEN_OPENAI_COMPAT_KEY, test.spec.env.MINIMAX_CN_API_KEY);
+    assert.equal(test.spec.env.YX_IMAGE_GATEWAY_BASE_URL, "http://127.0.0.1:1");
+    assert.equal(normal.spec.env.DSH_IMAGE_GEN_OPENAI_COMPAT_KEY, normal.spec.env.MINIMAX_CN_API_KEY);
     assert.equal(normal.spec.env.YX_STUDIO_BACKGROUND, "on");
     assert.equal(normal.spec.env.YX_STUDY_API_BASE, config.instances.studyApiBase);
     assert.equal(verifyTenantToken(test.spec.env.YX_TENANT_TOKEN, scoped).sub, target.tenantId);

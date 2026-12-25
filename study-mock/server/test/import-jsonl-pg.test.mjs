@@ -917,6 +917,15 @@ describe('课程副本导入两次后保留原回执、部分采纳与私有草�
     expectedRevision:7,savedRevision:8,savedAt:lines[1].doc.updatedAt }
   lines[1].receipt = receipt
   lines[2].accepted = {version:'old',next:'current',ids:['one']}
+  // A workspace-only project lets a second editor reach the draft ACL itself.
+  const teamId = 'p_imp_editor'
+  const projectsFile = join(dir, 'projects.jsonl')
+  const projects = readFileSync(projectsFile, 'utf8').trim().split('\n').map(s => JSON.parse(s))
+  const main = projects.find(event => event.kind === 'create' && event.projectId === projectId)
+  projects.push({ ...main, projectId: teamId, materials: [],
+    record: { ...main.record, projectId: teamId, tenantId: null } })
+  writeFileSync(projectsFile, encode(projects))
+  lines.push({ kind: 'put', projectId: teamId, doc: { ...lines[0].doc, projectId: teamId, tenantId: null } })
   writeFileSync(file,encode(lines))
   const side = file+'.'+createHash('sha256').update(projectId).digest('hex')+'.drafts'
   const now = Date.now()
@@ -926,6 +935,9 @@ describe('课程副本导入两次后保留原回执、部分采纳与私有草�
     editedAt:now,expiresAt:draft.expiresAt }
   const sideRows = [draft,proposal,{taskId:'course-3',closed:true},{...proposal,taskId:'expired',version:'expired',editedAt:1,expiresAt:604800001}]
   writeFileSync(side,JSON.stringify(sideRows.map(draft=>({...key,draft}))))
+  const teamSide = file+'.'+createHash('sha256').update(teamId).digest('hex')+'.drafts'
+  writeFileSync(teamSide, JSON.stringify([draft, proposal].map(draft =>
+    ({ projectId: teamId, scope: key.scope, owner: 'user:u_imp_owner', draft: { ...draft, taskId: 'team-' + draft.taskId } }))))
   const run = () => importJsonlToPg({sourceDir:dir,databaseUrl:TEST_URL,schema,log:silence})
   await seedUsers(pool, TRUSTED_USERS)
   await run()
@@ -961,26 +973,42 @@ describe('课程副本导入两次后保留原回执、部分采纳与私有草�
   const { MemoryAuthStore } = await import('../src/auth/store.ts')
   const { LocalStorageDriver } = await import('../src/storage/index.ts')
   const { LogSmsSender } = await import('../src/auth/sms.ts')
+  const { PostgresWorkspaceStore } = await import('../src/workspaces/store.ts')
   const authStore = new MemoryAuthStore()
+  const owner = TRUSTED_USERS.find(u => u.id === 'u_imp_owner')
+  const ownerToken = secret()
+  await authStore.createUser(owner)
+  await authStore.createSession({ token: ownerToken, userId: owner.id, expiresAt: now + 60000 })
   const member = TRUSTED_USERS.find(u => u.id === 'u_imp_member')
   const memberToken = secret()
   await authStore.createUser(member)
   await authStore.createSession({ token: memberToken, userId: member.id, expiresAt: now + 60000 })
-  const app = buildApp({ projectStore: new PostgresProjectStore(pool), planningStore: new PostgresPlanningStore(pool),
+  const app = buildApp({ workspaceStore: new PostgresWorkspaceStore(pool),
+    projectStore: new PostgresProjectStore(pool), planningStore: new PostgresPlanningStore(pool),
     storage: new LocalStorageDriver(), authStore, smsSender: new LogSmsSender(), learningWorker: false,
     drivers: { storage: 'local', authStore: 'memory' } })
-  const request = async (tenantId, suffix = '') => {
-    const url = '/api/projects/' + projectId + '/planning/course-drafts' + suffix
+  const request = async (tenantId, suffix = '', id = projectId, session = memberToken) => {
+    const url = '/api/projects/' + id + '/planning/course-drafts' + suffix
     const instanceId = 'inst_fixture'
     const token = tenantId ? signTenantToken({ tenantId, instanceId, config: {
       tenantTokenSecret: process.env.TENANT_TOKEN_SECRET, tenantTokenTtlSeconds: 600,
-      tenantTokenIssuer: 'yanxue-spawner', tenantTokenAudience: 'yanxue-study-backend' } }).token : memberToken
+      tenantTokenIssuer: 'yanxue-spawner', tenantTokenAudience: 'yanxue-study-backend' } }).token : session
     const headers = { authorization: 'Bearer ' + token }
     if (tenantId) headers['x-yx-browser-proof'] = signBrowser(process.env.YX_BROWSER_PROOF_KEY,
       tenantId, instanceId, 'GET', url, '', Buffer.alloc(0))
     return app.inject({ method: 'GET', url, headers })
   }
   try {
+    for (const [suffix, field] of [['', 'drafts'], ['/suggestions', 'suggestions']]) {
+      const created = await request(null, suffix, teamId, ownerToken)
+      assert.equal(created.statusCode, 200, created.body)
+      assert.equal(created.json()[field].length, 1)
+      const editor = await request(null, suffix, teamId)
+      assert.equal(editor.statusCode, 200, editor.body)
+      assert.deepEqual(editor.json()[field], [])
+      assert.doesNotMatch(editor.body, /观鸟|观察|course-1|course-2/)
+    }
+    assert.equal((await request(null, '/shared/team-course-1', teamId)).statusCode, 404)
     const own = await request('t_alpha')
     assert.equal(own.statusCode, 200, own.body)
     assert.deepEqual(own.json().drafts, [draft])

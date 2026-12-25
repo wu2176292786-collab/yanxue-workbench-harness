@@ -1,4 +1,4 @@
-import type { ProjectDetail, StudioSheet } from './study-api.ts'
+import { backgroundStates, type ProjectDetail, type StudioSheet } from './study-api.ts'
 import type { SessionLinks } from './workspace-links.ts'
 
 interface ToolRequest {
@@ -35,11 +35,11 @@ export function materialProject({ project, materials }: ProjectDetail, sheet?: S
           (item.assetId ?? null) !== (row.assetId ?? null)) throw new Error('物料与任务单不一致，请重新核对。')
       const bg = item.run?.background
       if (!bg || !item.run) return result
-      if (!['queued', 'running', 'candidate', 'failed', 'unknown', 'stopped'].includes(bg.state) ||
+      if (!backgroundStates.includes(bg.state) ||
           !Number.isSafeInteger(bg.count) || !bg.count || bg.count < 1 || typeof item.run.claimed !== 'boolean')
         throw new Error('任务单缺少可核对的进度。')
       return { ...result, progress: {
-        batchSize: bg.count, claimed: item.run.claimed, state: bg.state, archived: Boolean(item.assetId),
+        batchSize: bg.count, claimed: item.run.claimed, state: bg.state, archived: row.status === 'done' && Boolean(item.assetId),
       } }
     }),
   }

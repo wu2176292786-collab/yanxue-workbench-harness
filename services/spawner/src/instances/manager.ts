@@ -37,6 +37,7 @@ import {
   type ContainerRuntime,
 } from "./runtime.ts";
 import {
+  httpGet,
   checkLiveness,
   checkReadyPage,
   establishApiSession,
@@ -165,6 +166,9 @@ const DSH_RUN_ENV = {
 function keySubject(instanceId: string): string {
   return `inst-${instanceId}`;
 }
+
+// A configuration change is not a container failure or permission to stop an active session.
+class PilotScopeMismatch extends Error {}
 
 function safeErrorText(error: unknown): string {
   const raw = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
@@ -383,6 +387,9 @@ export class InstanceManager {
           try {
             session = await this.rehydrate(row);
           } catch (error) {
+            if (error instanceof PilotScopeMismatch) {
+              throw new AppError("service_unavailable", { message: "试点配置与运行实例不符，请在安全窗口完成切换。" });
+            }
             this.logger(`实例 ${row.id} 会话重建失败，将重启容器：${safeErrorText(error)}`);
             await this.stopRow(row, "rehydrate_failed");
             row = await this.repo.findById(row.id);
@@ -982,8 +989,8 @@ export class InstanceManager {
       const host = current.host ?? generateHost("i", this.instances.hostDomain);
       const authority = this.publicAuthority(host);
       await this.runtime.ensureVolume(volume);
-      const key = await this.getKey(user.userId, current);
       const config = this.projectConfig(row);
+      const key = await this.getKey(user.userId, current, config.pilot ? "pilot-text" : undefined);
       const { token: tenantToken, claims } = signTenantToken({
         tenantId: user.tenantId,
         instanceId: current.id,
@@ -1004,6 +1011,9 @@ export class InstanceManager {
             YX_STUDY_API_BASE: config.studyApiBase,
             YX_EXPERT_PILOT_BINDINGS: config.pilot.bindings,
             YX_STUDIO_BACKGROUND: "off",
+            YX_GATEWAY_VIRTUAL_KEY: "",
+            DSH_IMAGE_GEN_OPENAI_COMPAT_KEY: "disabled",
+            YX_IMAGE_GATEWAY_BASE_URL: "http://127.0.0.1:1",
           }),
         },
       });
@@ -1036,6 +1046,9 @@ export class InstanceManager {
         tokenPath: LAUNCH_TOKEN_PATH,
       });
 
+      if (config.pilot) {
+        await this.checkPilot(current, session.endpoint, authority, session.pageCookie);
+      }
       current = await this.repo.updateStatus(current.id, "ready", {
         container_ip: session.endpoint.host,
         host_port: session.endpoint.port,
@@ -1133,16 +1146,17 @@ export class InstanceManager {
     return fallback;
   }
 
-  private async getKey(userId: string, row: InstanceRow): Promise<IssuedVirtualKey> {
+  private async getKey(userId: string, row: InstanceRow, scope?: "pilot-text"): Promise<IssuedVirtualKey> {
     // 实例作用域的签发主体：容器重建即轮换，密钥生命周期跟着实例走，
     // 这也让预热实例可以带着真实密钥被原地认领。
     const subject = keySubject(row.id);
     const cached = this.keysByUser.get(subject);
-    if (cached) return cached;
+    if (cached && !scope) return cached;
+    if (scope) this.keysByUser.delete(subject);
     const issued = row.gateway_key_id
-      ? await this.keys.rotate(subject, row.gateway_key_id)
-      : await this.keys.issue(subject);
-    this.keysByUser.set(subject, issued);
+      ? await this.keys.rotate(subject, row.gateway_key_id, scope)
+      : await this.keys.issue(subject, scope);
+    if (!scope) this.keysByUser.set(subject, issued);
     // 2026-12-15 之前的密钥按用户别名签发：轮换后吊销用户别名下的旧钥，
     // 避免同一用户存在两把同时有效的密钥。吊销是幂等的，不存在的别名按成功处理。
     await this.keys.revoke(userId, null).catch((error) => {
@@ -1205,6 +1219,22 @@ export class InstanceManager {
     });
   }
 
+  private async checkPilot(row: InstanceRow, endpoint: ContainerEndpoint, host: string, cookie: string): Promise<void> {
+    const info = row.container_id && await this.runtime.inspect(row.container_id);
+    if (!info || info.id !== row.container_id || !info.running || info.imageId !== this.instances.canary?.imageId ||
+        info.labels["yx.study-pilot"] !== "1" || info.labels["yx.instance-id"] !== row.id ||
+        info.labels["yx.tenant-id"] !== row.tenant_id) throw new Error("试点实例身份不匹配");
+    const response = await httpGet(endpoint, "/study-experts/catalog", { hostHeader: host, cookie, timeoutMs: 3000 });
+    const expected = ["material-designer", "resource-coordinator", "planning-designer", "course-designer",
+      "handbook-designer", "cost-estimator", "safety-reviewer"];
+    let cards: unknown;
+    try { cards = JSON.parse(response.body); } catch { /* do not log unexpected response bodies */ }
+    if (response.status !== 200 || !Array.isArray(cards) || cards.length !== expected.length ||
+        !expected.every(id => cards.some(card => card?.id === id && typeof card.version === "string" && card.version))) {
+      throw new Error("试点专家目录不可用");
+    }
+  }
+
   private async rehydrate(row: InstanceRow): Promise<RuntimeSession> {
     if (!row.container_id || !row.host) throw new Error("实例缺少容器信息");
     const info = await this.runtime.inspect(row.container_id);
@@ -1215,6 +1245,15 @@ export class InstanceManager {
     await checkLiveness(info.endpoint, authority);
     const { pageCookie } = await establishPageSession(info.endpoint, authority, token);
     await checkReadyPage(info.endpoint, authority, pageCookie);
+    if (this.projectConfig(row).pilot || info.labels["yx.study-pilot"] === "1") {
+      try {
+        if (!this.projectConfig(row).pilot) throw new Error("试点配置已撤销");
+        await this.checkPilot(row, info.endpoint, authority, pageCookie);
+      } catch {
+        this.states.delete(row.id);
+        throw new PilotScopeMismatch();
+      }
+    }
     const session: RuntimeSession = {
       instanceId: row.id,
       containerId: row.container_id,
@@ -1470,6 +1509,10 @@ export class InstanceManager {
       try {
         await this.rehydrate(row);
       } catch (error) {
+        if (error instanceof PilotScopeMismatch) {
+          this.logger(`对账：实例 ${row.id} 未通过试点检查，保留原容器，暂停连接`);
+          continue;
+        }
         this.logger(`对账：实例 ${row.id} 不可用，标记 failed（${safeErrorText(error)}）`);
         if (canTransition(row.status, "failed")) {
           await this.repo.updateStatus(row.id, "failed", { error: "Spawner 重启后无法重连容器" });

@@ -79,17 +79,26 @@ function parseSelection(sessionId: string, rpcId: string) {
   return {id:key, version}
 }
 
+function roleScope(rpcId?: string) {
+  return rpcId?.startsWith('study-expert/') ? rpcId.slice(0, rpcId.lastIndexOf('/')) : undefined
+}
+
+function hasProjectFiles(messages: readonly Message[], projectId: string, rpcId?: string) {
+  const role = roleScope(rpcId)
+  return messages.some(m => m.source.kind === 'user' && m.source.studyExpertProjectId === projectId &&
+    roleScope(m.source.rpcId) === role && m.content?.some(block => block.type !== 'text'))
+}
+
 // A checkpoint can mix roles and replace the original user messages. Remember that
 // this session used experts even after compaction, and only replay attributable turns.
 function projectHistory(messages: readonly Message[], current: BindingState['current'], moved: boolean) {
-  const scope = (rpcId?: string) => rpcId?.startsWith('study-expert/') ? rpcId.slice(0, rpcId.lastIndexOf('/')) : undefined
-  const active = scope(current?.source.rpcId)
+  const active = roleScope(current?.source.rpcId)
   let visible = false
   return messages.flatMap((message): Message[] => {
     const {role, source} = message
     if (role === 'system' || role === 'developer') return [message]
     if (source.kind === 'user') {
-      visible = !moved && scope(source.rpcId) === active &&
+      visible = !moved && roleScope(source.rpcId) === active &&
         (source.studyExpertProjectId ?? null) === (current?.projectId ?? null)
       // Keep only authored text outside the live project and role. Never edit the log.
       if (visible && (current?.projectId || (!active && message.id === current?.id))) return [message]
@@ -147,8 +156,6 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
   // may reuse a signal across turns, so only use it to locate the owning session.
   const sessions = new WeakMap<AbortSignal, Session>()
   const verifiedFiles = new WeakMap<AbortSignal, string>()
-  const hasFiles = (messages: readonly Message[]) => messages.some(m =>
-    m.source.kind === 'user' && m.content?.some(block => block.type !== 'text'))
   const offered = new WeakMap<Session, Set<string>>()
   ctx.on('agent/pre-step', async ({agent, messages, signal}, next) => {
     const decision = await next()
@@ -161,9 +168,12 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
     verifiedFiles.delete(signal)
     // The incoming turn has not been appended to the session yet.
     const state = tasks.stateOf(agent.session)
-    const projectId = input?.source.kind === 'retry' ? state.failed?.projectId :
-      input ? input.source.studyExpertProjectId : state.current?.projectId
-    if (!pilot && projectId && (hasFiles(messages) || hasFiles(agent.session.deriveMessages()))) {
+    const prior = input?.source.kind === 'retry' ? state.failed : state.current
+    const user = input?.source.kind === 'user' ? input.source : undefined
+    const projectId = user ? user.studyExpertProjectId : prior?.projectId
+    const rpcId = user ? user.rpcId : prior?.source.rpcId
+    if (!pilot && projectId && (hasProjectFiles(messages, projectId, rpcId) ||
+        hasProjectFiles(agent.session.deriveMessages(), projectId, rpcId))) {
       try {
         const allowed = await ctx.bail('study-experts/attachment-access', {
           sessionId: agent.session.id, projectId, signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]),
@@ -243,8 +253,8 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
         (m.source.kind === 'user' && m.id !== state.current?.id && m.content?.some(b => b.type !== 'text')))) return
     const moved = projectHasChanged(sessionId, state.current?.projectId)
     const role = pilot && session.id === sessionId && pilotRole(session)
-    const inaccessible = hasFiles(messages) && !!state.current?.projectId &&
-      verifiedFiles.get(signal) !== state.current.projectId
+    const inaccessible = !!state.current?.projectId && verifiedFiles.get(signal) !== state.current.projectId &&
+      hasProjectFiles(messages, state.current.projectId, state.current.source.rpcId)
     const history = projectHistory(messages, state.current, moved || inaccessible || (!!pilot && !role))
     const task = currentTask(session)
     if (pilot) {

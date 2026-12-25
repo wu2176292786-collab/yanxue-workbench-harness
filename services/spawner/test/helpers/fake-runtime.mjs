@@ -110,6 +110,7 @@ export class FakeRuntime {
   constructor(options = {}) {
     this.startupDelayMs = options.startupDelayMs ?? 0;
     this.healthy = options.healthy ?? true;
+    this.expertImage = options.expertImage ?? false;
     // 与真实 docker-runtime 对齐：实例容器创建时打上 owner 归属标签
     //（2026-12-21，PR #33 返修 P0）。
     this.owner = options.owner ?? "yx-cloud";
@@ -209,6 +210,12 @@ export class FakeRuntime {
       const isPage = cookie !== null && container.pageCookie.endsWith(`=${cookie}`);
       const isApi = cookie !== null && container.apiCookies.has(cookie);
 
+      if (url.pathname === "/study-experts/catalog" && isPage && this.expertImage) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(["cost-estimator", "planning-designer", "course-designer", "handbook-designer",
+          "resource-coordinator", "material-designer", "safety-reviewer"].map(id => ({ id, version: "1.0.0" }))));
+        return;
+      }
       if (url.pathname === "/connect") {
         if (url.searchParams.get("token") !== launchToken) {
           res.writeHead(401, { "content-type": "text/plain" });
@@ -432,7 +439,9 @@ export class FakeRuntime {
       id: container.id,
       running: container.running,
       endpoint: container.endpoint,
+      imageId: container.spec.image,
       labels: {
+        ...container.spec.labels,
         "yx.spawner.managed": "true",
         // ownerLabel 初值 undefined → 用 runtime owner（创建时的真实行为）；
         // 显式 null → 无 owner 标签（升级前的 legacy 容器）。

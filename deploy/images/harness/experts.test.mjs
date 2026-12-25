@@ -689,7 +689,9 @@ test('旧项目附件不随手写文字进入另一项目或普通会话，原�
   let project = 'p1'
   ctx.on('study-experts/bound-project', () => project)
   let access = true
+  const checks = []
   ctx.on('study-experts/attachment-access', async ({ sessionId, projectId }) => {
+    checks.push(projectId)
     if (access === null) throw Error('服务不可用')
     return access && sessionId === 'files' && projectId === 'p1'
   })
@@ -707,8 +709,16 @@ test('旧项目附件不随手写文字进入另一项目或普通会话，原�
     await a.prompt('复核当前权限')
     assert.equal(JSON.stringify(requests.at(-1).messages).includes('private-1'), access === true)
   }
+  checks.length = 0
+  a.workbench.summon('planning-designer')
+  await a.prompt('同项目切换岗位')
+  assert.deepEqual(checks, [])
+  assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /private-1/)
   project = 'p2'
   await a.prompt('只看乙')
+  await a.prompt('继续看乙')
+  assert.deepEqual(checks, [])
+  assert.ok(requests.at(-1).messages.some(m => m.role === 'assistant'))
   a.workbench.remove('files')
   await a.prompt('普通问答')
   for (const r of requests.slice(-2)) {

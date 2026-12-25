@@ -269,9 +269,11 @@ test('普通组和专家组在试点收到同一份物料进度，不传价格�
   let role: string | undefined
   const sheet = sheetOf(runOf({ claimed: true, valid: false,
     background: { state: 'failed', count: 1, price: 50, rawUrl: 'private-url' } }))
+  const material = { id: ROW, materialId: 'banner', quantity: 2, status: 'failed', assetId: 'prior', specs: { prompt: 'private-text' } }
+  Object.assign(sheet.items[0], { assetId: 'prior' })
   const { base, hits } = await backend(t, {
     [`GET /api/projects/${PROJECT}`]: { json: { project: { projectId: PROJECT, name: '合成项目' },
-      materials: [{ id: ROW, materialId: 'banner', quantity: 2, status: 'failed', specs: { prompt: 'private-text' } }] } },
+      materials: [material] } },
     [sheetPath]: { json: sheet },
   })
   const { tools, exec } = host(t, base, {}, () => role)

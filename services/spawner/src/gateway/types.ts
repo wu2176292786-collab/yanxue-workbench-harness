@@ -25,6 +25,7 @@ export interface KeyInfo {
   tpmLimit: number | null;
   models: string[];
   blocked: boolean;
+  pilotTextOnly: boolean | null;
 }
 
 export interface GatewayErrorDetails {

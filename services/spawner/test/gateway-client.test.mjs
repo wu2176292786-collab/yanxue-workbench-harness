@@ -287,3 +287,38 @@ describe("redactKey", () => {
     assert.equal(redactKey("short"), "sk-***");
   });
 });
+
+test("pilot keys stay text-only through issue, rotation, catalog sync and failed verification", async () => {
+  const { GatewayVirtualKeyIssuer } = await import("../src/instances/key-issuer.ts");
+  const gateway = client();
+  const issuer = new GatewayVirtualKeyIssuer(gateway, () => ["catalog-image"]);
+  const allowed = gateway.config.textModels;
+  let reported = allowed;
+  requests = [];
+  routes.set("POST /key/generate", (_, res) => json(res, 200, { key: KEY_A, token: HASH_A }));
+  routes.set("GET /key/info", (_, res) => json(res, 200, { info: {
+    token: HASH_A, user_id: "pilot", key_alias: "yx-user-pilot", models: reported, metadata: { yx_exp09_text_only: true },
+  } }));
+  routes.set("POST /key/delete", (_, res) => json(res, 200, {}));
+  await issuer.issue("pilot", "pilot-text");
+  await issuer.rotate("pilot", HASH_A, "pilot-text");
+  const created = requests.filter(r => r.path === "/key/generate");
+  assert.equal(created.length, 2);
+  for (const { body } of created) {
+    assert.deepEqual(body.models, allowed);
+    assert.equal(body.metadata.yx_exp09_text_only, true);
+  }
+  const metadata = created[0].body.metadata;
+  routes.set("GET /key/list", (_, res) => json(res, 200, { keys: [
+    { token: HASH_A, models: allowed, metadata },
+    { token: "other-pilot", models: allowed, metadata: JSON.stringify(metadata) },
+    { token: HASH_A, models: allowed },
+    { token: "ordinary", models: allowed, metadata: {} },
+  ] }));
+  routes.set("POST /key/update", (_, res) => json(res, 200, {}));
+  assert.equal(await gateway.syncKeyModels([...allowed, "catalog-image"]), 1);
+  assert.deepEqual(requests.filter(r => r.path === "/key/update").map(r => r.body.key), ["ordinary"]);
+  reported = [...allowed, "catalog-image"];
+  await assert.rejects(issuer.issue("pilot", "pilot-text"), /文字/);
+  assert.equal(requests.at(-1).path, "/key/delete");
+});

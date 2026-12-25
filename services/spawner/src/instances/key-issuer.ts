@@ -26,9 +26,9 @@ export interface IssuedVirtualKey {
 }
 
 export interface VirtualKeyIssuer {
-  issue(userId: string): Promise<IssuedVirtualKey>;
+  issue(userId: string, scope?: "pilot-text"): Promise<IssuedVirtualKey>;
   /** 旧 keyId 已知但明文不可用时，签发新钥并吊销旧钥。 */
-  rotate(userId: string, oldKeyId: string | null): Promise<IssuedVirtualKey>;
+  rotate(userId: string, oldKeyId: string | null, scope?: "pilot-text"): Promise<IssuedVirtualKey>;
   revoke(userId: string, keyId: string | null): Promise<void>;
 }
 
@@ -101,20 +101,39 @@ export class GatewayVirtualKeyIssuer implements VirtualKeyIssuer {
     return `${this.client.config.aliasPrefix}${userId}`;
   }
 
-  async issue(userId: string): Promise<IssuedVirtualKey> {
-    const issued = await this.client.createUserKey({ userId, models: this.models() });
-    return { key: issued.key, keyId: issued.keyId };
+  async issue(userId: string, scope?: "pilot-text"): Promise<IssuedVirtualKey> {
+    return this.mint(userId, scope);
   }
 
-  async rotate(userId: string, oldKeyId: string | null): Promise<IssuedVirtualKey> {
+  async rotate(userId: string, oldKeyId: string | null, scope?: "pilot-text"): Promise<IssuedVirtualKey> {
+    return this.mint(userId, scope, oldKeyId);
+  }
+
+  private async mint(userId: string, scope?: "pilot-text", oldKeyId?: string | null): Promise<IssuedVirtualKey> {
+    const { textModels, imageModels } = this.client.config;
+    if (scope && (!textModels.length || textModels.some(id => !id.trim() || id.includes("*") ||
+        id === "all-team-models" || id === "all-proxy-models" || imageModels.includes(id)))) {
+      throw new Error("试点需要明确的文字模型范围");
+    }
+    const params = scope
+      ? { userId, models: textModels, metadata: { yx_exp09_text_only: true } }
+      : { userId, models: this.models() };
     const alias = this.alias(userId);
-    // rotateUserKey 先删旧钥再签新钥（LiteLLM alias 唯一）：删除失败会抛错，
-    // 上层必须让本次启动失败并重试，不能带着旧钥假装轮换成功。
-    const result = await this.client.rotateUserKey(
-      { userId, models: this.models() },
-      oldKeyId ? { keyId: oldKeyId, alias } : { alias },
-    );
-    return { key: result.issued.key, keyId: result.issued.keyId };
+    const issued = oldKeyId === undefined ? await this.client.createUserKey(params)
+      : (await this.client.rotateUserKey(params, { alias, keyId: oldKeyId ?? undefined })).issued;
+    if (scope) {
+      try {
+        const actual = await this.client.getKeyInfo({ keyId: issued.keyId });
+        if (actual.pilotTextOnly !== true || actual.blocked || actual.keyId !== issued.keyId || actual.userId !== userId || actual.alias !== alias ||
+            actual.models.length !== textModels.length || !textModels.every(id => actual.models.includes(id))) {
+          throw new Error("scope mismatch");
+        }
+      } catch {
+        await this.client.revokeUserKey({ alias });
+        throw new Error("无法核实试点密钥的文字模型范围");
+      }
+    }
+    return { key: issued.key, keyId: issued.keyId };
   }
 
   async revoke(userId: string, keyId: string | null): Promise<void> {

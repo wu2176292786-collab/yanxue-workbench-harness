@@ -47,14 +47,14 @@ export function assertExpertCatalog(profile, catalog, env = process.env) {
 }
 
 // This read requires tenant authentication but neither lists projects nor starts a job.
-export async function checkPilotService(env = process.env) {
+export async function checkPilotService(env, token = env.YX_TENANT_TOKEN?.trim()) {
   if (env.YX_EXPERT_PROFILE !== 'study-experts') return
   const base = 'http://study-pilot:8896'
-  if (env.YX_STUDY_API_BASE !== base || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(env.YX_TENANT_TOKEN?.trim() ?? ''))
+  if (env.YX_STUDY_API_BASE !== base || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token ?? ''))
     throw new Error('隔离项目服务配置不完整')
   try {
     const response = await fetch(base + '/api/studio/background/pending', {
-      headers: { authorization: 'Bearer ' + env.YX_TENANT_TOKEN.trim(), 'x-yx-actor': 'agent' },
+      headers: { authorization: 'Bearer ' + token, 'x-yx-actor': 'agent' },
       redirect: 'error',
       signal: AbortSignal.timeout(3000),
     })
