@@ -1,10 +1,12 @@
+import {memberLabel} from './member.ts'
+import {printed,type WordKey} from './pictureText.ts'
 import {useState} from 'react'
 import {useDesk} from './context.tsx'
 import {current, items, itemLabel, statuses, type DeskItem} from './items.ts'
 import type {Draft} from './useDraft.ts'
 
 export interface FactChange {
-  label:string; from:string; to:string; value:string; after:string
+  layer:WordKey|'quantity'; label:string; from:string; to:string; value:string; after:string
   conflict:boolean; confirmed:boolean
 }
 interface RecordLine {
@@ -12,7 +14,7 @@ interface RecordLine {
   action:'sync'|'keep'; changes:FactChange[]
 }
 
-export function FactReview({draft,choose}:{draft:Draft;choose(item:DeskItem):void}) {
+export function FactReview({draft,choose,openReview}:{draft:Draft;openReview(item:DeskItem):void;choose(item:DeskItem):void}) {
   const {doc,run,setIntent}=useDesk()
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
@@ -22,7 +24,9 @@ export function FactReview({draft,choose}:{draft:Draft;choose(item:DeskItem):voi
   const pending=affected.filter(i=>i.status==='locked').length
   const count=doc.effectiveFinalIds?.length ?? 0
   const records=(doc.state.factReviews ?? []) as RecordLine[]
-  const owner=['owner','admin'].includes(doc.access.role)
+  const deliveries=(doc.state.deliveries ?? []) as {itemId:string;version:number;recipient:string;createdAt:number}[]
+  const reopens=(doc.state.finalReopens ?? []) as {itemId:string;version:number;nextItemId:string}[]
+  const owner=doc.access.canWrite && ['owner','admin'].includes(doc.access.role)
   async function review(item:DeskItem,action:'keep'|'sync',manual=false) {
     setBusy(true)
     setError('')
@@ -49,34 +53,47 @@ export function FactReview({draft,choose}:{draft:Draft;choose(item:DeskItem):voi
     </div>
     {affected.map(item=>{
       const changes=doc.factChanges![item.id]!
+      const v=current(item)
+      const fixed=changes.some(c=>c.layer!=='quantity' && printed(v.design,c.layer))
+      const reopened=reopens.findLast(r=>r.itemId===item.id && r.version===v.version)
+      const copy=all.find(i=>i.id===reopened?.nextItemId)
       const manual=changes.some(c=>c.conflict)
       const disabled=busy || draft.saving
       return <article className="md-tools" key={item.id}>
-        <div><b>{itemLabel(item)} · {statuses[item.status]}</b>
+        <div><b>{itemLabel(item)} · 第 {v.version} 版 · {statuses[item.status]}</b>
           {changes.map(c=><small key={c.label}>{c.label}　{c.from || '未填'} → {c.to || '未填'}
-            {c.conflict && <b style={{color:'#954800'}}>　手改冲突「{c.value}」→「{c.after}」</b>}</small>)}
+            <br/>{c.conflict?'手改冲突':'绑定资料'} · 稿上实际值「{c.value}」→「{c.after}」</small>)}
+          {fixed && <p>文字已画入图片，无法直接同步。请换用无字底图并保存，或另行改图。</p>}
+          {deliveries.filter(r=>r.itemId===item.id && r.version===v.version).map((r,i)=>
+            <p key={i}>第 {r.version} 版于 {new Date(r.createdAt).toLocaleString('zh-CN')} 已交付。旧件无法收回，请负责人联系{r.recipient}，提醒停用并更换。</p>)}
         </div>
-        {item.status==='locked' ? <span>待复核 · 保留原终稿，暂不计入进度。修改须重开。</span>
-          : item.status==='review' ? <span>须先退回修改</span>
+        {item.status==='locked' ? <>
+          <span>已暂停交付，原终稿保留。{reopened?'已重开副本。':'请重开副本，修改后重新送审。'}</span>
+          {copy ? <button type="button" onClick={()=>choose(copy)}>查看副本 {itemLabel(copy)}</button>
+            : owner && !reopened && <button type="button" disabled={disabled} onClick={()=>openReview(item)}>查看终稿并重开</button>}
+          {!owner && !reopened && <small>请项目负责人重开副本。</small>}
+        </> : item.status==='review' ? owner ? <button type="button" disabled={disabled}
+          onClick={()=>openReview(item)}>打开审稿并退回修改</button> : <span>请项目负责人退回修改</span>
           : draft.changes[item.id] ? <span>请先保存本地修改</span>
           : !owner ? <span>请负责人复核</span>
+          : fixed ? null
           : changes.some(c=>!c.confirmed) ? <button type="button" onClick={()=>setIntent('brief')}>先核准简报</button>
           : <>
             {manual && <button type="button" disabled={disabled} onClick={()=>void review(item,'keep')}>保留手改，同步其余</button>}
-            <button type="button" disabled={disabled} className="md-primary" onClick={()=>void review(item,'sync',manual)}>
+            <button type="button" disabled={disabled} onClick={()=>void review(item,'sync',manual)}>
               {manual?'替换本件手改并同步':'确认同步'}</button>
           </>}
         <button type="button" disabled={disabled} onClick={()=>choose(item)}>查看此件</button>
       </article>
     })}
-    {error && <p role="alert">{error}</p>}
+    {error && <p tabIndex={0} role="alert">{error}</p>}
     {!!records.length && <details>
       <summary>复核记录（{records.length}）</summary>
       {records.slice().reverse().map(r=>{
         const item=all.find(i=>i.id===r.itemId)
         return <small key={r.itemId+r.nextVersion}>{item?itemLabel(item):'已移除件'} · 第 {r.version} → {r.nextVersion} 版 ·
           {r.action==='sync'?'确认同步':'保留手改，同步其余'} · {r.changes.map(c=>c.label+' '+c.from+' → '+c.to).join('、')}
-          <br/>{new Date(r.createdAt).toLocaleString('zh-CN')} · {r.authorId}</small>
+          <br/>{new Date(r.createdAt).toLocaleString('zh-CN')} · {memberLabel(r)}</small>
       })}
     </details>}
   </section>

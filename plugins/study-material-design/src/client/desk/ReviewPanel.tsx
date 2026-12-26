@@ -5,7 +5,7 @@ import { BannerPress } from './BannerPress.tsx'
 import { FinalPanel } from './FinalPanel.tsx'
 import { ProofChecks } from './ProofChecks.tsx'
 import type { Layer } from './layout.ts'
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { DeskDoc } from './api.ts'
 import { useDesk } from './context.tsx'
 import { current, itemLabel, items, type Design, type DesignVersion, type DeskItem } from './items.ts'
@@ -46,6 +46,8 @@ function Proof({item, v}: {item:DeskItem; v:DesignVersion}) {
 }
 
 interface Props {
+  id:string
+  setId(id:string):void
   selectLayer(layer:Layer):void
   active?:DeskItem
   dirty:boolean
@@ -53,17 +55,18 @@ interface Props {
   choose(item:DeskItem):void
 }
 
-export function ReviewPanel({selectLayer,active,dirty,frozen,choose}:Props) {
+export function ReviewPanel({id,setId,selectLayer,active,dirty,frozen,choose}:Props) {
   const {doc,setIntent} = useDesk()
   const dialog = useRef<HTMLDialogElement>(null)
-  const [id, setId] = useState('')
+  useLayoutEffect(()=>{
+    if (id && !dialog.current?.open) dialog.current?.showModal()
+  },[id])
   const all = (doc.state.items ?? []) as DeskItem[]
   const removed = all.filter(i=>i.removedAt && current(i).version)
   const item = all.find(i=>i.id===id)
   const open = (i:DeskItem) => {
     if (i===active) choose(i)
     setId(i.id)
-    dialog.current?.showModal()
   }
   return <>
     {active && <button type="button" disabled={frozen || !current(active).version}

@@ -18,16 +18,15 @@ export function filtered(doc:DeskDoc,filter:string) {
   return items(doc).filter(i=>!filter || status(doc,i)===filter)
 }
 
-export function Delivery({filter,change,dirty}:{filter:string;change:(value:string)=>void;dirty:Draft['changes']}) {
+export function Delivery({open,setOpen,filter,change,dirty}:{open:boolean;setOpen(open:boolean):void;filter:string;change:(value:string)=>void;dirty:Draft['changes']}) {
   const {doc} = useDesk()
-  const [open,setOpen] = useState(false)
   return <>
     <select aria-label="筛选物料" value={filter} onChange={e=>change(e.target.value)}>
       <option value="">全部物料 · {items(doc).length}</option>
       {Object.entries(labels).map(([key,label])=><option key={key} value={key}>{label} · {filtered(doc,key).length}</option>)}
     </select>
     {doc.access.role==='owner' && doc.access.canWrite ? <>
-      <button type="button" className="md-primary" onClick={()=>setOpen(true)}>
+      <button type="button" onClick={()=>setOpen(true)}>
         <PackageOpen size={16}/>交付中心 · 打包审稿 / 定稿清单
       </button>
       {open && <DeliveryDialog filter={filter} dirty={dirty} close={()=>setOpen(false)}/>}

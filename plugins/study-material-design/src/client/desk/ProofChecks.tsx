@@ -1,3 +1,4 @@
+import {suggestionText} from './brief.ts'
 import { memberLabel } from './member.ts'
 import { useState } from 'react'
 import { request } from '../pages/api.ts'
@@ -68,7 +69,7 @@ export function ProofChecks({item,writable,locate,accept}:Props) {
         <b>{labels[level]} · {group.length} 项</b>
         {group.map(({code,layer,message},index)=><div key={code+layer+index}>
       <strong style={{color:{error:'#b32424',advice:'#975408',unknown:'#425770'}[level]}}>{names[layer]}</strong>
-      <small>{message}</small>
+      <small>{suggestionText(message)}</small>
       {layer!=='spec' && (level!=='unknown' || layer==='brief') &&
         <button type="button" onClick={()=>locate(layer)}>定位{names[layer]}</button>}
         </div>)}

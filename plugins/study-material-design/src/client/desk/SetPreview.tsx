@@ -9,12 +9,15 @@ import {paletteOf} from './palette.ts'
 function Details({item}:{item:DeskItem}) {
   const {doc}=useDesk()
   const {design}=current(item)
+  const colors=paletteOf(design)
   const logo=findAsset(doc,design.logo ?? null)
   return <>
     <b>{item.name} · {item.quantityPending ? '印量待核对' : item.quantity+' 份'}</b>
     <small>{dimensions(item)} · {templates.find(t=>t.id===design.template)?.name}排版 · 主标题
       {styleOf(design,'title',item).font==='sans'?'黑体':'宋体'} · {logo?'标识 '+logo.filename:'无标识'}</small>
-    <small>{paletteOf(design).join(' / ')}</small>
+    <small aria-label={'配色 · '+colors.join(' / ')}>配色 {colors.map((color,index)=>
+      <i key={index} title={['文字','强调','纸色'][index]+' '+color} style={{display:'inline-block',verticalAlign:'middle',marginLeft:4,
+        background:color,border:'1px solid #80808055',width:22,height:13,borderRadius:4}}/>)}</small>
   </>
 }
 

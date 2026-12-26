@@ -68,7 +68,9 @@ export function FinalPanel({item,version,blocking,disabled,act}:Props) {
         <button type="button" className="md-primary" disabled={disabled || blocking}
           onClick={()=>void act('lockFinal')}>锁定{label}终稿</button> : <>
         <form noValidate onChange={e=>{
-          const name=(e.target as HTMLInputElement).name
+          const field=e.target
+          if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return
+          const name=field.name
           if (errors[name]) setErrors({...errors,[name]:''})
         }} onSubmit={e=>{
           e.preventDefault()

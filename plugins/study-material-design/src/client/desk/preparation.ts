@@ -1,3 +1,4 @@
+import {suggestionText} from './brief.ts'
 import {visuals} from './visual.ts'
 import {defaultSizeIndex, MATERIAL_BY_ID, sizeLabel} from '../studio/materials.ts'
 import type {DeskDoc} from './api.ts'
@@ -56,7 +57,7 @@ export function checklist(doc:DeskDoc,plan:Plan) {
     const quantity=suggested || (perStudent ? count?.confirmed && count.value :
       materialId==='badge' ? '' : 1)
     const basis=source ? '已确认清单 · '+source.quantity+' 份' : extra ? '独立新增' :
-      advice && purpose===purposes[materialId]?.[0] ? '建议 · '+advice.reason+' · '+advice.basis :
+      advice && purpose===purposes[materialId]?.[0] ? '建议 · '+suggestionText(advice.reason)+' · '+advice.basis :
       '建议 · '+(perStudent ? '学生每人 1 份' : materialId==='badge' ? '人员另计' : '每场 1 份')
     rows.push({key,materialId,purpose,basis,rowId:source?.id,picked:edits?.picked ?? true,later:edits?.later,
       sizeIndex:source?.sizeIndex ?? edits?.sizeIndex ?? defaultSizeIndex(MATERIAL_BY_ID.get(materialId)!),
@@ -84,7 +85,7 @@ export function checklist(doc:DeskDoc,plan:Plan) {
   }
   const certificate=doc.brief?.items.find(i=>i.id==='certificate')
   if (certificate && !sources.some(r=>r.materialId==='certificate')) separate.push({id:'certificate',
-    text:'需另做 · 研学证书 · '+(certificate.quantity?certificate.quantity+' 份':'印量待核对')+' · '+certificate.reason})
+    text:'需另做 · 研学证书 · '+(certificate.quantity?certificate.quantity+' 份':'印量待核对')+' · '+suggestionText(certificate.reason)})
   for (const {key,materialId} of plan.extra) append(key,materialId,undefined,true)
   if (plan.single) {
     const available=rows.filter(r=>r.rowId)
