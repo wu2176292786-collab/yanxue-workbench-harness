@@ -7,7 +7,7 @@ import { registerBundleRoute } from './bundle.ts';
 import { redactResults, resultVisible } from './results.ts';
 import { startQueue, submitBatch } from './batch.ts';
 import { registerSampleRoute, type Delivery } from './sample.ts';
-import { registerDeskPress, type Press } from './press.ts';
+import { pressCapability, registerDeskPress, type Press } from './press.ts';
 import { factChanges } from './factReview.ts';
 import { jobs, submitGeneration, testResultPng } from './jobs.ts';
 import { effectiveFinalIds } from './final.ts';
@@ -293,7 +293,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
             rev:spec?.rev, sizeIndex:size && 'index' in size ? size.index : undefined,
             customSize:custom && {w:custom.w,h:custom.h,unit:custom.unit}};
         });
-      const details = { projectId, project: facts(project), access, assets, sheetRows, longBanner:longBannerEnabled() || undefined };
+      const details = { pressCapability:pressCapability(ctx.press), projectId, project: facts(project), access, assets, sheetRows, longBanner:longBannerEnabled() || undefined };
       const {revision, command, payload} = (req.body ?? {}) as Record<string, unknown>;
       if (!local && write && typeof command==='string' && (Object.hasOwn(quoteCommands,command) ||
           ['submitGeneration','submitBatch','cancelBatchJob','reconcileGeneration','adoptGeneration'].includes(command))) {
