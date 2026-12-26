@@ -34,6 +34,8 @@ import {
 } from './api-projects.ts';
 import { getMaterial, type MaterialId } from './materials.ts';
 import { ContextHubCards } from './ContextHubCards.tsx';
+import { deskEnabled } from '../desk/api.ts';
+import { openDesk } from '../desk/entry.ts';
 import { Dropdown, IconDots, Menu, Modal, toast } from './kit.tsx';
 import type { MenuItem } from './kit.tsx';
 import {
@@ -502,7 +504,14 @@ function ProjectDetail({ id, openChat }: { id: string; openChat: OpenChat }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [deskReady, setDeskReady] = useState(false);
   const seq = useRef(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void deskEnabled(controller.signal).then((ok) => { if (!controller.signal.aborted) setDeskReady(ok); });
+    return () => controller.abort();
+  }, []);
 
   const load = useCallback(
     async (silent = false) => {
@@ -615,6 +624,7 @@ function ProjectDetail({ id, openChat }: { id: string; openChat: OpenChat }) {
           </div>
         </div>
         <div className="pj-detail-actions">
+          {deskReady && project.status === 'active' && <button type="button" className="mini-btn pj-primary" onClick={() => openDesk(id)}>去设计物料</button>}
           <button type="button" className="mini-btn" disabled={busy !== null} onClick={async () => {
             setBusy('chat');
             try { await openChat(id, project.name); }
@@ -662,8 +672,8 @@ function ProjectDetail({ id, openChat }: { id: string; openChat: OpenChat }) {
       </div>
 
       <div className="pj-summary">
-        <Stat label="物料总数" value={materials.length} />
-        <Stat label="物料数量" value={materials.length} />
+        <Stat label="物料种类" value={materials.length} />
+        <Stat label="计划总份数" value={materials.reduce((sum, row) => sum + row.quantity, 0)} />
       </div>
 
       <section className="pj-table-wrap" aria-label="物料清单">

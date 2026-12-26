@@ -50,7 +50,7 @@ function unavailable(ctx:DeskContext,job:GenerationJob) {
   const charges=((ctx.state.testLedger ?? []) as {jobId:string;receiptId:string;amount:number}[])
     .filter(c=>c.jobId===job.id);
   if (charges.length!==1 || charges[0]!.amount!==job.cost || charges[0]!.receiptId!==job.receiptId) return '流水待核实';
-  if (job.sourceBrief!==briefKey(ctx)) return '简报或项目资料已变更';
+  if (job.sourceBrief!==briefKey(ctx)) return '活动资料或项目资料已变更';
   if ((job.itemId===null || job.visualVersion) && (visuals(ctx.state).at(-1)?.version ?? 0)!==job.visualVersion) {
     return '主视觉已更新';
   }

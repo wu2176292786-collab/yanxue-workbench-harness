@@ -53,7 +53,7 @@ test('项目改期后仅引用日期的终稿退出进度，原稿和凭据不�
   assert.equal(next.state.items.at(-1).versions[0].design.date,june);
 });
 
-test('简报改期逐件复核，拒绝越权、旧事实和未确认手改，锁定件必须重开',async t=>{
+test('活动资料改期逐件复核，拒绝越权、旧事实和未确认手改，锁定件必须重开',async t=>{
   const {send,add,patch,read,B}=await setup(t);
   const poster=await add('poster',{},true);
   const cover=await add('handbook',{date:'5月15日上午'});
@@ -101,7 +101,7 @@ test('校名和项目名变动可保留手改，独立胸牌按学生人数同�
   assert.equal(synced.state.factReviews[0].action,'keep');
 });
 
-test('人工改成新简报值后再改回原校名，仍按本版实际核准的校名复核',async t=>{
+test('人工改成新活动资料值后再改回原校名，仍按本版实际确认的校名复核',async t=>{
   const {send,add,patch,read}=await setup(t);
   const target=await add('poster');
   await patch({school:'东湖小学'});

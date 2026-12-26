@@ -152,7 +152,7 @@ test('四类审稿图的像素比例等于所选规格，文件名标明母版�
   }
 });
 
-test('简报改期后单件和打包一样暂停取件，错误不泄露简报原文',async t=>{
+test('活动资料改期后单件和打包一样暂停取件，错误不泄露活动资料原文',async t=>{
   const {post,download,A,itemId,app,projectId}=await poster(t,{owner:true,project:{activityDate:'2027-05-15'}});
   await post(2,'saveDraft',{itemId,version:1,design:{title:'海河研学',background:null,date:'2027-05-15'}});
   const image=async activityDate=>{

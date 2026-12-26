@@ -1,7 +1,7 @@
 /** 研学实践宝 Client 插件：研学外壳（左栏、顶栏页签、右侧项目数据面板）、品牌主题与数据页面。 */
 import type { Context } from '@deepseek-ai/cordis'
 import { useSyncExternalStore } from 'react'
-import { api, BrandMark, BrandName, ProjectsIcon } from './ui.tsx'
+import { api, BrandMark, BrandName, HeroBrand, ProjectsIcon } from './ui.tsx'
 import { WorkspacePage } from './workspace/WorkspacePage.tsx'
 import { ComingSoon, NAV, StudySidebar, StudyTopBar, StudyWorkspace, WORKSPACE_CHANGED, type OpenProject } from './shell.tsx'
 import { EXECUTION_CANVAS_CSS, FRAMEWORK_LEAK_CSS, IMAGEGEN_CSS, SHELL_CSS } from './shell.css.ts'
@@ -11,7 +11,7 @@ import { PAGE_CSS } from './page-css.ts'
 import { CONTEXT_HUB_CARDS_CSS } from './pages/context-hub.css.ts'
 import { MATERIAL_STUDIO_CSS } from './studio/studio.css.ts'
 import { MaterialDesk, studioSource } from './studio/MaterialDesk.tsx'
-import { OPEN_DESK, requestDesk } from './desk/entry.ts'
+import { OPEN_DESK, deskView, requestDesk } from './desk/entry.ts'
 import { registerStudioSlots } from './studio/StudioSlots.tsx'
 import { StudyAssetsPage, StudyProjectsPage, StudySettingsPage, StudyTemplatesPage } from './pages/index.tsx'
 import { StudyTeamPage } from './collab/TeamPage.tsx'
@@ -46,6 +46,15 @@ export function apply(ctx: Context): void {
     document.head.appendChild(style)
     return () => style.remove()
   }, 'study: shell stylesheet')
+
+  // 浏览器标题由宿主按会话维护，这里只把其中的框架名换成产品名。
+  ctx.effect(() => {
+    const rename = () => { if (document.title.includes('DeepSeek Harness')) document.title = document.title.replace('DeepSeek Harness', '研学实践宝') }
+    rename()
+    const observer = new MutationObserver(rename)
+    observer.observe(document.head, { childList: true, subtree: true, characterData: true })
+    return () => observer.disconnect()
+  }, 'study: product title')
 
   // 浅色产品默认；用户之后在设置里改主题仍然有效。
   ctx.effect(() => {
@@ -244,7 +253,7 @@ export function apply(ctx: Context): void {
     yield c.slots.register({ name: 'sidebar.brand.mark' }, BrandMark)
     yield c.slots.register({ name: 'sidebar.brand.name' }, BrandName)
   }))
-  c.slots.inject('conversation.hero.brand.mark', () => c.slots.register({ name: 'conversation.hero.brand.mark' }, () => BrandMark({ size: 56 })))
+  c.slots.inject('conversation.hero.brand.mark', () => c.slots.register({ name: 'conversation.hero.brand.mark' }, HeroBrand))
 
   // 主区页面。物料设计台可切回图像插件提供的工作台。
   const page = (key: string, component: unknown, extra: Record<string, unknown> = {}) => c.slots.inject('main', () => c.slots.register({ name: 'main', key, inject: () => ({ select, ...extra }) }, component))
@@ -260,6 +269,8 @@ export function apply(ctx: Context): void {
     studio: studioSource(c.slots),
     hooks: { sessionList: c.sessions.list, ...(workspaces ? { workspaceList: workspaces } : {}) },
   })
+  // 刷新前停在设计台时回到设计台。只恢复一次，之后的导航由用户决定。
+  if (deskView()) c.slots.inject('main', () => { queueMicrotask(() => { try { c.layout.selectPanel('study-material-studio') } catch { /* 入口未开放 */ } }) })
   page('study-projects', StudyProjectsPage, { openProject: openFromPage, hooks: { sessionList: c.sessions.list } })
   // 模板中心需要注入能力：把提示词包写回当前会话的输入框。
   c.slots.inject('main', () => c.slots.register({

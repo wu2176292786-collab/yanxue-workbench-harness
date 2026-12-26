@@ -5,6 +5,7 @@ import { DesignSvg } from './DesignPreview.tsx'
 import { paletteOf } from './palette.ts'
 import { layerNames, styleOf } from './layout.ts'
 import { visuals } from './visual.ts'
+import { illustrationOf } from './scenes.ts'
 import { themes } from './coast.ts'
 import { textLayers, transfer, type Field } from './transfer.ts'
 import { quotes } from './quotes.ts'
@@ -23,6 +24,7 @@ function differences(item:DeskItem,next:Design) {
   const oldColors=paletteOf(before), colors=paletteOf(next)
   if (colors.some((color,i)=>color!==oldColors[i])) changes.push('色板 '+oldColors.join('、')+' → '+colors.join('、'))
   if (next.coast!==undefined && before.coast!==next.coast) changes.push('插图主题改为'+themes[next.coast].name)
+  if (next.illustration && before.illustration!==next.illustration) changes.push('插图改为'+next.illustration+'场景')
   for (const key of textLayers) {
     if (!next[key]) continue
     const a = styleOf(before,key,item), b = styleOf(next,key,item)
@@ -52,7 +54,7 @@ export function StyleBatch({dirty,onQuote}:{dirty:Record<string,unknown>;onQuote
   const visual = visuals(doc).at(-1)
   const options = all.filter(i=>i.materialId==='poster' && current(i).version && !current(i).blocked && !dirty[i.id])
     .map(i=>({id:i.id,name:itemLabel(i),version:current(i).version,design:current(i).design}))
-  if (visual && !visual.blocked) options.unshift({id:'',name:'主视觉 · '+visual.name,version:visual.version,design:{...visual,background:null}})
+  if (visual && !visual.blocked) options.unshift({id:'',name:'主视觉 · '+visual.name,version:visual.version,design:{...visual,illustration:illustrationOf(visual.sceneType),background:null}})
   const from = options.find(o=>o.id===source)
   const rows = all.filter(i=>i.id!==source).map(item=>{
     const old = current(item)

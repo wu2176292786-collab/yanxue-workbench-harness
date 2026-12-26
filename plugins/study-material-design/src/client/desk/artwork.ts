@@ -1,4 +1,5 @@
 import {coast} from './coast.ts'
+import {illustration} from './scenes.ts'
 import type { DeskItem, Design } from './items.ts'
 import { frameFor, placement } from './framing.ts'
 import { paletteOf } from './palette.ts'
@@ -89,16 +90,41 @@ function background(item:DeskItem,design:Design,url:string,width:number,height:n
     }))
 }
 
+// 方向的三种构图各有取景：题名在上配底部全幅、圆窗居上、画框居中。返回占位后的插图节点。
+function framed(design:Design,format:string,width:number,height:number) {
+  const [,accent,paper]=paletteOf(design)
+  const view=(x:number,y:number,w:number,h:number)=>el('svg',{'aria-hidden':'true',x,y,width:w,height:h,viewBox:'0 0 1000 700',
+    preserveAspectRatio:'xMidYMax slice'},illustration(design.illustration!,paletteOf(design)))
+  if (format==='banner') return view(width-height*1.42,0,height*1.42,height)
+  // 证书底部是窄长条，取场景下半幅横向拼接，中间一段镜像，接缝处地形连续。
+  if (format==='certificate') return el('g',{},[0,1,2].map(i=>el('g',{transform:'translate('+width*(i===1 ? 2 : i)/3+' '+height*.8+')'+(i===1 ? ' scale(-1 1)' : '')},
+    el('svg',{'aria-hidden':'true',width:width/3,height:height*.2,viewBox:'0 270 1000 430',preserveAspectRatio:'none'},illustration(design.illustration!,paletteOf(design))))))
+  if (format!=='poster') return view(0,height*.44,width,height*.56)
+  if (design.template==='orbit') {
+    const r=width*.33, cx=width/2, cy=height*.25
+    return el('g',{},view(cx-r,cy-r,r*2,r*2),
+      el('path',{fill:paper,fillRule:'evenodd',d:'M'+(cx-r-2)+' '+(cy-r-2)+'h'+(r*2+4)+'v'+(r*2+4)+'h'+-(r*2+4)+'ZM'+
+        (cx-r)+' '+cy+'a'+r+' '+r+' 0 1 0 '+r*2+' 0a'+r+' '+r+' 0 1 0 '+-r*2+' 0Z'}),
+      el('circle',{cx,cy,r,fill:'none',stroke:accent,strokeWidth:'10'}))
+  }
+  if (design.template==='folio') return el('g',{},view(width*.09,height*.34,width*.82,height*.37),
+    el('rect',{x:width*.09,y:height*.34,width:width*.82,height:height*.37,fill:'none',stroke:accent,strokeWidth:'8'}),
+    el('rect',{x:width*.045,y:height*.03,width:width*.91,height:height*.94,fill:'none',stroke:accent,strokeWidth:'4'}))
+  return view(0,height*.45,width,height*.55)
+}
+
 function scenery(design:Design, width:number, height:number, url:string|null, item:DeskItem) {
   const format=item.materialId
   const template:TemplateId = design.template ?? 'ridge'
   const [ink,accent,paper] = paletteOf(design)
   // 动态方向稿不画场景插画：纸色底加版型装饰件。旧稿没有 sceneless 标记，画面逐节点不变。
-  const scene = design.sceneless===true ? null : design.coast!==undefined && !url ?
+  const scene = design.sceneless===true || design.illustration ? null : design.coast!==undefined && !url ?
     el("g",{transform:"scale(1.666667 1.555556)"},coast(design.coast)) : template === 'ridge' ? Lake() : template === 'orbit' ? Orbit() : City();
   const banner = format === 'banner';
+  const sheet = height * (!url && design.illustration ? .8 : 1);
   const book = format === 'handbook';
   const badge = format === 'badge';
+  const picture = !url && design.illustration ? framed(design,format,width,height) : false
   const raised=badge && !!url && design.fit==='safe'
   const cropTop = { ridge: 400, orbit: 0, folio: 210 }[template];
   return el("g", {},
@@ -110,9 +136,11 @@ function scenery(design:Design, width:number, height:number, url:string|null, it
         scene ? el("svg", { x: width - height, width: height, height: height, viewBox: '0 ' + cropTop + ' 1000 1000' }, scene) : false) : badge || book ?
         (scene ? el("svg", { y: height * .44, width: width, height: height * .56, viewBox: '0 ' + cropTop + ' 1000 1000', preserveAspectRatio: "xMidYMid slice" }, scene) : false) :
         (scene ? el("svg", { width: width, height: height, viewBox: "0 0 1000 1400", preserveAspectRatio: "none" }, scene) : false),
+    picture,
     badge && el("g", { fontFamily: "PingFang SC, Microsoft YaHei, sans-serif", transform: 'translate(80 ' + height * (raised ? .405 : .54) + ')' },
       el("rect", { width: "840", height: height * (raised ? .215 : .37), rx: "28", fill: "#fffdf5", opacity: ".97" }),
-      el("text", { x: "420", y: raised?54:98, fontSize: "38", fontWeight: "700", fill: "#385069", textAnchor: "middle" }, "胸牌母版"),
+      // 制作术语不上成品。旧件没有标记，已确认的画面不变。
+      !item.plainBadge && el("text", { x: "420", y: raised?54:98, fontSize: "38", fontWeight: "700", fill: "#385069", textAnchor: "middle" }, "胸牌母版"),
       el("text", { x: "420", y: raised?159:264, fontSize: raised?92:108, fontWeight: "700", fill: "#15304c", textAnchor: "middle" }, "〔姓名〕"),
       el("path", { d: raised?"M60 195H780":"M60 332H780", stroke: "#a0b1bf", strokeWidth: "3" }),
       el("g", { fontSize: "45", fill: "#385069" },
@@ -121,7 +149,13 @@ function scenery(design:Design, width:number, height:number, url:string|null, it
     book && !design.pictureText && el("g", {},
       el("rect", { width: "46", height: height, fill: accent }),
       el("rect", { x: "76", y: height * .85, width: "368", height: "114", fill: paper }),
-      el("text", { x: "260", y: height * .85 + 75, textAnchor: "middle", fontSize: "48", fontWeight: "700", letterSpacing: "12", fill: ink }, "研学手册")));
+      el("text", { x: "260", y: height * .85 + 75, textAnchor: "middle", fontSize: "48", fontWeight: "700", letterSpacing: "12", fill: ink }, "研学手册")),
+    format==='certificate' && el("g", { textAnchor: "middle", fill: ink, fontFamily: "PingFang SC, Microsoft YaHei, sans-serif" },
+      el("rect", { x: "28", y: "28", width: width-56, height: sheet-56, fill: "none", stroke: accent, strokeWidth: "8" }),
+      el("rect", { x: "44", y: "44", width: width-88, height: sheet-88, fill: "none", stroke: accent, strokeWidth: "2" }),
+      el("text", { x: width/2, y: "180", fontSize: "92", fontWeight: "700", letterSpacing: "28" }, "研学证书"),
+      el("text", { x: width/2, y: "300", fontSize: "50", fontWeight: "700" }, "〔姓名〕　同学"),
+      el("text", { x: width/2, y: "372", fontSize: "32" }, "参加以下研学实践活动，完成全部课程，特发此证。")));
 }
 
 export type Glyphs=Record<'sans'|'serif',Record<string,string>>

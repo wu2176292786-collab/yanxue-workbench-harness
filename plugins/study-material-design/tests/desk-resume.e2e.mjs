@@ -2,22 +2,22 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {deskBrowser} from './desk-browser.mjs'
 
-test('T02 · 项目改期后并列简报与项目来源，未经确认不允许保存',async t=>{
+test('T02 · 项目改期后并列活动资料与项目来源，未经确认不允许保存',async t=>{
   const {go,button,page,f}=await deskBrowser(t)
   await go()
   await button('整套设计').click()
   await page.getByLabel('活动日期',{exact:true}).fill('2027-04-13')
-  await button('核准简报').click()
-  await page.getByText('简报已核准').waitFor()
+  await button('确认活动资料').click()
+  await page.getByText('活动资料已确认').waitFor()
   await f.store.patchProject(f.projectId,{activityDate:'2027-04-19'})
   await page.reload()
   await button('整套设计').click()
   const sources=page.getByText(/活动日期来源冲突/)
   await sources.waitFor()
   assert.match(await sources.innerText(),/项目资料「2027-04-19」/)
-  assert.match(await sources.innerText(),/简报.*「2027-04-13」/)
+  assert.match(await sources.innerText(),/活动资料.*「2027-04-13」/)
   await button('免费预览 4 件').click()
-  await page.getByRole('alert').filter({hasText:/请先核准.*活动日期/}).waitFor()
+  await page.getByRole('alert').filter({hasText:/请先确认.*活动日期/}).waitFor()
   assert.ok(await button('确认保存 4 件').isDisabled())
 })
 
@@ -25,6 +25,7 @@ test('T05 · 先比较再套用，撤销时跳过已手改的新版',async t=>{
   const {go,button,page}=await deskBrowser(t)
   await go()
   await button('整套设计').click()
+  await page.getByLabel('预览风格').selectOption('neutral')
   await button('免费预览 4 件').click()
   await button('确认保存 4 件').click()
   await button('查看已保存稿件').click()
@@ -108,7 +109,7 @@ test('T12 · 断网返回有提示，恢复网络后继续原稿，保存一次�
   assert.equal(saved,1)
 })
 
-test('T04 · 另一端更新简报后保留原批选择，重新预览前不写入',async t=>{
+test('T04 · 另一端更新活动资料后保留原批选择，重新预览前不写入',async t=>{
   const {page,button,go,read,f}=await deskBrowser(t)
   await go()
   await button('整套设计').click()

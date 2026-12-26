@@ -7,7 +7,7 @@ export type TemplateId = NonNullable<Design['template']>
 export const layerNames: Record<Layer,string> = {
   title:'主标题', subtitle:'副标题', body:'正文', activity:'活动名', date:'日期', logo:'标识', background:'底图'
 }
-const materials = ['poster','banner','badge','handbook']
+const materials = ['poster','banner','badge','handbook','certificate']
 export const templates = [
   {id:'ridge', name:'听山观水', theme:'自然', materials},
   {id:'orbit', name:'星夜漫游', theme:'科学', materials},
@@ -56,6 +56,10 @@ export function styleOf(design: Design, layer: ElementLayer, item?: Format): Lay
     const [x,y,size] = ({title:[53,15,83],subtitle:[53,23,38],body:[53,27,26],activity:[53,8,35],date:[53,32,38],logo:[88,6,86]} as const)[layer]
     return {...base,x,y,size,align:'center'}
   }
+  if (item?.materialId==='certificate') {
+    const [x,y,size] = ({title:[50,42,72],subtitle:[50,54,34],body:[50,59,28],activity:[50,64,36],date:[50,70,32],logo:[9,8,96]} as const)[layer]
+    return {...base,x,y,size,align:'center'}
+  }
   return base
 }
 export function changeStyle(design: Design, layer: ElementLayer, patch: Partial<LayerStyle>, item?:Format): Design {
@@ -68,7 +72,8 @@ export function switchTemplate(design:Design, template:TemplateId, item?:Format)
   const styles = design.logo ? {logo:styleOf(design,'logo',item)} : {}
   // 切换排版几何同时剥离场景：配色主题画随之撤下，模板自带的场景插画也不再自动带出。
   const {coast:oldScene,...rest}=design
-  return {...rest,template,palette:palettes[template],styles,sceneless:true}
+  // 方向插图随构图重新取景，不随模板撤下。
+  return {...rest,template,palette:palettes[template],styles,...(rest.illustration ? {} : {sceneless:true as const})}
 }
 
 // 使用相同的行宽排版、测边和绘制 SVG，避免预览、导出随运行环境字体度量改变断行。

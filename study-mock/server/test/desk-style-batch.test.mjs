@@ -14,9 +14,9 @@ async function setup(t) {
   }
   const briefVersion=(await get()).json().brief.version;
   await send('confirmVisual',{briefVersion,template:'orbit',previousVersion:0,reference:null,logo:null});
-  async function add(materialId,template='ridge'){
+  async function add(materialId,template='ridge',extra={}){
     const itemId=(await send('createItem',{materialId})).state.items.at(-1).id;
-    const design={title:materialId==='poster'?'观星':'湿地考察',activity:'体验营',date:materialId==='poster'?'2027-04-01':'2027-05-15',template,background:null};
+    const design={title:materialId==='poster'?'观星':'湿地考察',activity:'体验营',date:materialId==='poster'?'2027-04-01':'2027-05-15',template,background:null,...extra};
     await send('saveDraft',{itemId,version:0,design});
     return {itemId,version:1};
   }
@@ -24,7 +24,7 @@ async function setup(t) {
 }
 test('主视觉只套用到选中且有差异的件，保留文案及份数',async t=>{
   const {add,send}=await setup(t);
-  const target=await add('banner'),same=await add('badge','orbit');
+  const target=await add('banner'),same=await add('badge','orbit',{illustration:'通用'});
   await add('poster');
   const input={source:{version:1},fields:['palette','font'],targets:[target,same]};
   const {state}=await send('applyStyleBatch',input);
@@ -36,6 +36,7 @@ test('主视觉只套用到选中且有差异的件，保留文案及份数',asy
   assert.equal(draft.date,'2027-05-15');
   assert.equal(draft.background,null);
   assert.deepEqual(draft.palette,state.visuals[0].palette);
+  assert.equal(draft.illustration,'通用');
   assert.equal(draft.styles.title.font,'sans');
   assert.equal(banner.quantity,1);
   assert.equal(badge.versions.length,2);

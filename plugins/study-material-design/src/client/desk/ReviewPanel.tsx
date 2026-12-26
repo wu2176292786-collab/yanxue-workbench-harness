@@ -29,7 +29,7 @@ function by(stamp:Stamp) {
 
 function differences(before:Design, after:Design) {
   const fields:Record<string,string> = {
-    subtitle:'副标题', body:'正文', coast:'插图主题', palette:'配色',
+    subtitle:'副标题', body:'正文', coast:'插图主题', illustration:'插图', palette:'配色',
     title:'主标题', background:'底图', fit:'底图排法', activity:'活动名', date:'日期', logo:'标识', template:'模板', styles:'图层样式',
   }
   const keys = new Set([...Object.keys(before), ...Object.keys(after)] as (keyof Design)[])
@@ -145,6 +145,10 @@ function ReviewBody({item, dirty, onCopy, locate}:{item:DeskItem; locate(layer:L
         {latest && !item.removedAt && (!dirty && !busy && !pressLimit(doc,item) &&
           doc.access.role==='owner' && doc.access.canWrite && doc.effectiveFinalIds?.includes(item.id)
           ? <BannerPress item={item}/> : <div className="md-final"><b>缺少制作条件</b>
+            {!pressLimit(doc,item) && <small>{[dirty && '有未保存的修改',item.status==='editing' && '尚未送审',
+              doc.factChanges?.[item.id]?.length && '资料变更待复核',doc.proofs?.[item.id]?.blocked && '校稿有未处理项',
+              !((doc.state.schoolConfirmations ?? []) as {itemId:string;version:number}[]).some(c=>c.itemId===item.id && c.version===version) && '缺少校方确认',
+              item.status!=='locked' && '尚未锁定终稿',doc.access.role!=='owner' && '需由项目所有者制版'].filter(Boolean).join('、')}</small>}
             <PressNotice doc={doc} {...item}/></div>)}
       </section>
       <section key={version} className="md-comments">
@@ -205,5 +209,5 @@ const reviewCss = `
 .md-review .md-final summary{cursor:pointer;font-size:13px}
 .md-comments p{margin:6px 0;white-space:pre-wrap}
 .md-comments textarea{resize:vertical;box-sizing:border-box;width:100%;font:inherit;color:inherit;background:var(--md-paper);padding:10px;border:1px solid var(--md-line);border-radius:8px}
-@media(max-width:720px){.md-compare{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:720px){.md-compare,.md-proofs{grid-template-columns:minmax(0,1fr)}}
 `

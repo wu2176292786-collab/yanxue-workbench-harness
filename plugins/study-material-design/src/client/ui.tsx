@@ -102,6 +102,11 @@ export function BrandMark({ size = 24 }: { size?: number }) {
   return <img src={BRAND_MARK} alt="研学实践宝标志" width={size * 1.5} height={size} style={{ objectFit: 'contain', mixBlendMode: 'multiply', filter: 'grayscale(1) sepia(1) hue-rotate(176deg) saturate(.62) brightness(1.02)' }} aria-hidden />
 }
 
+/** 会话首页的产品标题。宿主自带的标语由 FRAMEWORK_LEAK_CSS 隐藏，避免一页出现两个品牌。 */
+export function HeroBrand() {
+  return <span data-study-hero="" style={{ display: 'inline-flex', alignItems: 'center', gap: 12, whiteSpace: 'nowrap' }}><BrandMark size={34} />研学实践宝</span>
+}
+
 export function BrandName() {
   return <img src={BRAND_WORDMARK} alt="研学实践宝" style={{ height: 18, width: 'auto', mixBlendMode: 'multiply', verticalAlign: 'middle', filter: 'grayscale(1) contrast(1.06)' }} />
 }

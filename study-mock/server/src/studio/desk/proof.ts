@@ -35,7 +35,7 @@ export function externalIssues(design:Design) {
 type Fact = Source['brief']['fields']['school'];
 function basis(fact:Fact) {
   const source = fact.sources.findLast(row=>row.confirmed && row.value===fact.value);
-  return (source?.source ?? '简报')+' · '+fact.label+'「'+fact.value+'」';
+  return (source?.source ?? '活动资料')+' · '+fact.label+'「'+fact.value+'」';
 }
 
 function dateKey(value:string) {
@@ -69,7 +69,7 @@ export function proof(ctx:Source, item:DeskItem, v=current(item), print?:PrintIn
       const sources = fact.sources.map(s=>s.source).join('、') || '暂无来源';
       issues.push({level:'unknown',code:'fact-'+key,layer:'brief',required,
         message:fact.label+(fact.conflict?'来源冲突':'待核实')+'（'+sources+'）。'+
-          (required?'定稿前请补充并核准简报。':'请对照原始资料核实。')});
+          (required?'定稿前请补充并确认活动资料。':'请对照原始资料核实。')});
     }
   }
   const restricted = externalIssues(design);

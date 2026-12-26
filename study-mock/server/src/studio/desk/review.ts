@@ -49,7 +49,7 @@ export const reviewCommands: DeskCommands = {
     const v = current(item);
     assertAssets(ctx, v.design);
     if (item.quantityPending || unresolvedFacts(ctx.brief,item).length)
-      throw new HttpError(409,'facts_unconfirmed','请先核准简报中的待核对资料和印量');
+      throw new HttpError(409,'facts_unconfirmed','请先确认活动资料中的待核对资料和印量');
     if (!v.version || reviewFor(ctx.state, item.id, v.version)) {
       throw new HttpError(409, 'review_needs_version', '请先保存新版本再送审');
     }

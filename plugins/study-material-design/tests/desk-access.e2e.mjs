@@ -18,6 +18,7 @@ test('T11 · 团队只读成员不可编辑或取件，撤权后原链接、保�
   await page.getByPlaceholder('填写主标题').fill('所有者的本机草稿')
   headers = f.B
   await page.reload()
+  await button('返回整套总览').click()
   await page.getByText(/请项目所有者下载/).waitFor()
   assert.equal(await button(/打包审稿|套用风格|补做一件/).count(),0)
   await button(/#001 活动海报/).first().click()
@@ -45,7 +46,7 @@ test('T11 · 团队只读成员不可编辑或取件，撤权后原链接、保�
   assert.deepEqual(after.state,before.state)
 })
 
-test('T11 同一编辑降为只读，立即关闭试排，原批仍能核实但不可重试',async t=>{
+test('T11 同一编辑降为只读，立即关闭预览，原批仍能核实但不可重试',async t=>{
   const f=await freshDesk(t,{owner:true,memberRole:'editor'})
   const member=await f.workspaceStore.getMember(f.workspaceId,f.memberId)
   const signed=(url,payload)=>f.app.inject({url,payload,headers:f.B,method:payload?'POST':'GET'})

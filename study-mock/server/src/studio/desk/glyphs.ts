@@ -45,6 +45,7 @@ export function glyphsFor(sources:Source[],strict=true):Glyphs|undefined {
     }
     if (item.materialId==='badge') add('sans','胸牌母版〔姓名〕编号分组_')
     if (item.materialId==='handbook') add('sans','研学手册')
+    if (item.materialId==='certificate') add('sans','研学证书〔姓名〕同学参加以下实践活动，完成全部课程特发此证。')
   }
   if (!chars.sans.size && !chars.serif.size) return
   const result:Glyphs={sans:{},serif:{}}

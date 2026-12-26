@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError } from '../pages/api.ts'
 import { useDesk } from './context.tsx'
-import { cache, forget, readable, recover, type Change } from './draftRecovery.ts'
+import { cache, canonical, forget, readable, recover, type Change } from './draftRecovery.ts'
 import { current, editable, items, type Design, type DeskItem } from './items.ts'
 
 export function useDraft(item?: DeskItem) {
@@ -33,7 +33,13 @@ export function useDraft(item?: DeskItem) {
   const update = (next: Design) => {
     if (disabled) return
     setError('')
-    const base = latest.current[item.id]?.version ?? current(item).version
+    const held = latest.current[item.id]
+    const base = held?.version ?? current(item).version
+    // 改回与已保存版本相同的内容时撤下暂存，不再生成一个内容相同的版本。
+    if (base===current(item).version && base>0 && !inflight.current && canonical(next)===canonical(current(item).design)) {
+      if (held) { forget(doc,item.id,held); change(item.id) }
+      return
+    }
     change(item.id,cache(doc,item.id,{version:base,design:next,stored:false,due:Date.now()+1300}))
   }
 

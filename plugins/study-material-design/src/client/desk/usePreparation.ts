@@ -5,7 +5,7 @@ import {useEffect,useRef,useState} from 'react'
 import {ApiError} from '../pages/api.ts'
 import {preparationKey,type DeskDoc} from './api.ts'
 import {useDesk} from './context.tsx'
-import {checklist,setPayload,type Choice,type Plan} from './preparation.ts'
+import {checklist,isCard,setPayload,type Choice,type Plan} from './preparation.ts'
 import {formatNames} from './formats.ts'
 
 type Preview=NonNullable<DeskDoc['previewSet']> & {
@@ -29,13 +29,13 @@ function restore(doc:DeskDoc,single:boolean):Local|undefined {
   try {
     const entry:Local=JSON.parse(sessionStorage.getItem(preparationKey(doc,single)) ?? 'null')
     if ((doc.access.canWrite || entry?.pending) && entry?.plan?.edits && entry.plan.extra.every(r=>Object.hasOwn(formatNames,r.materialId))) return entry
-  } catch { /* 本机存储不可用时仍允许免费试排。 */ }
+  } catch { /* 本机存储不可用时仍允许免费预览。 */ }
 }
 export const resumePreparation=(doc:DeskDoc)=>restore(doc,false)?.resume ? 'brief' :
   restore(doc,true)?.resume ? 'add' : undefined
 
 function remaining(plan:Plan,rows:Choice[]):Plan {
-  const next:Plan={edits:{},extra:[],theme:plan.theme}
+  const next:Plan={edits:{},extra:[],theme:plan.theme,basis:plan.basis}
   for (const row of rows) {
     if (row.picked && !row.later) continue
     const extra=plan.extra.find(e=>e.key===row.key)
@@ -53,9 +53,13 @@ export function usePreparation(onCreated?: (item:DeskItem)=>void) {
   const {plan,pending}=local
   const {rows,linked,separate,available}=checklist(doc,plan)
   const visual=visuals(doc).at(-1)
-  const theme=plan.theme ?? (visual?'visual':'neutral')
+  // 起稿默认沿用项目方向。还没有主视觉时，负责人可直接采用一张方向卡，保存时一并确认。
+  const cards=!visual && ['owner','admin'].includes(doc.access.role) ? doc.directions ?? [] : []
+  const chosen=plan.basis===(visual?.version ?? 0) ? plan.theme : undefined
+  const theme=(isCard(chosen) && !cards.some(c=>c.template===chosen) ? undefined : chosen)
+    ?? (visual ? 'visual' : cards[0]?.template ?? 'neutral')
   const direction=visual ? visual.name+' · 第 '+visual.version+' 版' : ''
-  const themeName=theme==='visual'?direction:theme==='neutral'?'基础排版':themes[Number(theme)]?.name ?? ''
+  const themeName=theme==='visual'?direction:isCard(theme)?cards.find(c=>c.template===theme)!.name:theme==='neutral'?'基础排版':themes[Number(theme)]?.name ?? ''
   const selected=rows.filter(r=>r.picked && !r.later)
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
@@ -108,7 +112,7 @@ export function usePreparation(onCreated?: (item:DeskItem)=>void) {
         throw Error('未取得完整预览，请重新核对。')
       setPreview({...next.previewSet,glyphs:next.glyphs,payload,themeName,revision:next.revision})
     } catch (e) {
-      setError(e instanceof Error ? e.message : '试排失败，请重新核对。')
+      setError(e instanceof Error ? e.message : '预览失败，请重新核对。')
       await reload().catch(()=>{})
     } finally {lock.current=false;setBusy(false)}
   }
@@ -143,6 +147,6 @@ export function usePreparation(onCreated?: (item:DeskItem)=>void) {
     try {await reload()} catch {setError('暂时无法查询，请恢复网络后重查。')}
     finally {setBusy(false)}
   }
-  return {plan,available,visual,theme,direction,rows,linked,separate,selected,update,compare,preview,save,verify,busy,pending,error,message,
+  return {plan,available,visual,cards,theme,direction,rows,linked,separate,selected,update,compare,preview,save,verify,busy,pending,error,message,
     close:()=>setPreview(undefined)}
 }

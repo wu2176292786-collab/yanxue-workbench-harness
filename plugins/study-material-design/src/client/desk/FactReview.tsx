@@ -77,7 +77,7 @@ export function FactReview({draft,choose,openReview}:{draft:Draft;openReview(ite
           : draft.changes[item.id] ? <span>请先保存本地修改</span>
           : !owner ? <span>请负责人复核</span>
           : fixed ? null
-          : changes.some(c=>!c.confirmed) ? <button type="button" onClick={()=>setIntent('brief')}>先核准简报</button>
+          : changes.some(c=>!c.confirmed) ? <button type="button" onClick={()=>setIntent('brief')}>先确认活动资料</button>
           : <>
             {manual && <button type="button" disabled={disabled} onClick={()=>void review(item,'keep')}>保留手改，同步其余</button>}
             <button type="button" disabled={disabled} onClick={()=>void review(item,'sync',manual)}>

@@ -2,6 +2,7 @@ import { glyphsFor } from './glyphs.ts';
 import { isDeepStrictEqual } from 'node:util';
 import {consistentWords,permitsLettering,validWords} from './pictureText.ts';
 import { bannerSpec } from './bannerSpec.ts';
+import { illustrations } from './scenes.ts';
 import { originalFrame, supportsFit } from './framing.ts';
 import { palettes } from './palette.ts';
 import { activityLine, projectFacts, type Facts } from './factBindings.ts';
@@ -25,6 +26,8 @@ export interface Design {
   coast?: 0|1|2;
   /** ADR 0014：动态方向只继承排版几何。为 true 且没有底图时不画模板配套的场景插画。 */
   sceneless?: true;
+  /** 按场景类型组合的插图，随方向配色上色。与 coast、sceneless 互斥，换底图后不绘制。 */
+  illustration?: import('./scenes.ts').Illustration;
   fit?: import('./framing.ts').Fit;
   palette?: [string,string,string];
   subtitle?: string;
@@ -48,6 +51,8 @@ export interface DesignVersion {
   blocked?: boolean;
 }
 export interface DeskItem {
+  /** 新件的胸牌不印制作术语。 */
+  plainBadge?:true;
   fixedFonts?:true;
   id: string;
   number: number;
@@ -167,6 +172,10 @@ export function readDesign(ctx: DeskContext, input: unknown): Design {
     if (data.sceneless!==true) invalidDesign();
     design.sceneless=true;
   }
+  if (data.illustration!==undefined) {
+    if (!illustrations.includes(data.illustration) || design.coast!==undefined || design.sceneless) invalidDesign();
+    design.illustration=data.illustration;
+  }
   if (data.template !== undefined) {
     if (!['ridge','orbit','folio'].includes(data.template)) invalidDesign();
     design.template = data.template;
@@ -240,6 +249,7 @@ export function copyVersion(ctx:DeskContext,item:DeskItem,source:DesignVersion,d
   copy.name=item.name;
   copy.fixedFonts=item.fixedFonts;
   copy.badgeRole=badgeRole(item);
+  copy.plainBadge=item.plainBadge;
   copy.quantity=source.quantity ?? (item.perStudent && Number.isSafeInteger(count) && count>0 ? count : item.quantity);
   copy.perStudent=item.perStudent;
   copy.nameInTitle=item.nameInTitle;
@@ -252,7 +262,7 @@ export function copyVersion(ctx:DeskContext,item:DeskItem,source:DesignVersion,d
 
 export const itemCommands: DeskCommands = {
   createItem(ctx, { materialId = 'poster', sizeIndex, rowId, quantity: requested, purpose }) {
-    const material = typeof materialId === 'string' && ['poster','banner','badge','handbook'].includes(materialId)
+    const material = typeof materialId === 'string' && ['poster','banner','badge','handbook','certificate'].includes(materialId)
       && MATERIAL_BY_ID.get(materialId);
     if (material && sizeIndex === undefined) sizeIndex = defaultSizeIndex(material);
     if (!material || typeof sizeIndex !== 'number' || !Number.isInteger(sizeIndex) || !material.sizes[sizeIndex] ||
@@ -295,7 +305,7 @@ export const itemCommands: DeskCommands = {
     const quantity=row?.quantity ?? requested ?? (perStudent ? Number(facts.headcount) : 1);
     all.push({
       id: randomUUID(), number: all.length + 1,
-      name, materialId: material.id, sizeIndex, badgeRole:role,
+      name, materialId: material.id, sizeIndex, badgeRole:role, plainBadge:role && true,
       rowId: row?.id ?? null, perStudent, quantity, status: 'pending', removedAt: null,
       versions: [{version: 0, quantity, authorId: ctx.access.actorId, createdAt: ctx.now, design, facts}],
     });

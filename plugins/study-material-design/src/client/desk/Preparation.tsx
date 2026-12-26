@@ -8,13 +8,13 @@ import {formatNames} from './formats.ts'
 import {useEffect,useRef,useState} from 'react'
 import {MATERIAL_BY_ID,sizeLabel} from '../studio/materials.ts'
 import {useDesk} from './context.tsx'
-import {label,purposeOptions,scope,supported,type Choice,type Plan} from './preparation.ts'
+import {batchLimit,isCard,label,purposeOptions,scope,supported,type Choice,type Plan} from './preparation.ts'
 import {designCss} from './designCss.ts'
 import {preparationCss} from './preparationCss.ts'
 
 export function Preparation({disabled=false,onCreated}:{disabled?:boolean;onCreated?:(item:DeskItem)=>void}) {
   const {doc,openStudio,proposalRowId,setIntent}=useDesk()
-  const {plan,theme,direction,visual,available,rows,linked,separate,selected,update,compare,preview,save,verify,busy,pending,error,message,close}=usePreparation(onCreated)
+  const {plan,theme,cards,direction,visual,available,rows,linked,separate,selected,update,compare,preview,save,verify,busy,pending,error,message,close}=usePreparation(onCreated)
   const [material,setMaterial]=useState('poster')
   const change=(row:Choice,patch:Plan['edits'][string])=>update({...plan,edits:{...plan.edits,
     [row.key]:{...plan.edits[row.key],...patch}}})
@@ -32,8 +32,8 @@ export function Preparation({disabled=false,onCreated}:{disabled?:boolean;onCrea
   const excluded=['已关联 '+(linked.join('、')||'无'),'另做或待确认 '+(separate.map(s=>s.text).join('、')||'无'),
     '下批 '+(picked.filter(r=>r.later).map(label).join('、')||'无'),'未选 '+(rows.filter(r=>!r.picked).map(label).join('、')||'无')].join(' / ')
   const blocked=preview && (preview.revision!==doc.revision || preview.payload.briefVersion!==doc.brief?.version)
-    ? '项目或简报已变更，请返回清单重新预览。'
-    : needsReview?.length ? '请先核准设计简报中的'+needsReview.join('、')+'。' :
+    ? '项目或活动资料已变更，请返回清单重新预览。'
+    : needsReview?.length ? '请先确认活动资料中的'+needsReview.join('、')+'。' :
     preview?.items.some(i=>i.quantityPending) ? '印量待核对，请返回清单补齐后重新预览。' : ''
   return <section className="md-design md-prep" aria-label="准备物料">
     <style>{designCss+preparationCss}</style>
@@ -45,40 +45,48 @@ export function Preparation({disabled=false,onCreated}:{disabled?:boolean;onCrea
         {Object.entries(formatNames).map(([id,name])=><option value={'add:'+id} key={id}>独立新增 · {name}</option>)}
         {available.map(r=><option value={r.key} key={r.key}>{label(r)} · {r.basis}</option>)}
       </select>}
-      <select aria-label="试排风格" value={theme} disabled={!!pending || busy || !doc.access.canWrite}
-        onChange={e=>update({...plan,theme:e.target.value})}>
-        {(visual || theme==='visual') && <option value="visual">{direction || '原方向不可用'}</option>}
-        <option value="neutral">基础排版 · 无插画</option>
-        {themes.map((t,i)=><option value={i} key={t.name}>插画 · {t.name} · {t.desc}</option>)}
+      <select aria-label="预览风格" value={theme} disabled={!!pending || busy || !doc.access.canWrite}
+        onChange={e=>update({...plan,theme:e.target.value,basis:visual?.version ?? 0})}>
+        {(visual || theme==='visual') && <option value="visual">项目主视觉 · {direction || '原方向不可用'}</option>}
+        {!!cards.length && <optgroup label="按本活动生成的方向">
+          {cards.map(c=><option value={c.template} key={c.template}>{c.name}</option>)}
+        </optgroup>}
+        <optgroup label="其他风格">
+          <option value="neutral">基础排版 · 无插画</option>
+          {themes.map((t,i)=><option value={i} key={t.name}>固定插画 · {t.desc}</option>)}
+        </optgroup>
       </select>
-      {!!selected.length && <button type="button" className="md-primary" onClick={compare} disabled={(theme==='visual' && (!visual || visual.blocked)) || invalid || !!pending || busy || disabled || !doc.access.canWrite || selected.length>4}>
+      {!!selected.length && <button type="button" className="md-primary" onClick={compare} disabled={(theme==='visual' && (!visual || visual.blocked)) || invalid || !!pending || busy || disabled || !doc.access.canWrite || selected.length>batchLimit}>
         免费预览 {selected.length} 件
       </button>}
     </div>
     <small>{doc.access.canWrite ? '预览不建稿、不派单，增删选择不修改原物料清单。' : '当前仅可查看，请由项目编辑人员核对并保存。'}</small>
     {theme==='visual' && (!visual || visual.blocked) && <p role="alert">原方向或标识已失效，请选择基础排版、手动主题或更换主视觉。</p>}
+    {isCard(theme) && <small>保存时会把「{cards.find(c=>c.template===theme)?.name}」确认为项目主视觉，之后可以更换。</small>}
     {theme==='visual' && visual?.font==='serif' && <small>宋体方向在新稿中采用霞鹜文楷。如需思源黑体，请改选基础排版后重新预览。</small>}
     {message && <div className="md-tools">
       <b role="status">{message}</b>
       <button type="button" className={selected.length?'':'md-primary'} onClick={()=>setIntent('overview')}>查看已保存稿件</button>
+      {doc.access.role==='owner' && <button type="button" onClick={()=>setIntent('delivery')}>准备审稿包</button>}
     </div>}
     {pending && (busy ? <p role="status">正在核对保存结果…</p> : <div className="md-tools" role="alert" tabIndex={0}>
       保存结果待核实，请先查询原批回执。
       <button type="button" onClick={verify}>核实保存结果</button>
       <button type="button" onClick={save} disabled={!doc.access.canWrite}>按原批次重试</button>
     </div>)}
-    {picked.length>4 && <p>已选 {picked.length} 件，每批最多 4 件。请指定留到下批的物料。</p>}
+    {picked.length>batchLimit && <p role="alert">已选 {picked.length} 件，每批最多 {batchLimit} 件。请指定留到下批的物料。</p>}
     {error && <p role="alert" ref={alert} tabIndex={-1}>{error}</p>}
     {invalid && <p role="alert" tabIndex={0}>请核对规格和印量（1 至 100000 的整数），不支持的规格请取消勾选并另做。</p>}
-    {doc.access.canWrite && preview && <SetPreview glyphs={preview.glyphs} items={preview.items} themeName={preview.themeName} excluded={excluded} close={close} save={save} blocked={blocked}/>}
-    {disabled && <p role="status">请先保存或放弃下方的简报修改。</p>}
+    {doc.access.canWrite && preview && <SetPreview glyphs={preview.glyphs} items={preview.items} themeName={preview.themeName} excluded={excluded} close={close} save={save} blocked={blocked}
+      resolve={needsReview?.length ? ()=>{close();setIntent('brief');requestAnimationFrame(()=>document.getElementById('md-brief')?.scrollIntoView({block:'start'}))} : undefined}/>}
+    {disabled && <p role="status">请先保存或放弃下方的活动资料修改。</p>}
     {conflicts.map(f=><p key={f.label}>{f.label}来源冲突 · {f.sources.map(s=>
-      s.source+'「'+s.value+'」'+new Date(s.updatedAt).toLocaleString('zh-CN')).join(' / ')}。请在整套设计中核准简报。</p>)}
+      s.source+'「'+s.value+'」'+new Date(s.updatedAt).toLocaleString('zh-CN')).join(' / ')}。请在整套设计中确认活动资料。</p>)}
     {!!linked.length && <p>已关联 · {linked.join('、')}</p>}
     {separate.map(({id,rowId,text})=><div className="md-tools" key={rowId ?? id}
       tabIndex={-1} ref={rowId && rowId===proposalRowId ? target : undefined}>
       <span>{text}</span>
-      <button type="button" onClick={openStudio}>{id==='certificate'?'去原工作台制作证书':'去原工作台核对'}</button>
+      <button type="button" onClick={openStudio}>去原工作台核对</button>
     </div>)}
     {proposalRowId && !separate.some(r=>r.rowId===proposalRowId) && <p role="status">原提议已处理或移除</p>}
     <fieldset disabled={!!pending || busy || disabled || !doc.access.canWrite}>
@@ -93,7 +101,7 @@ export function Preparation({disabled=false,onCreated}:{disabled?:boolean;onCrea
           {purposeOptions(row).length>1 ? <select aria-label={name+'用途'} value={row.purpose}
             onChange={e=>change(row,{purpose:e.target.value,quantity:undefined})}>
             {purposeOptions(row).map(p=><option key={p}>{p}</option>)}
-          </select> : <span>{row.purpose ?? '学生手册'}</span>}
+          </select> : <span>{row.purpose ?? (row.materialId==='certificate' ? '结营颁发' : '学生手册')}</span>}
           <select disabled={!!row.rowId} aria-label={name+'规格'} value={row.sizeIndex} onChange={e=>change(row,{sizeIndex:Number(e.target.value)})}>
             {material.sizes.map((size,i)=><option key={i} value={i}>{sizeLabel(size)}{!supported(row.materialId,i) && ' · 需另做'}</option>)}
           </select>

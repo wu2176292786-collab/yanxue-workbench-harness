@@ -45,7 +45,7 @@ export const factCommands: DeskCommands = {
     if (action!=='sync' && action!=='keep')
       throw new HttpError(400,'invalid_review','请选择同步或保留手改');
     if (changes.some(c=>!c.confirmed))
-      throw new HttpError(409,'facts_unconfirmed','请先核准简报中的变更');
+      throw new HttpError(409,'facts_unconfirmed','请先确认活动资料中的变更');
     const manual=changes.some(c=>c.conflict);
     if (action==='sync' && manual && replaceManual!==true)
       throw new HttpError(409,'manual_edit','当前件有手改，请逐件确认是否替换');
@@ -58,7 +58,7 @@ export const factCommands: DeskCommands = {
       if (c.conflict && action==='keep') continue;
       if (c.layer==='quantity') {
         const count=Number(c.after);
-        if (!Number.isSafeInteger(count) || count<1) throw new HttpError(400,'invalid_count','请核准学生人数');
+        if (!Number.isSafeInteger(count) || count<1) throw new HttpError(400,'invalid_count','请确认学生人数');
         item.quantity=count;
       } else design[c.layer]=c.after;
     }

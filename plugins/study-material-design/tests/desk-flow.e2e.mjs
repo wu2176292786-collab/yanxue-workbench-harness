@@ -46,10 +46,11 @@ async function start(t) {
   await capture('02-窄屏首页')
   await page.setViewportSize(desktop)
   await button('整套设计').click()
-  await button('核准简报').waitFor()
+  const approve=button(/^(确认活动资料|核准简报)$/)
+  await approve.waitFor()
   await capture('03-整套设计')
-  await button('核准简报').click()
-  await page.getByText('简报已核准').waitFor()
+  await approve.click()
+  await page.getByText(/^(活动资料已确认|简报已核准)$/).waitFor()
   await button('确认主视觉').click()
   await button('更换主视觉').waitFor()
   return {...desk,capture}
@@ -91,6 +92,7 @@ test(baseline?'v0.4.19 · 手动逐件起稿并打开审稿与交付':'DESK-01 �
     await button('确认保存 4 件').click()
     await page.getByText(/回执已核实.*4 件/).waitFor()
     await page.reload()
+    await button('返回整套总览').click()
   }
   await button(/打包审稿/).waitFor()
   await capture('06-四件总览')
@@ -152,7 +154,7 @@ async function verifyFiles({page,button},t) {
     assert.equal(width/height,ratios[index])
     // Read the visible first line on each raster. A correct filename alone
     // would miss an old version or an unmarked image in the ZIP.
-    const strip = index===1 ? {left:45,top:6,width:540,height:28} : {left:45,top:16,width:820,height:40}
+    const strip = index===1 ? {left:90,top:12,width:1080,height:56} : {left:28,top:13,width:640,height:32}
     const pixels = await image.extract(strip).removeAlpha().greyscale()
       .negate({alpha:false}).resize(1050).png().toBuffer()
     const {sample} = await scanTextResidue(pixels)
@@ -198,10 +200,10 @@ async function compareTitle(preview,image) {
     ink+=Math.max(0,235-a[i])
     difference+=Math.abs(a[i]-b[i])
   }
-  assert.ok(ink>10000 && difference/ink<.45,'试排与重开、下载标题字形差异过大 '+(difference/ink).toFixed(3))
+  assert.ok(ink>10000 && difference/ink<.45,'预览与重开、下载标题字形差异过大 '+(difference/ink).toFixed(3))
 }
 
-if (!baseline) test('T04 · 长校名与授权标识从单件试排到重开、审稿 PNG 保留位置和比例',async t=>{
+if (!baseline) test('T04 · 长校名与授权标识从单件预览到重开、审稿 PNG 保留位置和比例',async t=>{
   const {f,go,page,button} = await deskBrowser(t,{viewport:{width:1440,height:1240}})
   const school='山海新区实验小学教育集团第一附属实验小学东校区'
   await f.store.patchProject(f.projectId,{school})
@@ -244,7 +246,7 @@ if (!baseline) test('T04 · 长校名与授权标识从单件试排到重开、�
   await dialog.getByLabel(/已人工核对标识/).check()
   const [file]=await Promise.all([page.waitForEvent('download'),download.click()])
   const sample=await readFile(await file.path())
-  for (const [name,content] of [['试排',preview],['重开审稿',review],['下载审稿',sample]]) {
+  for (const [name,content] of [['预览',preview],['重开审稿',review],['下载审稿',sample]]) {
     if (output) await writeFile(join(output,'T04-'+name+'.png'),content)
     await compareTitle(preview,content)
     const actual=await markBounds(content)

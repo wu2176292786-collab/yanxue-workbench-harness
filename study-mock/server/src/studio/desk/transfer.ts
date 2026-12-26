@@ -14,6 +14,10 @@ export function transfer(item:DeskItem, source:Design, chosen:Field[]) {
   const palette = chosen.includes('palette')
   if (palette && source.coast!==undefined && before.coast!==source.coast && !before.background)
     next={...next,template:'ridge',coast:source.coast}
+  if (palette && source.illustration && !before.background && before.illustration!==source.illustration) {
+    const {coast,sceneless,...rest}=next
+    next={...rest,illustration:source.illustration}
+  }
   const colors=paletteOf(source)
   const previous=paletteOf(before)
   if (palette && colors.some((color,i)=>color!==previous[i])) next = {...next,palette:colors}

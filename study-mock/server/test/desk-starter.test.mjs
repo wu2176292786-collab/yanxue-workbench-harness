@@ -20,7 +20,7 @@ const input = doc => ({
 });
 const design = item => item.versions.at(-1).design;
 
-test('T01/T11 试排核对账号和权限，四件使用项目事实，离开不新增稿件、订单或修订', async t => {
+test('T01/T11 预览核对账号和权限，四件使用项目事实，离开不新增稿件、订单或修订', async t => {
   const {get,post} = await freshDesk(t,{owner:true,memberRole:'viewer',project:{activityDate:'2027-04-12'}});
   const doc = await ok(get());
   const args = input(doc);
@@ -89,9 +89,9 @@ test('T02/T03 每行按来源核对提议、规格、修订，任一行失效不
   for (const invalid of [
     {materialId:'poster',rowId:'pm_agent'}, {materialId:'banner',rowId:'pm_custom',sizeIndex:7},
     {materialId:'poster',rowId:row.id,sizeIndex:0}, {materialId:'poster',rowId:row.id,quantity:11},
-    {materialId:'certificate'}, {materialId:'banner',sizeIndex:8},
+    {materialId:'award'}, {materialId:'banner',sizeIndex:8},
   ]) assert.ok((await post(0,'previewSet',{...args,rows:[rows[0],invalid]})).statusCode>=400);
-  for (const selection of [[],[...rows,rows[0]]])
+  for (const selection of [[],[...rows,...rows]])
     assert.equal((await post(0,'previewSet',{...args,rows:selection})).statusCode,400);
   await projectStore.patchMaterial(projectId,row.id,{specs:{studio:{...spec,rev:2}}});
   const attempt = await post(0,'createSet',{...args,requestId:randomUUID(),previewId:previewSet.previewId});
@@ -99,7 +99,7 @@ test('T02/T03 每行按来源核对提议、规格、修订，任一行失效不
   assert.deepEqual((await ok(get())).state,doc.state);
 });
 
-test('T02 无人数可试排但不虚构份数，冲突日期留空，核准前拒绝保存与送审',async t=>{
+test('T02 无人数可预览但不虚构份数，冲突日期留空，确认前拒绝保存与送审',async t=>{
   const {get,post}=await freshDesk(t,{owner:true,project:{headcount:null,activityDate:'2027-04-12'}});
   const doc=await ok(get());
   const args={...input(doc),rows:[{materialId:'badge',purpose:'学生',quantityPending:true}]};
@@ -138,7 +138,8 @@ test('T04 同批与单件按已确认方向排版，重开保留授权标识，�
     assert.equal(d.template,'orbit');
     assert.equal(d.styles.title.font,visual.font);
     assert.deepEqual(d.palette,visual.palette);
-    assert.equal(d.sceneless,true);
+    assert.equal(d.sceneless,undefined);
+    assert.equal(d.illustration,'通用');
     assert.deepEqual(d.logo,logo);
     assert.equal(d.background,null);
     assert.ok(d.activity.includes(doc.project.school));
@@ -156,7 +157,7 @@ test('T04 同批与单件按已确认方向排版，重开保留授权标识，�
   assert.equal(after.state.items[0].versions.at(-1).blocked,true);
 });
 
-test('T04/T05 起稿后更改简报，学校和标题分别复核，不重复排印活动名',async t=>{
+test('T04/T05 起稿后更改活动资料，学校和标题分别复核，不重复排印活动名',async t=>{
   const {get,post}=await freshDesk(t,{owner:true});
   const doc=await ok(get());
   const args={...input(doc),rows:[rows[0]]};
@@ -170,7 +171,7 @@ test('T04/T05 起稿后更改简报，学校和标题分别复核，不重复排
   assert.equal(design(after.state.items[0]).title,'森林探索营');
 });
 
-test('T11 试排不能跨项目保存，撤销编辑权限后不写入，旧客户端仍可手动指定插画',async t=>{
+test('T11 预览不能跨项目保存，撤销编辑权限后不写入，旧客户端仍可手动指定插画',async t=>{
   const {get,post,workspaceId,workspaceStore,memberId,B}=await freshDesk(t,{owner:true,memberRole:'editor'});
   const doc=await ok(get(B));
   const args={...input(doc),theme:1,rows:[rows[0]]};
@@ -184,4 +185,36 @@ test('T11 试排不能跨项目保存，撤销编辑权限后不写入，旧客�
   const saved=await ok(post(0,'createSet',{theme:1,rows:args.rows,
     briefVersion:owner.brief.version,expectedActorId:owner.access.actorId}));
   assert.equal(design(saved.state.items[0]).coast,1);
+});
+
+test('尚无主视觉时可直接按方向卡起稿，保存一次即确认方向，预览和越权都不写入',async t=>{
+  const {get,post}=await freshDesk(t,{owner:true,project:{activityDate:'2027-04-12'}});
+  const doc=await ok(get());
+  const args={...input(doc),theme:'folio',directionsFingerprint:doc.directionsMeta.fingerprint,
+    rows:[...rows,{materialId:'badge',purpose:'教师',quantity:8},{materialId:'certificate',quantity:120}]};
+  const {previewSet}=await ok(post(0,'previewSet',args));
+  assert.equal(previewSet.items.length,6);
+  assert.equal((await ok(get())).state.visuals,undefined);
+  for (const print of [undefined,'stale'])
+    assert.equal((await post(0,'previewSet',{...args,directionsFingerprint:print})).statusCode,409);
+  const saved=await ok(post(0,'createSet',{...args,requestId:randomUUID(),previewId:previewSet.previewId}));
+  assert.equal(saved.revision,1);
+  assert.equal(saved.state.visuals.length,1);
+  assert.equal(saved.state.visuals[0].template,'folio');
+  for (const item of saved.state.items) {
+    assert.equal(item.visualVersion,1);
+    assert.equal(design(item).template,'folio');
+    assert.deepEqual(design(item).palette,doc.directions[2].palette);
+  }
+  assert.equal((await post(1,'previewSet',args)).statusCode,409);
+});
+
+test('编辑人员不能借起稿确认主视觉',async t=>{
+  const {get,post}=await freshDesk(t,{owner:true,memberRole:'viewer'});
+  const doc=await ok(get());
+  const {previewSet}=await import('../src/studio/desk/starter.ts');
+  const ctx={state:{},brief:doc.brief,assets:[],sheetRows:[],directions:doc.directions,now:1,project:doc.project,
+    directionsFingerprint:doc.directionsMeta.fingerprint,access:{role:'editor',actorId:doc.access.actorId,canWrite:true}};
+  assert.throws(()=>previewSet(ctx,{...input(doc),theme:'ridge',directionsFingerprint:doc.directionsMeta.fingerprint},0),
+    {code:'visual_owner_only'});
 });

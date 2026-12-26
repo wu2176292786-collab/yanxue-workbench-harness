@@ -9,6 +9,7 @@ import { HttpError } from '../../errors.ts';
 import { requiredFontFiles } from '../compositor/fonts.ts';
 import { artwork, type Graphic } from './artwork.ts';
 import { assertAssets, current, getItem, itemSize, type AssetRef, type DeskItem } from './items.ts';
+import { layout } from './layout.ts';
 import { externalIssues, proof } from './proof.ts';
 import { sampleName } from './sampleName.ts';
 import type { DeskContext } from './types.ts';
@@ -110,10 +111,11 @@ export function artworkFont() {
 }
 
 export async function samplePng(source:DeliverySource, item:DeskItem) {
-  const lettered = !!current(item).design.pictureText;
-  const svg = await artworkSvg(source,item,lettered);
   const mark = '仅供审稿 · 禁止送印　'+item.name+' #'+String(item.number).padStart(3,'0')+'　V'+current(item).version;
   const banner = item.materialId==='banner';
+  const lettered = !!current(item).design.pictureText;
+  const svg = await artworkSvg(source,item,lettered);
+  const {width,margin} = layout(item,current(item).design);
   // 只输出受控的类别，校稿说明可能引用尚未上稿的简报、来源和内部批注。
   const {issues} = proof(source.ctx,item);
   const labels:Record<string,string> = {bounds:'超出边界',date:'日期不符',school:'校名不符',theme:'主题不符',
@@ -121,21 +123,26 @@ export async function samplePng(source:DeliverySource, item:DeskItem) {
     contrast:'对比度低',repetition:'疑似重复字','badge-quantity':'核对份数','badge-overlap':'姓名区重叠'};
   const warnings = [...new Set(issues.filter(i=>i.level!=='unknown' || i.required)
     .sort((a,b)=>Number(b.level==='error')-Number(a.level==='error'))
-    .map(i=>labels[i.code] ?? (i.required?'简报待核实':'排版待核实')))];
+    .map(i=>labels[i.code] ?? (i.required?'活动资料待核实':'排版待核实')))];
   const hint = warnings.length ? '警示 · '+warnings.slice(0,3).join('、')+(warnings.length>3?'等':'') : '请人工核对文字和版面';
+  // 单行提示只占安全线以外的裁切边，不压文字，不移动版面。条幅左上角本就空白，沿用角标。
+  const line = '<text x="26" y="31" fill="#fff">'+escape(mark)+'</text>'+
+    '<text x="'+(width-26)+'" y="31" text-anchor="end" fill="#ffda7d">'+escape(hint)+'</text></g>';
   const stamp = lettered ?
     '<g font-family="Source Han Sans CN, PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="700">'+
     '<rect width="100%" height="'+reviewStrip+'" fill="#10254b"/>'+
     '<text x="18" y="31" fill="#fff">'+escape(mark)+'</text>'+
     '<text x="98%" y="31" text-anchor="end" fill="#ffda7d">'+escape(hint)+'</text></g>' :
-    '<g transform="translate(16 10) scale('+(banner?2.3:1)+')" text-anchor="middle" '+
+    !banner ? '<g font-family="Source Han Sans CN, PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="700">'+
+    '<rect x="12" y="6" width="'+(width-24)+'" height="'+(margin-12)+'" rx="8" fill="#10254b"/>'+line :
+    '<g transform="translate(16 10) scale(2.3)" text-anchor="middle" '+
     'font-family="Source Han Sans CN, PingFang SC, Microsoft YaHei, sans-serif" font-size="26" font-weight="700">'+
     '<rect width="740" height="76" rx="8" fill="#10254b" opacity=".96"/>'+
     '<text x="370" y="31" fill="#fff">'+escape(mark)+'</text>'+
     '<text x="370" y="64" fill="#ffda7d">'+escape(hint)+'</text></g>';
   // 像素宽、高都取规格的同一整数倍，避免 A2 或胸牌各边独立取整后改变比例。
   const {w} = itemSize(item);
-  const pixels = w * Math.round((banner ? 4000 : 1200)/w);
+  const pixels = w * Math.round((banner ? 8000 : 1200)/w);
   const rendered = await renderAsync(svg.slice(0,-6)+stamp+'</svg>',{
     font:artworkFont(),fitTo:{mode:'width',value:pixels}
   });

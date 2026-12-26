@@ -101,7 +101,7 @@ export const visualCommands: DeskCommands = {
     }
     const history = visuals(state);
     if (briefVersion !== brief.version || previousVersion !== history.length) {
-      throw new HttpError(409, 'visual_changed', '简报或主视觉已变更，请重新核对');
+      throw new HttpError(409, 'visual_changed', '活动资料或主视觉已变更，请重新核对');
     }
     // 方向内容指纹绑定确认与预览：客户端回传的指纹与本次解析的不一致，
     // 说明确认时看到的不是当前这批方向（例如另一台设备刚重新生成）。缺省则沿用旧行为不核对。

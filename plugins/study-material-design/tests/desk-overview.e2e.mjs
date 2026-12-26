@@ -13,7 +13,7 @@ async function capture(page,name) {
     mask:[page.getByText(/t_[a-z0-9]{16}/)],maskColor:'#63718a'})
 }
 
-test('T12 · 首次进入仅一份项目摘要，键盘开始整套设计并查看试排配色',async t=>{
+test('T12 · 首次进入仅一份项目摘要，键盘开始整套设计并查看预览配色',async t=>{
   const {page,button,go}=await deskBrowser(t,{viewport:{width:390,height:844}})
   await go()
   await button('整套设计').waitFor()
@@ -81,8 +81,8 @@ test('T08 · 改期逐件核对稿面，提醒联系旧件收件方，重开副�
   await page.getByText('已保存 · 第 2 版').waitFor()
   await button('整套设计').click()
   await page.getByLabel('活动日期',{exact:true}).fill('2027-04-19')
-  await button('核准简报').click()
-  await page.getByText('简报已核准').waitFor()
+  await button('确认活动资料').click()
+  await page.getByText('活动资料已确认').waitFor()
   await button('返回整套总览').click()
   assert.match(await next.innerText(),/资料变更 · 4 件/)
   await next.getByRole('button',{name:'逐件复核'}).press('Enter')
@@ -186,8 +186,8 @@ test('T08 · 另一端保存含字版后改期，换底图再同步，不改无�
   await page.reload()
   await button('整套设计').click()
   await page.getByLabel('活动日期',{exact:true}).fill('2027-04-19')
-  await button('核准简报').click()
-  await page.getByText('简报已核准').waitFor()
+  await button('确认活动资料').click()
+  await page.getByText('活动资料已确认').waitFor()
   await button('返回整套总览').click()
   assert.match(await next.innerText(),/资料变更 · 3 件/)
   const facts=page.getByRole('article').filter({hasText:'#001'})
@@ -227,20 +227,20 @@ test('T12 · 键盘从全部待办直达指定稿件，送审断网错误可定�
   await page.getByLabel(/校方确认人/).waitFor()
 })
 
-test('T02 按人数印制的胸牌在学生人数待核准时，优先核准资料，其他件仍可送审',async t=>{
+test('T02 按人数印制的胸牌在学生人数待确认时，优先确认资料，其他件仍可送审',async t=>{
   const {page,button,next}=await startSet(t)
   await button('整套设计').click()
   const count=page.getByLabel('学生人数',{exact:true})
   await count.fill('121')
   await count.fill('120')
   await button('暂存修改').click()
-  await page.getByText('简报已暂存').waitFor()
+  await page.getByText('活动资料已暂存').waitFor()
   await button('返回整套总览').click()
-  assert.match(await next.innerText(),/简报待核准 · 1 件/)
+  assert.match(await next.innerText(),/活动资料待确认 · 1 件/)
   assert.match(await next.innerText(),/待送审 3 件/)
-  await next.getByRole('button',{name:'核准资料'}).click()
-  await button('核准简报').click()
-  await page.getByText('简报已核准').waitFor()
+  await next.getByRole('button',{name:'确认资料'}).click()
+  await button('确认活动资料').click()
+  await page.getByText('活动资料已确认').waitFor()
   await button('返回整套总览').click()
   assert.match(await next.innerText(),/待送审 · 4 件/)
 })
