@@ -50,16 +50,34 @@ export function DesignSlot() {
   useLayoutEffect(()=>{
     if (intent==='single') selectedRow.current?.scrollIntoView({block:'nearest',inline:'nearest'})
   },[intent,active?.id,editor.left])
+  const board = useRef<HTMLElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const [directionOpen,setDirectionOpen]=useState(false)
+  const position = useRef({page:0,board:0,list:0,summary:0})
   const previous = useRef(intent)
   useLayoutEffect(()=>{
     if (intent!=='overview') setPreset(undefined)
-    if (intent==='overview' && previous.current!=='overview') {
-      focus.current?.focus({preventScroll:true})
-      focus.current?.scrollIntoView({block:'nearest'})
-    }
+    const returning=previous.current!=='overview'
     previous.current = intent
-  },[intent])
+    const page=board.current?.closest<HTMLElement>('.md-entry')
+    if (!page || intent!=='overview') return
+    const saved=position.current
+    if (returning) {
+      board.current?.scrollTo(0,saved.board)
+      list.current?.scrollTo(0,saved.list)
+      summaryRef.current?.scrollTo(0,saved.summary)
+      page.scrollTo(0,saved.page)
+      focus.current?.focus({preventScroll:true})
+    }
+    const remember=()=>{saved.page=page.scrollTop}
+    page.addEventListener('scroll',remember)
+    return ()=>page.removeEventListener('scroll',remember)
+  },[intent,!!all.length])
   const choose = (item: DeskItem) => {
+    if (board.current) position.current = {
+      page:board.current.closest('.md-entry')?.scrollTop ?? 0,
+      board:board.current.scrollTop, list:list.current?.scrollTop ?? 0, summary:summaryRef.current?.scrollTop ?? 0,
+    }
     draft.clearError()
     setSelected(item.id)
     setIntent('single')
@@ -90,7 +108,7 @@ export function DesignSlot() {
   const visible = overview ? filtered(doc,filter) : all
   const frozen = busy || draft.saving
   const fields = doc.brief?.fields
-  const summary = overview && <section ref={summaryRef} tabIndex={-1} className="md-summary" aria-label="项目与进度">
+  const summary = overview && <section ref={summaryRef} onScroll={e=>{position.current.summary=e.currentTarget.scrollTop}} tabIndex={-1} className="md-summary" aria-label="项目与进度">
     <strong>{fields?.name.value || doc.project.name}</strong>
     <small>{[fields?.school.value ?? doc.project.school, fields?.activityDate.value ?? doc.project.activityDate,
       fields?.location.value ?? doc.project.location].filter(Boolean).join(' · ')}</small>
@@ -132,7 +150,7 @@ export function DesignSlot() {
       }}>
       {(overview || editor.left) && <aside>
         <strong>物料清单 · {visible.length}</strong>
-        <div className="md-items">
+        <div ref={list} className="md-items" onScroll={e=>{if (overview) position.current.list=e.currentTarget.scrollTop}}>
           {visible.map(i=><button key={i.id} ref={i===active?selectedRow:undefined} type="button" disabled={frozen} aria-pressed={i===active} onClick={()=>choose(i)}>
             <span aria-hidden="true"><DesignPreview item={i} design={draft.changes[i.id]?.design}/></span>
             <span>{itemLabel(i)}{doc.factChanges?.[i.id] && <small style={{color:'#954800'}}>{i.status==='locked'?'终稿待复核':'资料有变更'}</small>}<small>{dimensions(i)} · {i.quantity} 份</small><small>{statuses[i.status]} · {draft.changes[i.id] ? '未保存' : '第 '+current(i).version+' 版'}</small></span>
@@ -141,7 +159,8 @@ export function DesignSlot() {
         {!overview && active && draft.design && <TemplateShelf item={active} design={draft.design}
           update={editor.update} disabled={draft.disabled}/>}
       </aside>}
-      {overview ? <section className="md-board">
+      {overview ? <section ref={board} className="md-board" aria-label="设计画布"
+        onScroll={e=>{position.current.board=e.currentTarget.scrollTop}}>
         <div className="md-tools">
           <strong>设计画布</strong>
           <Zoom name="总览" zoom={zoom} setZoom={setZoom}/>
@@ -149,7 +168,7 @@ export function DesignSlot() {
             onClick={()=>void command('setLayout',{layout:doc.state.layout==='list'?'grid':'list'})}>
             {doc.state.layout==='list'?'切换网格':'切换主次'}</button>
         </div>
-        <details className="md-direction"><summary>项目主视觉 · 查看与调整</summary><VisualSlot/></details>
+        <details className="md-direction" open={directionOpen} onToggle={e=>setDirectionOpen(e.currentTarget.open)}><summary>项目主视觉 · 查看与调整</summary><VisualSlot/></details>
         {!visible.length && <p>当前筛选没有物料，请切换筛选范围</p>}
         <div className="md-art-grid" style={{gridTemplateColumns:
           'repeat(auto-fill,minmax(min(100%,'+Math.round((doc.state.layout==='list'?1.4:1.6)*zoom)+'px),1fr))'}}
