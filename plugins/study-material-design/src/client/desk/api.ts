@@ -52,6 +52,7 @@ export const preparationKey=(doc:DeskDoc,single:boolean)=>preparationPrefix+JSON
 
 // 加载前尚不知道操作者，只判断项目是否需要只读恢复。读取清单内容时再按服务端返回的账号核验。
 function recovering(projectId:string) {
+  if (typeof window==='undefined') return false
   try {
     return Object.keys(sessionStorage).some(key=>key.startsWith(preparationPrefix) &&
       JSON.parse(key.slice(preparationPrefix.length))[1]===projectId &&
