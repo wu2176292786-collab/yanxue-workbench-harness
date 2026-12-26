@@ -18,7 +18,7 @@ export function SampleDownload({item,disabled}:{item:DeskItem;disabled:boolean})
     setError('')
     return ()=>pending.current?.abort()
   },[key,disabled])
-  if (doc.access.role!=='owner' || saved.blocked || !designAvailable(doc,saved.design)) return null
+  if (doc.access.role!=='owner' || !doc.access.canWrite || saved.blocked || !designAvailable(doc,saved.design)) return null
   async function download() {
     const request = new AbortController()
     pending.current = request
