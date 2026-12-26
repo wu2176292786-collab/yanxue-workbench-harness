@@ -67,7 +67,7 @@ async function review(deps:Dependencies,id:string,state:DeskContext['state'],job
   }));
   const team=ws ? await deps.workspaceStore?.getWorkspace(ws) : null;
   const plan=await deps.planningStore?.get(id);
-  return {state,project,verifiedQuoteId,access:{role,canWrite:true,actorId:job.actorId},assets,
+  return {state,project,verifiedQuoteId,access:{role,canWrite:true,actorId:job.actorId},assets,directions:[],
     brief:briefView(project,plan,state,team),sheetRows:await deps.requireProjectStore().listMaterials(id),now:Date.now(),
     asset(assetId:unknown,version:unknown) {
       const asset=assets.find(a=>a.id===assetId && a.version===version);

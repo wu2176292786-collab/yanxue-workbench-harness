@@ -148,3 +148,24 @@ test('试点换用租户键库后仅原租户和原实例可打开，保留浏�
     finally { env[name] = old; }
   }
 });
+
+test('方向缓存按租户域键隔离：缓存行键是 t_…:p_…，不是裸项目号', async t => {
+  const { app, signed, url } = await pilot(t, { allTenants: true });
+  const doc = (await signed(url)).json();
+  assert.equal(doc.directions.length, 3);
+  assert.equal(doc.directionsMeta.source, 'fallback', '未配置文字模型时按静态兜底卡解析');
+  for (const d of doc.directions) {
+    assert.equal(d.art, 'typography');
+    assert.ok(!('scene' in d), '动态方向不带场景键');
+  }
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(process.env.YX_DESK_DB, { readOnly: true });
+  try {
+    const rows = db.prepare('SELECT project FROM direction_cache').all();
+    assert.equal(rows.length, 1);
+    assert.match(String(rows[0].project), /^t_aaaaaaaaaaaaaaaa:p_[A-Za-z0-9]+$/);
+  } finally {
+    db.close();
+  }
+  await app.close();
+});

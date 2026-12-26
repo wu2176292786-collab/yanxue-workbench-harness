@@ -99,11 +99,23 @@ for _name, _operation in (("desk_reviews_immutable", "UPDATE"), ("desk_reviews_r
                     "BEGIN SELECT RAISE(ABORT,'immutable'); END")
 
 
+# Match inspectDesk in store.ts: the direction cache is regenerable and predates
+# this table on migrated pilot files, so absence is not a mismatch. Presence must
+# match exactly. This recovery copies databases for the CURRENT tenant-mode release
+# and keeps the table. A rollback targeting a pre-directions release (whose strict
+# inspectDesk rejects any extra table) is a different operation: it must first DROP
+# TABLE direction_cache — the cache is regenerable, so dropping costs nothing.
+_DIRECTION = ("CREATE TABLE direction_cache ( project TEXT PRIMARY KEY, briefVersion TEXT NOT NULL,"
+              " source TEXT NOT NULL, generatedAt INTEGER NOT NULL, payload TEXT NOT NULL ) STRICT")
+
+
 def _snapshot(db, tenant, prefix, evidence):
     if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
         raise ValueError("invalid pilot snapshot")
     schema = {name: " ".join(sql.split()) for name, sql in db.execute(
         "SELECT name,sql FROM sqlite_schema WHERE sql IS NOT NULL")}
+    if schema.pop("direction_cache", _DIRECTION) != _DIRECTION:
+        raise ValueError("unexpected desk schema")
     if schema not in ({"desks": _DESK}, _PAID):
         raise ValueError("unexpected desk schema")
     rows = {}
@@ -227,6 +239,8 @@ def _publish(source, inputs, identities, output, tenant, before, after, new):
         staged = Path(work) / "desk.sqlite"
         with closing(sqlite3.connect(staged)) as db:
             source.backup(db)
+            # 方向缓存随备份一并保留：它按原键归属、可再生成，本恢复面向当前租户版发布，
+            # 其 schema 校验认识此表。回退到方向生成之前的发布是另一种操作，须先删表（见文件头）。
             db.executemany("UPDATE desks SET revision=?, updatedAt=?, state=? WHERE project=?", edits)
             db.commit()
         staged.chmod(0o600)

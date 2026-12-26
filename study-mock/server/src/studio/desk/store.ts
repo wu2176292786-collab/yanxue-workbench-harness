@@ -33,6 +33,11 @@ export function tenantDeskKey(tenant: string, project: string) {
 const deskSchema = `CREATE TABLE IF NOT EXISTS desks (
       project TEXT PRIMARY KEY, revision INTEGER NOT NULL, updatedAt INTEGER NOT NULL, state TEXT NOT NULL
     ) STRICT`;
+// 方向卡缓存（ADR 0014）：与版本链无关，按租户域 deskKey 隔离。对方向生成之前的既有库
+// 此表可缺省——inspectDesk 接受缺失，openDesk 打开时补上；存在时仍按精确 DDL 比对。
+const directionSchema = `CREATE TABLE IF NOT EXISTS direction_cache (
+      project TEXT PRIMARY KEY, briefVersion TEXT NOT NULL, source TEXT NOT NULL, generatedAt INTEGER NOT NULL, payload TEXT NOT NULL
+    ) STRICT`;
 export const paidSchema = `CREATE TABLE IF NOT EXISTS desk_paid (
     id TEXT PRIMARY KEY,project TEXT NOT NULL,task TEXT NOT NULL,topic TEXT NOT NULL,
     receipt TEXT UNIQUE,ref TEXT,output BLOB) STRICT;
@@ -53,6 +58,8 @@ export function inspectDesk(db: DatabaseSync) {
   const paid = !!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='desk_paid'").get();
   try {
     expected.exec(deskSchema);
+    // 缓存表可再生成：生成之前的既有库没有它不算结构不符，存在则必须精确一致。
+    if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name='direction_cache'").get()) expected.exec(directionSchema);
     if (paid) expected.exec(paidSchema);
     if (JSON.stringify(schema(expected)) !== JSON.stringify(schema(db))) throw new Error('设计台表结构不符');
     return paid;
@@ -93,16 +100,20 @@ export function assertMigratedPilot(path: string, tenant: string) {
 export function openDesk(path: string, tenantMode = false, paidPilot = false) {
   const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
   const db = new DatabaseSync(path);
-  if (tenantMode && !paidPilot && db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name <> 'desks' LIMIT 1").get()) {
+  if (tenantMode && !paidPilot && db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name NOT IN ('desks','direction_cache') LIMIT 1").get()) {
     db.close();
     throw new Error('YX_DESK_TENANT_MODE 不能使用其他业务数据库');
   }
   db.exec('PRAGMA busy_timeout = 3000');
   if (!paidPilot) db.exec(deskSchema);
+  db.exec(directionSchema);
   // Pilot files contain unscoped project IDs. Never attribute them to the first reader.
-  if (db.prepare("SELECT 1 FROM desks WHERE (project GLOB 't_*:p_*') <> ? LIMIT 1").get(Number(tenantMode))) {
-    db.close();
-    throw new Error('设计台数据归属格式不匹配，请核对 YX_DESK_TENANT_MODE 与独立数据库路径');
+  // 方向缓存行与 desks 行同守租户域归属格式：缓存键就是 deskKey，跨租户绝不共享。
+  for (const table of ['desks', 'direction_cache']) {
+    if (db.prepare(`SELECT 1 FROM ${table} WHERE (project GLOB 't_*:p_*') <> ? LIMIT 1`).get(Number(tenantMode))) {
+      db.close();
+      throw new Error('设计台数据归属格式不匹配，请核对 YX_DESK_TENANT_MODE 与独立数据库路径');
+    }
   }
   const read = db.prepare('SELECT revision, updatedAt, state FROM desks WHERE project=?');
   const stamp = db.prepare('SELECT updatedAt FROM desks WHERE project=?');
@@ -111,6 +122,10 @@ export function openDesk(path: string, tenantMode = false, paidPilot = false) {
   const active = db.prepare(`SELECT project FROM desks WHERE EXISTS (
     SELECT 1 FROM json_each(state,'$.jobs') WHERE json_extract(value,'$.status') IN ('queued','dispatched','processing')
   )`);
+  // 方向卡缓存与版本链无关：读写不触碰 revision，过期与重写都发生在事务外。
+  const readCache = db.prepare('SELECT briefVersion, source, generatedAt, payload FROM direction_cache WHERE project=?');
+  const writeCache = db.prepare('INSERT INTO direction_cache VALUES (?,?,?,?,?) ON CONFLICT(project) DO UPDATE SET briefVersion=excluded.briefVersion, source=excluded.source, generatedAt=excluded.generatedAt, payload=excluded.payload');
+  const dropCache = db.prepare('DELETE FROM direction_cache WHERE project=?');
   return {
     paidDb: () => db,
     activeProjects: () => active.all().map(row=>String(row.project)),
@@ -127,6 +142,17 @@ export function openDesk(path: string, tenantMode = false, paidPilot = false) {
       }
     },
     updatedAt: (id: string) => (stamp.get(id)?.updatedAt as number | undefined) ?? null,
+    readDirections(id: string) {
+      const row = readCache.get(id) as { briefVersion: unknown; source: unknown; generatedAt: unknown; payload: unknown } | undefined;
+      if (!row) return null;
+      return { briefVersion: String(row.briefVersion), source: String(row.source), generatedAt: Number(row.generatedAt), payload: String(row.payload) };
+    },
+    upsertDirections(id: string, briefVersion: string, source: string, generatedAt: number, payload: string) {
+      writeCache.run(id, briefVersion, source, generatedAt, payload);
+    },
+    deleteDirections(id: string) {
+      dropCache.run(id);
+    },
     load(id: string): Snapshot {
       const row = read.get(id);
       if (!row) return { revision: 0, updatedAt: null, state: {} };
