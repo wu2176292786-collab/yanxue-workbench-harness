@@ -1,3 +1,4 @@
+import { previewSet, createSet, redactReceipts } from './starter.ts';
 import { longBannerEnabled } from './bannerSpec.ts';
 import {paidPilot,paidSettings} from './paid.ts';
 import { originalFrame } from './framing.ts';
@@ -13,7 +14,7 @@ import { effectiveFinalIds } from './final.ts';
 import { quoteCommands, generationView, expireChangedQuote, expireRepriced, quotes, verifiedApproval } from './quotes.ts';
 import { printIssues, proofs, type PrintInput } from './proof.ts';
 import { redactVisuals } from './visual.ts';
-import { inputVersionOf, regenerateDirections, resolveDirections, type ResolvedDirections } from './directiongen.ts';
+import { inputVersionOf, readDirections, regenerateDirections, resolveDirections, type ResolvedDirections } from './directiongen.ts';
 import { studioSpecOf } from '../sheet.ts';
 import type { WorkspaceStore } from '../../workspaces/store.ts';
 import type { PlanningStore } from '../../planning/store.ts';
@@ -286,7 +287,11 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         .map(row => {
           const {id, materialId, quantity} = row;
           const spec = studioSpecOf(row)?.spec;
-          return {id, materialId, quantity, proposed: spec?.addedBy === 'agent' && !spec.confirmed};
+          const size = spec?.size;
+          const custom = size && 'custom' in size ? size.custom : undefined;
+          return {id, materialId, quantity, proposed: spec?.addedBy === 'agent' && !spec.confirmed,
+            rev:spec?.rev, sizeIndex:size && 'index' in size ? size.index : undefined,
+            customSize:custom && {w:custom.w,h:custom.h,unit:custom.unit}};
         });
       const details = { pressCapability:pressCapability(ctx.press), projectId, project: facts(project), access, assets, sheetRows, longBanner:longBannerEnabled() || undefined };
       const {revision, command, payload} = (req.body ?? {}) as Record<string, unknown>;
@@ -325,7 +330,8 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       // 修订号冲突仍在快照读出后核对，语义不变。
       const paidHandled = write && !!paid && typeof command==='string' && ['paidQuote','paidConfirm','paidCancel'].includes(command);
       const shapeChecked = write && command!=='regenerateDirections' && !paidHandled;
-      const knownCommand = typeof command === 'string' && Object.hasOwn(commands, command);
+      const starting = write && (command==='previewSet' || command==='createSet');
+      const knownCommand = starting || typeof command === 'string' && Object.hasOwn(commands, command);
       if (shapeChecked && ((!knownCommand && !submit && command!=='checkPrint') ||
           typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
           !payload || typeof payload !== 'object' || Array.isArray(payload))) {
@@ -335,7 +341,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       // 缓存键是租户域 deskKey，跨租户绝不共享方向。
       // 任何返回路径（含付费命令）都先解析，视图才能同包返回方向与元信息。
       let pricing=store.load(deskKey);
-      if (local && expireRepriced(pricing.state)) {
+      if (!starting && local && expireRepriced(pricing.state)) {
         store.save(deskKey,pricing,Date.now());
         // 过期重价会推进版本号：重新读取，否则客户端按过期版本号的重生成会被误放行。
         pricing=store.load(deskKey);
@@ -351,14 +357,14 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         const regenerated: ResolvedDirections = await regenerateDirections(store,deskKey,preBrief);
         return respond(regenerated,true);
       }
-      const resolved = await resolveDirections(store,deskKey,preBrief);
+      const resolved = starting ? readDirections(store,deskKey,preBrief) : await resolveDirections(store,deskKey,preBrief);
       if(write&&paid&&typeof command==='string'&&['paidQuote','paidConfirm','paidCancel'].includes(command)){
         const loaded=await loadPaid(projectId);
         if(loaded.revision!==revision||!payload||typeof payload!=='object'||Array.isArray(payload))conflict();
         await paid.action(loaded,command,payload as Record<string,unknown>);
         return respond(resolved,true);
       }
-      return submit ? store.transaction(()=>respond(resolved)) : respond(resolved);
+      return submit || command==='createSet' ? store.transaction(()=>respond(resolved)) : respond(resolved);
 
       function respond(resolved: ResolvedDirections, readOnly=false) {
         const snapshot = store.load(deskKey);
@@ -387,17 +393,21 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
             return item;
           },
         };
-        if (!write||readOnly) {
+        const preview = write && command==='previewSet';
+        if (!write||readOnly||preview) {
+          if (preview && revision!==snapshot.revision) conflict();
+          const extra = preview ? {previewSet:previewSet(context,payload as Record<string,unknown>,snapshot.revision)} : {};
           if (local) expireChangedQuote(context);
+          redactReceipts(snapshot.state,access.actorId);
           redactResults(context);
           redactItems(snapshot.state, assets);
           redactVisuals(snapshot.state, assets);
-          return { ...details, ...snapshot, ...view() };
+          return { ...details, ...snapshot, ...view(), ...extra };
         }
 
         // 形状校验已在方向解析前完成，这里只剩依赖快照的核对与分发。
         const handler = typeof command === 'string' && Object.hasOwn(commands, command) ? commands[command] : undefined;
-        if (!submit && revision !== snapshot.revision) conflict();
+        if (!submit && !starting && revision !== snapshot.revision) conflict();
         if (command==='checkPrint') {
           const {itemId,version,print} = payload as {itemId:string;version:number;print:PrintInput};
           const item = items(snapshot.state).find(i=>i.id===itemId && !i.removedAt);
@@ -408,9 +418,11 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         const input = payload as Record<string, unknown>;
         let changed = true;
         if (submit) changed = (command==='submitBatch' ? submitBatch : submitGeneration)(context,input,revision===snapshot.revision);
+        else if (command==='createSet') changed = createSet(context,input,snapshot.revision,revision);
         else handler!(context,input);
         if (local) expireChangedQuote({...context, brief:brief()});
         const saved = changed ? store.save(deskKey, snapshot, now) : snapshot;
+        redactReceipts(saved.state,access.actorId);
         redactResults({...context,state:saved.state,brief:brief()});
         redactItems(saved.state, assets);
         redactVisuals(saved.state, assets);
