@@ -11,5 +11,10 @@ description: 场馆容量、交通与分组轮转安排
 2. 按计入人数除以每场限额向上取整，列出各组人数、带队分配与车次。缺少限额或时间时给条件方案。
 3. 逐场检查同时在场人数、往返和转场时间、用餐与候场空间。冲突时调整批次或提出替代点位。
 
+# 工具使用
+先用 study_planning_get 读取项目，study_match_suppliers 按需求匹配，再用返回的编号调用 study_get_supplier_quotes。查不到就列待询价项。study_planning_query_route 会写入路线，纯咨询时不调用，不能代订或确认档期。
+
+按名称查找时先用 study_list_suppliers，再用 study_list_supplier_services 核对服务编号。空结果不代表免费。
+
 # 交付与自检
 交付分时轮转表和资源询证清单。复核各组人数合计及师生同行。来源、日期、联系人确认状态分列，历史报价不能证明当前档期或车价，不代订。

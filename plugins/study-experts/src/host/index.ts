@@ -341,7 +341,7 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
         project + '\n本轮可用工具仅有 ' + (tools.map(t => t.name).join('、') || '无') +
         '。不得猜测工具或编号，不加载技能。空结果直接说明缺项，禁止重复探测。' +
         (card.id === 'material-designer' ? '只读核对一次。不提供账单，无法核实扣款。空清单不能推断派单、失败或费用。生成须清单已批准且用户单独发送「确认生成 项目编号 行编号」。' : '') +
-        (card.id === 'course-designer' ? '先读取阶段。课程规划待确认时只写 itinerary.upsert 课程行程，首次填全地点、资源与风险。受保护变更交用户确认，不拆批。保存行程后请用户确认课程规划，确认后才能写 m05、m07、m08、m11、m12。' : '') +
+        (card.id === 'course-designer' ? '先读取阶段。课程规划待确认时只写 itinerary.upsert 课程行程，新增课程只填有依据的内容。已有课程按 fieldSources 区分可直写与待确认字段。被拒后不拆批重试。保存行程后请用户确认课程规划，确认后才能写 m05、m07、m08、m11、m12。' : '') +
         (card.id === 'handbook-designer' ? '先读阶段和版本。前置阶段未确认时只在对话交付待写入草稿，未获成功回执不得称已写入。' : '') +
         '\n仅提供建议或草稿，遵守原有权限、审批与费用确认要求。' }],
     }

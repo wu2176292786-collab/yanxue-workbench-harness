@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "planning-designer",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "expertType": "agent",
   "order": 10,
   "displayName": "研学方案策划师",
@@ -27,7 +27,9 @@
   "tools": {
     "read": [
       "study_planning_get",
-      "study_search_reference_plans"
+      "study_search_reference_plans",
+      "study_rag_query",
+      "study_get_reference_plan"
     ],
     "write": [
       "study_planning_suggest"

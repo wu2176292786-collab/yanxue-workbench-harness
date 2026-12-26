@@ -83,7 +83,7 @@ export function supplierListText(res: any, filters: Record<string, unknown> = {}
     if (s?.missingPriceCount) flags.push(`${s.missingPriceCount} 条没有可用价格`)
     lines.push(`- ${supplierHeader(s)}：${flags.join('，')}`)
   }
-  lines.push('要看服务和报价，用 study_get_supplier_details。', DISCLAIMER)
+  lines.push('用 study_list_supplier_services 查看服务编号，再用 study_get_supplier_quotes 核对报价。', DISCLAIMER)
   return lines.join('\n')
 }
 

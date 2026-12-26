@@ -72,6 +72,24 @@ test('手册、课程和安全专家只读取必要方案与确认状态，普�
   assert.equal(normal.budget.costMinor, 87654)
 })
 
+test('课程师读取白名单纯备课字段来源和直写规则，其他岗位不得到额外数据', async () => {
+  const data = { ...snap, itinerary: [{ itemId: 'it_1', kind: 'course', title: '观鸟', objective: '辨识水鸟',
+    activity: null, assessment: '', resourceNeeds: '', risk: '只观察',
+    fieldSources: { activity: 'empty', assessment: 'empty', objective: 'agent', risk: 'agent', title: 'user',
+      resourceNeeds: 'internal', contact: 'user', bogus: '内部' } }] }
+  const course = await fixture(data)('course-designer', 'get')
+  assert.deepEqual(course.itinerary[0].fieldSources, {
+    activity: 'empty', assessment: 'empty', objective: 'agent', risk: 'agent', title: 'user',
+  })
+  assert.match(course.courseEditRule, /agent.*activity\/assessment\/objective.*empty.*null.*其余字段受保护/)
+  assert.doesNotMatch(JSON.stringify(course), /internal|内部|contact|bogus/)
+  for (const role of ['planning-designer', 'handbook-designer', 'resource-coordinator', 'cost-estimator', 'safety-reviewer', 'unknown']) {
+    const other = await fixture(data)(role, 'get')
+    assert.equal(other.itinerary?.[0]?.fieldSources, undefined)
+    assert.equal(other.courseEditRule, undefined)
+  }
+})
+
 test('策划师看校方预算，成本师能核算明细，计调师看点位，安全员核查应急安排', async () => {
   const run = fixture(snap)
   const planner = await run('planning-designer', 'get')
@@ -235,6 +253,8 @@ test('课程工具保留整批暂停的具体原因，过滤错误中夹带的�
   for (const patch of [{ endAt: '11:30' }, { objective: '辨认候鸟', endAt: '11:30' }]) {
     await assert.rejects(update(patch), (err: Error) => {
       assert.match(err.message, /整批.*未保存.*it_1.*结束时间.*时长.*用户确认/)
+      assert.match(err.message, /待用户确认的课程建议可能已保存.*未见回执前不判断/)
+      assert.doesNotMatch(err.message, /项目毫无|没有任何待确认建议/)
       assert.doesNotMatch(err.message, privateData)
       return true
     })

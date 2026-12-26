@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "handbook-designer",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "expertType": "agent",
   "order": 30,
   "displayName": "研学手册设计师",
@@ -27,7 +27,8 @@
   "tools": {
     "read": [
       "study_planning_get",
-      "study_planning_get_handbook"
+      "study_planning_get_handbook",
+      "study_rag_query"
     ],
     "write": [
       "study_planning_write_handbook",

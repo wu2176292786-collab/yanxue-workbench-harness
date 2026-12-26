@@ -399,7 +399,7 @@ test('模型仅看到岗位清单内的可用工具，切换和移除不影响�
   a.workbench.remove('haihe')
   await Promise.all([first,second,a.send('我是手册设计师')])
   assert.deepEqual(requests.map(r => r.tools), [
-    [generate,read,write], [read,'study_rag_query'], names.sort(),
+    [generate,read,write,'study_rag_query'], [read,'study_rag_query'], names.sort(),
   ])
   assert.equal(requests[0].toolHistory, undefined)
   assert.equal(requests[1].toolHistory, undefined)
@@ -585,11 +585,11 @@ async function planningHarness(t) {
     body:JSON.stringify({projectId, sessionId:'museum'}),
   })
   assert.equal(focus.status, 200, await focus.text())
-  return {open, requests, calls, projectId, otherId, api, faults}
+  return {ctx, open, requests, calls, projectId, otherId, api, faults}
 }
 
 test('方案策划师只在本项目提建议，用户采纳后切换手册设计师仍须遵守阶段和版本限制', async t => {
-  const {open, requests, calls, projectId, otherId, api, faults} = await planningHarness(t)
+  const {ctx, open, requests, calls, projectId, otherId, api, faults} = await planningHarness(t)
   const a = await open('museum')
   a.workbench.summon('planning-designer')
   const path = '/api/projects/' + projectId + '/planning'
@@ -622,6 +622,67 @@ test('方案策划师只在本项目提建议，用户采纳后切换手册设�
   assert.equal(approved.requirements.students.value, 95)
   assert.equal(approved.requirements.students.status, 'confirmed')
   assert.deepEqual(approved.suggestions, [])
+
+  await t.test('生产岗位的实际工具集合按职责隔离，普通消息无付费派单入口', async () => {
+    const hub = await import('../../../plugins/study-context-hub/src/host/index.ts')
+    const rag = await import('../../../plugins/study-rag/src/index.ts')
+    const manual = await import('../../../plugins/study-manual/src/index.ts')
+    await ctx.plugin(hub, {studyApiBase:'http://study.invalid'}).inertia
+    await ctx.plugin(rag, {}).inertia
+    await ctx.plugin(manual, {}).inertia
+    const knowledge = 'study_rag_query'
+    const suppliers = ['study_match_suppliers','study_list_suppliers','study_list_supplier_services','study_get_supplier_quotes']
+    const expected = {
+      'planning-designer':[read,knowledge,'study_search_reference_plans','study_get_reference_plan','study_planning_suggest'],
+      'course-designer':[read,knowledge,'study_planning_update'],
+      'handbook-designer':[read,knowledge,'study_planning_get_handbook',write,generate,'study_planning_record_artifact'],
+      'resource-coordinator':[read,...suppliers,'study_planning_query_route'],
+      'cost-estimator':[read,...suppliers,'study_generate_document'],
+      'safety-reviewer':[read,knowledge,'study_planning_record_review'],
+      'material-designer':['study_get_project','study_sheet_get','study_list_materials','study_sheet_prompt'],
+    }
+    for (const [role, names] of Object.entries(expected)) {
+      a.workbench.summon(role)
+      await a.prompt('检查本岗位的可用工具')
+      assert.deepEqual(requests.at(-1).tools, names.sort(), role)
+    }
+  })
+
+  await t.test('同一关联下，物料设计师实际可读项目、清单正文和物料目录，越权写入与跨项目仍被拒绝', async () => {
+    a.workbench.summon('material-designer')
+    const project = {projectId}
+    const before = await api('GET', '/api/projects/' + projectId + '/studio/sheet')
+    calls.push([
+      ['study_get_project', project],
+      ['study_sheet_get', project],
+      ['study_list_materials', {}],
+    ])
+    const first = requests.length
+    await a.prompt('核对项目、清单和可制作物料目录')
+    assert.deepEqual(requests[first].tools, ['study_get_project', 'study_list_materials', 'study_sheet_get', 'study_sheet_prompt'])
+    const [summary, sheet, catalog] = requests.at(-1).results.slice(-3)
+    assert.match(summary, new RegExp(projectId))
+    assert.match(sheet, /物料清单/)
+    assert.match(catalog, /条幅|海报/)
+    assert.doesNotMatch(sheet, /^Error:/)
+    assert.doesNotMatch(catalog, /^Error:/)
+
+    calls.push([
+      ['study_get_project', project],
+      ['study_sheet_add', {projectId, items: [{materialId: 'banner'}]}],
+      ['study_sheet_get', {projectId: otherId}],
+      ['study_sheet_prompt', {projectId, rowId: 'pm_unapproved'}],
+    ])
+    await a.prompt('尝试在未获授权时改清单或看别的项目')
+    const [allowed, add, foreign, preview] = requests.at(-1).results.slice(-4)
+    assert.ok(allowed.includes(projectId))
+    assert.match(add, /未声明/)
+    assert.match(foreign, /只能操作当前对话已关联的项目/)
+    assert.match(preview, /^Error: 找不到该物料行/)
+    const after = await api('GET', '/api/projects/' + projectId + '/studio/sheet')
+    assert.deepEqual(after.items, before.items)
+    assert.equal(after.items.length, 0)
+  })
 
   a.workbench.summon('handbook-designer')
   const book = {projectId, audience:'student'}
@@ -1059,7 +1120,7 @@ test('实网回放：仅核对时旧批准不授权派单，专家看不到通�
   const {ctx,open,requests} = await harness(t,[],0,{calls:[[call],null,[[image,{projectId,rowId:'pm_other'}],call],null,[call]]})
   ctx.on('study-experts/bound-project',()=>projectId)
   ctx.on('study-experts/authorize-tool',()=>true)
-  ctx.systemPrompt.context({name:'study:image-routing',order:58,text:'请调用 study_sheet_get'})
+  ctx.systemPrompt.context({name:'study:image-routing',order:58,text:'通用派单路由示例'})
   ctx.systemPrompt.context({name:'approval:policy',order:60,text:'保留审批边界'})
   const claimed = []
   ctx.tools.register(defineTool({
@@ -1075,7 +1136,7 @@ test('实网回放：仅核对时旧批准不授权派单，专家看不到通�
   assert.equal(run.claimedAt,null)
   assert.deepEqual(claimed,[])
   assert.deepEqual(requests[0].tools,['study_get_project'])
-  assert.doesNotMatch(JSON.stringify(requests[0].messages),/study_sheet_get|skill-catalog/)
+  assert.doesNotMatch(JSON.stringify(requests[0].messages),/通用派单路由示例|skill-catalog/)
   assert.match(JSON.stringify(requests[0].messages),/保留审批边界/)
   await a.prompt('确认生成 p_test ' + rowId)
   assert.deepEqual(claimed,[rowId])
@@ -1084,7 +1145,7 @@ test('实网回放：仅核对时旧批准不授权派单，专家看不到通�
 })
 
 test('实网回放：三步猜测未声明工具后停止，下一条用户消息可继续',async t=>{
-  const {ctx,open,requests}=await harness(t,[],0,{calls:[['study_sheet_get'],['study_sheet_prompt'],['study_list_materials'],null]})
+  const {ctx,open,requests}=await harness(t,[],0,{calls:[['study_sheet_add'],['study_sheet_update'],['study_register_asset'],null]})
   const {apply}=await import('../../../plugins/study-agent-guard/src/index.ts')
   apply(ctx)
   ctx.on('study-experts/authorize-tool',()=>true)
@@ -1127,7 +1188,7 @@ test('MiniMax 物料 22 步原始工具名序列提前终止，同一步重复�
   assert.equal(requests.length,5)
 })
 test('同一步连续三次猜测不同工具即停止',async t=>{
-  const {ctx,open,requests}=await harness(t,[],0,{calls:[['study_sheet_get','study_sheet_prompt','study_list_materials']]})
+  const {ctx,open,requests}=await harness(t,[],0,{calls:[['study_sheet_add','study_sheet_update','study_register_asset']]})
   const {apply}=await import('../../../plugins/study-agent-guard/src/index.ts')
   apply(ctx)
   const a=await open('parallel')

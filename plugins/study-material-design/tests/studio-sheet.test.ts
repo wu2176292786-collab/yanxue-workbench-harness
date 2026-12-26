@@ -192,3 +192,19 @@ test('静默重读：内容变了才更新，不显示读取中；读失败不�
   await store.refresh()
   assert.equal(store.getSnapshot().sheet?.items.length, 2, '别的项目的清单不采用')
 })
+
+test('物料专家只读清单与有效预览，不返回整份批次和派单参数', async () => {
+  const item = {...ITEM, run:{valid:true, claimed:false, id:'private_batch'}, assetId:'private_asset'}
+  const preview = {item, rowId:item.rowId, size:item.size, prompt:'核对文字', imageGenArgs:{prompt:'private_args'}}
+  const api = {sheet:async()=>({...SHEET, items:[item]}), sheetPrompt:async()=>preview}
+  const tools = studioTools(api as any, () => true)
+  const read = (name:string) => (tools.find(t=>t.name===name) as any)
+    .execute({projectId:'p_1',rowId:item.rowId},{agent:{}})
+  const sheet = await read('study_sheet_get')
+  assert.match(sheet.expertText, /湿地观鸟/)
+  const result = await read('study_sheet_prompt')
+  assert.match(result.expertText, /核对文字/)
+  assert.doesNotMatch(JSON.stringify([sheet,result]), /private_|study_register_asset|generate_image/)
+  item.run.valid = false
+  await assert.rejects(read('study_sheet_prompt'), /有效批准/)
+})

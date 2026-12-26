@@ -170,3 +170,78 @@ test('同轮重排不允许丢弃或放宽页数上限',async()=>{
   ok(await make(4));await f.step();denied(await make());denied(await make(8))
   ok(await make(3));await f.step(true);ok(await make())
 })
+
+test('course stage gates and protected-field decisions are policy blocks, never transient retries', async () => {
+  const messages = [
+    '前一阶段还没有经用户确认，本次未写入。请用户先在策划工作台确认相应阶段，勿重试。写教学章节前须先确认课程规划。',
+    '整批课程未保存。it_47e07493aab04df3 的所需资源（影响行程或时长）、it_47e07493aab04df3 的风险提示（需核对）。请用户确认改动范围，在工作台的课程规划中处理建议，不要自行拆批或重试。',
+    '整批课程未保存。' + '需用户确认。'.repeat(50) + '不要自行拆批或重试。',
+    'not_approved', 'approval_outdated', 'already_dispatched', 'unconfirmed_row',
+    '「条幅」不在用户批准的生成批次里。', '之前的批准不算数了。',
+    '「海报」已经按这份批准派发过一次。', '「队旗」还没有经用户确认，不能生成。',
+    '整批课程未保存。it_1（整课已锁定）。锁定课程只能单独通过 requestUnlock 申请解锁。混合批次请用户在工作台改选，不要自行拆批或重试。',
+  ]
+  for (const failure of messages) {
+    const f = fixture()
+    f.fail(failure)
+    for (let n = 0; n < 2; n++) {
+      const result = await f.call(submit, { markdown: '同一载荷' })
+      assert.equal(result.additionalContexts[0].source.summary, 'guard:policy_blocked')
+      assert.match(result.additionalContexts[0].content[0].text, /正式写入和待确认建议须分别核实.*告知用户.*不要原样重试或绕过限制/)
+      assert.doesNotMatch(result.additionalContexts[0].content[0].text, /瞬时故障|稍后重试/)
+    }
+    const stopped = await f.call(submit, { markdown: '同一载荷' })
+    denied(stopped)
+    assert.equal(stopped.error.info.code, 'STUDY_AGENT_GUARD')
+    assert.match(stopped.error.message, /限制不会因重复提交而改变/)
+    // 修正后的另一份载荷仍是新操作，由工具自己判断是否允许。
+    f.fail()
+    ok(await f.call(submit, { markdown: '修正后的最小载荷' }))
+  }
+})
+
+test('permissions, credits and human verification never receive retry advice', async () => {
+  for (const [failure, kind] of [
+    ['当前专家无权查看物料清单。', 'permission'],
+    ['insufficient_credits: 余额不足', 'insufficient_credits'],
+    ['积分不足，无法生成。', 'insufficient_credits'],
+    ['请完成人机验证', 'human_verification'],
+  ]) {
+    const f = fixture()
+    f.fail(failure)
+    for (let n = 0; n < 2; n++) {
+      const result = await f.call(submit)
+      assert.equal(result.additionalContexts[0].source.summary, `guard:${kind}`)
+      assert.doesNotMatch(result.additionalContexts[0].content[0].text, /瞬时故障|稍后重试/)
+    }
+    denied(await f.call(submit))
+  }
+})
+
+test('unknown service failures do not promise that retrying is safe', async () => {
+  const f = fixture()
+  f.fail('unexpected backend failure')
+  const result = await f.call(submit)
+  assert.equal(result.additionalContexts[0].source.summary, 'guard:service_error')
+  assert.match(result.additionalContexts[0].content[0].text, /先核对上次结果是否生效.*确认是瞬时故障后再/)
+  assert.doesNotMatch(result.additionalContexts[0].content[0].text, /请检查上次结果，瞬时故障可稍后重试/)
+})
+
+test('missing rows and stale revisions are input failures, not transient outages', async () => {
+  for (const failure of ['找不到该物料行', '策划版本已变更，请重新读取后核对。']) {
+    const f = fixture()
+    f.fail(failure)
+    const result = await f.call(submit, { rowId: 'pm_missing' })
+    assert.equal(result.additionalContexts[0].source.summary, 'guard:invalid_input')
+    assert.match(result.additionalContexts[0].content[0].text, /按工具返回的检查结果修正文档或参数/)
+    assert.doesNotMatch(result.additionalContexts[0].content[0].text, /瞬时故障|稍后重试/)
+  }
+})
+
+test('backend transport wording is not mistaken for an invalid argument', async () => {
+  const f = fixture()
+  f.fail('连不上研学数据后端，策划数据暂时读写不了。这不是参数问题，不要换参数重试。')
+  const result = await f.call(submit)
+  assert.equal(result.additionalContexts[0].source.summary, 'guard:network')
+  assert.match(result.additionalContexts[0].content[0].text, /先核对上次结果是否生效/)
+})
