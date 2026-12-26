@@ -210,7 +210,7 @@ test('尚无主视觉时可直接按方向卡起稿，保存一次即确认方�
 });
 
 test('编辑人员不能借起稿确认主视觉',async t=>{
-  const {get,post}=await freshDesk(t,{owner:true,memberRole:'viewer'});
+  const {get}=await freshDesk(t,{owner:true,memberRole:'viewer'});
   const doc=await ok(get());
   const {previewSet}=await import('../src/studio/desk/starter.ts');
   const ctx={state:{},brief:doc.brief,assets:[],sheetRows:[],directions:doc.directions,now:1,project:doc.project,

@@ -57,7 +57,7 @@ test('胸牌与证书一次备齐，教师胸牌按已确认的成人数预填',
 })
 
 test('资料未确认时说明留空原因，并能直接去确认',async t=>{
-  const {page,go,button,f}=await deskBrowser(t)
+  const {page,go,button}=await deskBrowser(t)
   await go()
   await button('整套设计').click()
   await page.getByLabel('活动日期',{exact:true}).fill('2027-04-13')
