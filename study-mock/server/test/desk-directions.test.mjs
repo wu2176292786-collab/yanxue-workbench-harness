@@ -581,3 +581,41 @@ test('配色主题与无插画标记互斥：同现的稿被拒绝，只有主�
   const themed = await post(1, 'saveDraft', { itemId: item.id, version: 0, design: { title: '海滨科考', background: null, template: 'ridge', coast: 0 } });
   assert.equal(themed.statusCode, 200, themed.body);
 });
+
+test('并发的重新生成搭同一趟权威航班：先发起者不会拿到永不落库的孤儿结果', async () => {
+  // 两个标签页同时点重新生成：各跑各的会让先完成的调用方持有的指纹永远对不上缓存，
+  // 随后的确认必被 409 拒掉。同一份简报同一个意图，必须共享一次生成。
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const llm = stubLlm(async () => { await gate; return VALID_GEN; });
+  try {
+    const rows = new Map();
+    const store = {
+      readDirections: id => rows.get(id) ?? null,
+      upsertDirections: (id, briefVersion, source, generatedAt, payload) => rows.set(id, { briefVersion, source, generatedAt, payload }),
+      deleteDirections: id => rows.delete(id),
+    };
+    const brief = fakeBrief({ name: '湿地探索营', theme: '湿地观鸟', location: '崇明东滩' });
+    const first = regenerateDirections(store, 'p_test', brief);
+    const second = regenerateDirections(store, 'p_test', brief);
+    release();
+    const [a, b] = await Promise.all([first, second]);
+    assert.equal(llm.calls.length, 1, '并发重生成只跑一次模型');
+    assert.equal(a.fingerprint, b.fingerprint, '两个调用方拿到同一份结果');
+    assert.equal(rows.size, 1, '缓存只落一份');
+    assert.equal(JSON.parse(rows.get('p_test').payload).inputVersion, a.inputVersion, '落库的就是调用方拿到的');
+  } finally {
+    llm.restore();
+  }
+});
+
+test('遗产草稿切换排版模板明确剥离场景画（ADR 0014 行为，非回归）', () => {
+  // 场景插画与排版几何解绑后，任何切换动作都按方向卡新世界观处理：
+  // 场景画是旧方向的视觉附属，追随旧模板一起撤下。此处固定这一有意行为，防止无意漂移。
+  const legacyDraft = { title: '主题', background: null, template: 'ridge', coast: 0 };
+  const switched = switchTemplate(legacyDraft, 'orbit');
+  assert.equal(switched.sceneless, true, '切换即剥离场景');
+  assert.equal(switched.coast, undefined, '配色主题画一并撤下');
+  // 不动 legacyDraft 本身：渲染路径的既有数据零行为变化由基线对照覆盖。
+  assert.equal(legacyDraft.sceneless, undefined);
+});

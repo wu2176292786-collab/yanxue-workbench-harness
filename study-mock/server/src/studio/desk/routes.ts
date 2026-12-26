@@ -334,8 +334,12 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       // 方向卡按命令前的简报惰性解析：确认命令核对的就是客户端预览的这份，缓存在版本链之外，
       // 缓存键是租户域 deskKey，跨租户绝不共享方向。
       // 任何返回路径（含付费命令）都先解析，视图才能同包返回方向与元信息。
-      const pricing=store.load(deskKey);
-      if (local && expireRepriced(pricing.state)) store.save(deskKey,pricing,Date.now());
+      let pricing=store.load(deskKey);
+      if (local && expireRepriced(pricing.state)) {
+        store.save(deskKey,pricing,Date.now());
+        // 过期重价会推进版本号：重新读取，否则客户端按过期版本号的重生成会被误放行。
+        pricing=store.load(deskKey);
+      }
       const preBrief = briefView(project, planning, pricing.state, team);
       if (write && command==='regenerateDirections') {
         if (!payload || typeof payload!=='object' || Array.isArray(payload) || typeof revision!=='number' ||

@@ -101,8 +101,10 @@ for _name, _operation in (("desk_reviews_immutable", "UPDATE"), ("desk_reviews_r
 
 # Match inspectDesk in store.ts: the direction cache is regenerable and predates
 # this table on migrated pilot files, so absence is not a mismatch. Presence must
-# match exactly. Rollback copies for a previous release must drop it — the old
-# release's strict schema inspection rejects any extra table.
+# match exactly. This recovery copies databases for the CURRENT tenant-mode release
+# and keeps the table. A rollback targeting a pre-directions release (whose strict
+# inspectDesk rejects any extra table) is a different operation: it must first DROP
+# TABLE direction_cache — the cache is regenerable, so dropping costs nothing.
 _DIRECTION = ("CREATE TABLE direction_cache ( project TEXT PRIMARY KEY, briefVersion TEXT NOT NULL,"
               " source TEXT NOT NULL, generatedAt INTEGER NOT NULL, payload TEXT NOT NULL ) STRICT")
 
@@ -237,8 +239,8 @@ def _publish(source, inputs, identities, output, tenant, before, after, new):
         staged = Path(work) / "desk.sqlite"
         with closing(sqlite3.connect(staged)) as db:
             source.backup(db)
-            # 方向缓存随备份一并保留：它按原键归属、可再生成，旧版单租户打开不检查额外表；
-            # 删掉它反而让恢复后的方向重新生成、与迁移前证据对不上。
+            # 方向缓存随备份一并保留：它按原键归属、可再生成，本恢复面向当前租户版发布，
+            # 其 schema 校验认识此表。回退到方向生成之前的发布是另一种操作，须先删表（见文件头）。
             db.executemany("UPDATE desks SET revision=?, updatedAt=?, state=? WHERE project=?", edits)
             db.commit()
         staged.chmod(0o600)

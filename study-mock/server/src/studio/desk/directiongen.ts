@@ -236,7 +236,13 @@ type FlightResult = Omit<Annotated, 'payload'>;
 
 // 同一进程内同一项目的惰性生成只跑一次：并发 GET 共享同一个 Promise。
 // 手动重新生成不进这张表——它独立跑自己的产出，也不许别的请求搭它的航班。
-const inflight = new WeakMap<CacheStore, Map<string, Promise<FlightResult>>>();
+interface Flight {
+  /** lazy：惰性生成航班，重生成发起时它被接管作废；regen：权威航班，后来者共享。 */
+  kind: 'lazy' | 'regen';
+  task: Promise<FlightResult>;
+}
+
+const inflight = new WeakMap<CacheStore, Map<string, Flight>>();
 
 function directionsFingerprint(generatedAt: number, pack: DirectionPack): string {
   const content = createHash('sha256')
@@ -303,7 +309,8 @@ function dropPayload(annotated: Annotated): FlightResult {
 async function generate(store: CacheStore, projectId: string, brief: Brief): Promise<FlightResult> {
   let byProject = inflight.get(store);
   if (!byProject) inflight.set(store, byProject = new Map());
-  let pending = byProject.get(projectId);
+  const registered = byProject.get(projectId);
+  let pending = registered?.task;
   if (!pending) {
     // 航班内部完成产出和落库，全部用发起者的简报：搭航班的请求共享同一份结果，
     // 绝不以自己的简报重复落库（否则元信息嵌入的是搭机者指纹，内容却是发起者的）。
@@ -314,7 +321,7 @@ async function generate(store: CacheStore, projectId: string, brief: Brief): Pro
         const pack = await produce(brief);
         const annotated = annotate(brief, pack);
         // 落库前核对身份：手动重新生成已经接管了这个项目，本航班的结果只能返回、不能覆盖缓存。
-        if (byProject!.get(projectId) === task) return persist(store, projectId, annotated);
+        if (byProject!.get(projectId)?.task === task) return persist(store, projectId, annotated);
         return dropPayload(annotated);
       } catch {
         // 防线：产出失败已折成兜底卡，这里只兜意料外的异常，保证航班承诺永不拒绝。
@@ -322,10 +329,10 @@ async function generate(store: CacheStore, projectId: string, brief: Brief): Pro
       }
     })();
     pending = task;
-    byProject.set(projectId, task);
+    byProject.set(projectId, { kind: 'lazy', task });
     // 完成后放行下一次生成；若已被重新生成接管则登记早已移除，这里不动它。
     void task.finally(() => {
-      if (byProject!.get(projectId) === task) byProject!.delete(projectId);
+      if (byProject!.get(projectId)?.task === task) byProject!.delete(projectId);
     });
   }
   return pending;
@@ -361,6 +368,11 @@ export async function resolveDirections(store: CacheStore, projectId: string, br
  * 失败时同样落兜底卡——用户看到的是方向，不是报错。
  */
 export async function regenerateDirections(store: CacheStore & { deleteDirections(project: string): void }, projectId: string, brief: Brief): Promise<ResolvedDirections> {
+  // 并发的重生成搭同一趟权威航班：两个标签页同时点重新生成是同一个意图、同一份简报，
+  // 各跑各的会让先完成的调用方拿到永不落库的孤儿结果，随后的确认必被指纹拒掉。
+  // 惰性航班不在此列——重生成的语义就是丢弃缓存强制新鲜生成，绝不搭在飞的惰性生成。
+  const existing = inflight.get(store)?.get(projectId);
+  if (existing?.kind === 'regen') return { ...await existing.task, stale: false };
   store.deleteDirections(projectId);
   // 重新生成登记为权威航班：在飞的惰性航班落库时身份核对失败被丢弃；
   // 窗口内新到的惰性请求搭这趟航班共享结果——它就是这个项目当前想要的内容。
@@ -370,16 +382,16 @@ export async function regenerateDirections(store: CacheStore & { deleteDirection
   task = (async () => {
     try {
       const annotated = annotate(brief, await produce(brief));
-      if (byProject!.get(projectId) === task) return persist(store, projectId, annotated);
+      if (byProject!.get(projectId)?.task === task) return persist(store, projectId, annotated);
       return dropPayload(annotated);
     } catch {
       // 防线与惰性航班一致：产出失败已折成兜底卡，这里只兜意料外的异常。
       return dropPayload(annotate(brief, { sceneType: null, directions: fallbackDirections(brief), sparse: sparseBrief(brief) }));
     }
   })();
-  byProject.set(projectId, task);
+  byProject.set(projectId, { kind: 'regen', task });
   void task.finally(() => {
-    if (byProject!.get(projectId) === task) byProject!.delete(projectId);
+    if (byProject!.get(projectId)?.task === task) byProject!.delete(projectId);
   });
   return { ...await task, stale: false };
 }
