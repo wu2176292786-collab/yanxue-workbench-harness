@@ -1,3 +1,5 @@
+import type {DeskItem} from './items.ts'
+import {themes} from './coast.ts'
 import {PressNotice} from './PressNotice.tsx'
 import {SetPreview} from './SetPreview.tsx'
 import {usePreparation} from './usePreparation.ts'
@@ -9,9 +11,9 @@ import {label,purposeOptions,scope,supported,type Choice,type Plan} from './prep
 import {designCss} from './designCss.ts'
 import {preparationCss} from './preparationCss.ts'
 
-export function Preparation({disabled=false}:{disabled?:boolean}) {
+export function Preparation({disabled=false,onCreated}:{disabled?:boolean;onCreated?:(item:DeskItem)=>void}) {
   const {doc,openStudio,proposalRowId}=useDesk()
-  const {plan,rows,linked,separate,selected,update,compare,preview,save,verify,busy,pending,error,message,close}=usePreparation()
+  const {plan,theme,direction,visual,available,rows,linked,separate,selected,update,compare,preview,save,verify,busy,pending,error,message,close}=usePreparation(onCreated)
   const [material,setMaterial]=useState('poster')
   const change=(row:Choice,patch:Plan['edits'][string])=>update({...plan,edits:{...plan.edits,
     [row.key]:{...plan.edits[row.key],...patch}}})
@@ -33,12 +35,25 @@ export function Preparation({disabled=false}:{disabled?:boolean}) {
   return <section className="md-design md-prep" aria-label="准备物料">
     <style>{designCss+preparationCss}</style>
     <div className="md-tools">
-      <strong>准备物料 · 本批新增 {selected.length} 件</strong>
-      <button type="button" className="md-primary" onClick={compare} disabled={invalid || !!pending || busy || disabled || !doc.access.canWrite || !selected.length || selected.length>4}>
+      <strong>{onCreated?'单件补做':'准备物料'} · 本批新增 {selected.length} 件</strong>
+      {onCreated && <select aria-label="单件品类与来源" disabled={!!pending || busy} value={plan.single}
+        onChange={e=>update({...plan,single:e.target.value})}>
+        {!rows.length && <option value={plan.single} disabled>原清单行不可用，请重新选择</option>}
+        {Object.entries(formatNames).map(([id,name])=><option value={'add:'+id} key={id}>独立新增 · {name}</option>)}
+        {available.map(r=><option value={r.key} key={r.key}>{label(r)} · {r.basis}</option>)}
+      </select>}
+      <select aria-label="试排风格" value={theme} disabled={!!pending || busy}
+        onChange={e=>update({...plan,theme:e.target.value})}>
+        {(visual || theme==='visual') && <option value="visual">{direction || '原方向不可用'}</option>}
+        <option value="neutral">基础排版 · 无插画</option>
+        {themes.map((t,i)=><option value={i} key={t.name}>插画 · {t.name} · {t.desc}</option>)}
+      </select>
+      <button type="button" className="md-primary" onClick={compare} disabled={(theme==='visual' && (!visual || visual.blocked)) || invalid || !!pending || busy || disabled || !doc.access.canWrite || !selected.length || selected.length>4}>
         免费预览 {selected.length} 件
       </button>
     </div>
     <small>按活动用途建议，可调整。预览不建稿、不派单，增删选择不修改原物料清单。</small>
+    {theme==='visual' && (!visual || visual.blocked) && <p role="alert">原方向或标识已失效，请选择基础排版、手动主题或更换主视觉。</p>}
     {message && <p role="status">{message}</p>}
     {pending && (busy ? <p role="status">正在核对保存结果…</p> : <div className="md-tools" role="alert">
       保存结果待核实，请先查询原批回执。
@@ -48,7 +63,7 @@ export function Preparation({disabled=false}:{disabled?:boolean}) {
     {picked.length>4 && <p>已选 {picked.length} 件，每批最多 4 件。请指定留到下批的物料。</p>}
     {error && <p role="alert" ref={alert} tabIndex={-1}>{error}</p>}
     {invalid && <p role="alert">请核对规格和印量（1 至 100000 的整数），不支持的规格请取消勾选并另做。</p>}
-    {preview && <SetPreview items={preview.items} themeName="基础排版" excluded={excluded} close={close} save={save} blocked={blocked}/>}
+    {preview && <SetPreview items={preview.items} themeName={preview.themeName} excluded={excluded} close={close} save={save} blocked={blocked}/>}
     {disabled && <p role="status">请先保存或放弃下方的简报修改。</p>}
     {conflicts.map(f=><p key={f.label}>{f.label}来源冲突 · {f.sources.map(s=>
       s.source+'「'+s.value+'」'+new Date(s.updatedAt).toLocaleString('zh-CN')).join(' / ')}。请在下方简报核准。</p>)}
@@ -81,13 +96,13 @@ export function Preparation({disabled=false}:{disabled?:boolean}) {
             <PressNotice doc={doc} materialId={row.materialId} sizeIndex={row.sizeIndex}/></small>
         </div>
       })}
-      <div className="md-tools">
+      {!onCreated && <div className="md-tools">
         <select aria-label="独立新增品类" value={material} onChange={e=>setMaterial(e.target.value)}>
           {Object.entries(formatNames).map(([id,name])=><option value={id} key={id}>{name}</option>)}
         </select>
         <button type="button" onClick={add}>添加一件</button>
         <small>独立新增，可为同一品类选择不同用途。</small>
-      </div>
+      </div>}
     </fieldset>
   </section>
 }

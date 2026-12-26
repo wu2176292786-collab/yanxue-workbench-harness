@@ -1,3 +1,6 @@
+import {items,type DeskItem} from './items.ts'
+import {visuals} from './visual.ts'
+import {themes} from './coast.ts'
 import {useEffect,useRef,useState} from 'react'
 import {ApiError} from '../pages/api.ts'
 import type {DeskDoc} from './api.ts'
@@ -6,6 +9,7 @@ import {checklist,setPayload,type Choice,type Plan} from './preparation.ts'
 import {formatNames} from './formats.ts'
 
 type Preview=NonNullable<DeskDoc['previewSet']> & {
+  themeName:string
   revision:number
   payload:ReturnType<typeof setPayload>
 }
@@ -18,20 +22,21 @@ type Batch={
 }
 type Local={plan:Plan;pending?:Batch;resume?:boolean}
 type Receipt={requestId:string;actorId:string;itemIds:string[]}
-const key=(doc:DeskDoc)=>'desk.preparation.v1.'+JSON.stringify([doc.access.actorId,doc.projectId])
+const key=(doc:DeskDoc,single:boolean)=>'desk.preparation.v1.'+JSON.stringify([doc.access.actorId,doc.projectId,single])
 
 // 先重新取得有权限的项目文档。浏览器只保留本标签页的清单输入和原批请求，不缓存画面或素材。
-function restore(doc:DeskDoc):Local|undefined {
+function restore(doc:DeskDoc,single:boolean):Local|undefined {
   if (!doc.access.canWrite) return
   try {
-    const entry:Local=JSON.parse(sessionStorage.getItem(key(doc)) ?? 'null')
+    const entry:Local=JSON.parse(sessionStorage.getItem(key(doc,single)) ?? 'null')
     if (entry?.plan?.edits && entry.plan.extra.every(r=>Object.hasOwn(formatNames,r.materialId))) return entry
   } catch { /* 本机存储不可用时仍允许免费试排。 */ }
 }
-export const resumePreparation=(doc:DeskDoc)=>!!restore(doc)?.resume
+export const resumePreparation=(doc:DeskDoc)=>restore(doc,false)?.resume ? 'brief' :
+  restore(doc,true)?.resume ? 'add' : undefined
 
 function remaining(plan:Plan,rows:Choice[]):Plan {
-  const next:Plan={edits:{},extra:[]}
+  const next:Plan={edits:{},extra:[],theme:plan.theme}
   for (const row of rows) {
     if (row.picked && !row.later) continue
     const extra=plan.extra.find(e=>e.key===row.key)
@@ -41,11 +46,17 @@ function remaining(plan:Plan,rows:Choice[]):Plan {
   return next
 }
 
-export function usePreparation() {
+export function usePreparation(onCreated?: (item:DeskItem)=>void) {
   const {doc,run,reload}=useDesk()
-  const [local,setLocal]=useState<Local>(()=>restore(doc) ?? {plan:{edits:{},extra:[]}})
+  const single=!!onCreated
+  const initial:Plan={edits:{},extra:[],single:single?'add:poster':undefined}
+  const [local,setLocal]=useState<Local>(()=>restore(doc,single) ?? {plan:initial})
   const {plan,pending}=local
-  const {rows,linked,separate}=checklist(doc,plan)
+  const {rows,linked,separate,available}=checklist(doc,plan)
+  const visual=visuals(doc).at(-1)
+  const theme=plan.theme ?? (visual?'visual':'neutral')
+  const direction=visual ? visual.name+' · 第 '+visual.version+' 版' : ''
+  const themeName=theme==='visual'?direction:theme==='neutral'?'基础排版':themes[Number(theme)]?.name ?? ''
   const selected=rows.filter(r=>r.picked && !r.later)
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
@@ -53,7 +64,7 @@ export function usePreparation() {
   const [preview,setPreview]=useState<Preview>()
   const lock=useRef(false)
   function store(next:Local) {
-    try {sessionStorage.setItem(key(doc),JSON.stringify(next))}
+    try {sessionStorage.setItem(key(doc,single),JSON.stringify(next))}
     catch {
       setError('本机无法保留批次，请允许浏览器存储后再保存。')
       return false
@@ -70,6 +81,13 @@ export function usePreparation() {
       r.itemIds.length===pending.payload.rows.length)
   useEffect(()=>{
     if (!receipt || !pending) return
+    if (onCreated) {
+      if (!store({plan:initial})) return
+      const item=items(doc).find(i=>i.id===receipt.itemIds[0])
+      if (item) onCreated(item)
+      else setMessage('原批次已保存，此稿已移除，请返回总览核对。')
+      return
+    }
     const plan=pending.remaining
     const count=checklist(doc,plan).rows.filter(r=>r.picked).length
     if (!store({plan,resume:count>0})) return
@@ -82,11 +100,11 @@ export function usePreparation() {
     setBusy(true)
     setError('')
     try {
-      const payload=setPayload(doc,plan,selected,'neutral')
+      const payload=setPayload(doc,plan,selected,theme)
       const next=await run('previewSet',payload)
       if (!next.previewSet?.previewId || next.previewSet.items.length!==selected.length)
         throw Error('未取得完整预览，请重新核对。')
-      setPreview({...next.previewSet,payload,revision:next.revision})
+      setPreview({...next.previewSet,payload,themeName,revision:next.revision})
     } catch (e) {
       setError(e instanceof Error ? e.message : '试排失败，请重新核对。')
       await reload().catch(()=>{})
@@ -123,6 +141,6 @@ export function usePreparation() {
     try {await reload()} catch {setError('暂时无法查询，请恢复网络后重查。')}
     finally {setBusy(false)}
   }
-  return {plan,rows,linked,separate,selected,update,compare,preview,save,verify,busy,pending,error,message,
+  return {plan,available,visual,theme,direction,rows,linked,separate,selected,update,compare,preview,save,verify,busy,pending,error,message,
     close:()=>setPreview(undefined)}
 }

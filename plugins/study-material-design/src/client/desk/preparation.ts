@@ -20,6 +20,8 @@ export interface Choice {
   basis:string
 }
 export type Plan = {
+  theme?:string
+  single?:string
   extra:{key:string;materialId:string}[]
   edits:Record<string,Partial<Pick<Choice,'purpose'|'sizeIndex'|'quantity'|'picked'|'later'>>>
 }
@@ -82,7 +84,12 @@ export function checklist(doc:DeskDoc,plan:Plan) {
   if (certificate && !sources.some(r=>r.materialId==='certificate')) separate.push({id:'certificate',
     text:'需另做 · 研学证书 · '+(certificate.quantity?certificate.quantity+' 份':'印量待核对')+' · '+certificate.reason})
   for (const {key,materialId} of plan.extra) append(key,materialId,undefined,true)
-  return {rows,linked,separate}
+  if (plan.single) {
+    const available=rows.filter(r=>r.rowId)
+    for (const id of Object.keys(formatNames)) append('add:'+id,id,undefined,true)
+    return {rows:rows.filter(r=>r.key===plan.single),available,linked,separate}
+  }
+  return {rows,linked,separate,available:[]}
 }
 
 export function setPayload(doc:DeskDoc,plan:Plan,selected:Choice[],theme:string) {
