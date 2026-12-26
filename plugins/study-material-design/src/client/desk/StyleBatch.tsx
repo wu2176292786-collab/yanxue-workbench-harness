@@ -18,7 +18,7 @@ export const openStyleBatch = () => window.dispatchEvent(new Event('desk:open-st
 
 function differences(item:DeskItem,next:Design) {
   const before = current(item).design
-  const font = {sans:'黑体',serif:'宋体'}
+  const font = item.fixedFonts ? {sans:'思源黑体',serif:'霞鹜文楷'} : {sans:'黑体',serif:'宋体'}
   const changes:string[] = []
   const oldColors=paletteOf(before), colors=paletteOf(next)
   if (colors.some((color,i)=>color!==oldColors[i])) changes.push('色板 '+oldColors.join('、')+' → '+colors.join('、'))
@@ -37,6 +37,7 @@ function differences(item:DeskItem,next:Design) {
 export function StyleBatch({dirty,onQuote}:{dirty:Record<string,unknown>;onQuote:(ids:string[])=>void}) {
   const {doc,run,reload} = useDesk()
   const dialog = useRef<HTMLDialogElement>(null)
+  const undoDialog=useRef<HTMLDialogElement>(null)
   const [retry,setRetry] = useState(false)
   const [revision,setRevision] = useState<number>()
   const [source,setSource] = useState('')
@@ -98,21 +99,42 @@ export function StyleBatch({dirty,onQuote}:{dirty:Record<string,unknown>;onQuote
       setError(e instanceof Error ? e.message : '操作未确认')
     } finally {setBusy(false)}
   }
+  const restore=last?.targets.filter(t=>last.changed.includes(t.itemId)).map(({itemId,version})=>{
+    const item=(doc.state.items as DeskItem[]).find(i=>i.id===itemId)
+    const prior=item?.versions.find(v=>v.version===version)
+    const reason=!item || item.removedAt ? '已移除' :
+      item.status!=='editing' ? statuses[item.status] :
+      current(item).version!==version+1 ? '已有第 '+current(item).version+' 版' :
+      !prior || prior.blocked || current(item).blocked ? '原版或当前素材失效' : ''
+    return {itemId,name:item ? itemLabel(item) : '原稿',version,reason}
+  }) ?? []
+  const restorable=restore.filter(r=>!r.reason).length
+  const unsaved=restore.filter(r=>dirty[r.itemId] && !r.reason)
   const undo = async () => {
-    if (!last) return
+    if (!last || busy || unsaved.length || !restorable) return
     setBusy(true)
     try {
       const next = await run('undoStyleBatch',{batchId:last.id})
       const n = batches(next).find(b=>b.id===last.id)!.restored!.length
       setNotice('已恢复 '+n+' 件 · 跳过 '+(last.changed.length-n)+' 件')
     } catch(e) {setNotice(e instanceof Error?e.message:'恢复失败')}
-    finally {setBusy(false)}
+    finally {setBusy(false);undoDialog.current?.close()}
   }
   return <>
     <button type="button" disabled={busy} onClick={open}>套用风格</button>
     {notice && <span role="status">{notice}</span>}
-    {last && <button type="button" disabled={busy||last.changed.some(id=>!!dirty[id])}
-      title="仅恢复仍可编辑且没有新版本的物料" onClick={()=>void undo()}>撤销本批 · {last.changed.length} 件</button>}
+    {last && <>
+      <button type="button" disabled={busy} onClick={()=>undoDialog.current?.showModal()}>撤销本批 · {last.changed.length} 件</button>
+      <dialog key={last.id} ref={undoDialog} className="md-batch" aria-label="撤销本批风格">
+        <strong>可恢复 {restorable} 件 · 跳过 {restore.length-restorable} 件</strong>
+        {restore.map(r=><p key={r.itemId}>{r.name} · {r.reason ? '跳过，'+r.reason : '可恢复第 '+r.version+' 版内容，另存为新版'}</p>)}
+        {!!unsaved.length && <p role="alert">请先处理未保存的修改（{unsaved.map(r=>r.name).join('、')}）。</p>}
+        <footer className="md-tools">
+          <button type="button" disabled={busy} onClick={()=>undoDialog.current?.close()}>取消</button>
+          <button type="button" disabled={busy || !!unsaved.length || !restorable} onClick={()=>void undo()}>确认恢复 {restorable} 件</button>
+        </footer>
+      </dialog>
+    </>}
     <dialog ref={dialog} className="md-batch" aria-label="整套风格预览" onClose={()=>setRevision(undefined)} onCancel={e=>{if(busy)e.preventDefault()}}>
       <style>{`
         .md-batch{width:min(910px,92vw);box-sizing:border-box;background:var(--md-paper);color:inherit;border:1px solid var(--md-line);border-radius:16px;padding:12px 22px;max-height:92dvh}

@@ -39,12 +39,15 @@ export interface DesignVersion {
   blocked?: boolean;
 }
 export interface DeskItem {
+  fixedFonts?:true;
   id: string;
   number: number;
   rowId: string | null;
   materialId: string;
   sizeIndex: number;
   quantity: number;
+  perStudent?:boolean;
+  nameInTitle?:true;
   quantityPending?:true;
   visualVersion?:number;
   name: string;
@@ -76,11 +79,15 @@ export function designAvailable(doc: DeskDoc, design: Design) {
 export const itemSize = (item: DeskItem) => MATERIAL_BY_ID.get(item.materialId)!.sizes[item.sizeIndex]!
 export const dimensions = (item: DeskItem) => sizeLabel(itemSize(item))
 
+export function needsDeliveryReview(doc:DeskDoc,item:DeskItem) {
+  return !!doc.factChanges?.[item.id]?.length || (item.status==='locked' && !doc.effectiveFinalIds?.includes(item.id))
+}
+
 // Changing identity, a saved version or any selected asset invalidates local review.
 export function deliveryKey(doc:DeskDoc,item:DeskItem) {
   const {actorId,role,canWrite}=doc.access
   const {version,design,blocked}=current(item)
   const ref=(value?:AssetRef|null)=>value && [value.id,value.version,value.ownerId,!!findAsset(doc,value)]
   return JSON.stringify([doc.projectId,doc.revision,actorId,role,canWrite,item.id,version,item.status,
-    item.quantity,item.sizeIndex,blocked,ref(design.background),ref(design.logo)])
+    item.quantity,item.sizeIndex,blocked,needsDeliveryReview(doc,item),ref(design.background),ref(design.logo)])
 }

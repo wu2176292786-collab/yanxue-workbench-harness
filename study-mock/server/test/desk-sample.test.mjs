@@ -152,20 +152,22 @@ test('四类审稿图的像素比例等于所选规格，文件名标明母版�
   }
 });
 
-test('简报改变后审稿图带上可见警示，不泄露简报原文',async t=>{
+test('简报改期后单件和打包一样暂停取件，错误不泄露简报原文',async t=>{
   const {post,download,A,itemId,app,projectId}=await poster(t,{owner:true,project:{activityDate:'2027-05-15'}});
   await post(2,'saveDraft',{itemId,version:1,design:{title:'海河研学',background:null,date:'2027-05-15'}});
   const image=async activityDate=>{
     const result=await app.inject({method:'PATCH',url:'/api/projects/'+projectId,headers:A,payload:{activityDate}});
     assert.equal(result.statusCode,200);
-    const response=await download(A,{revision:3,version:2});
-    assert.equal(response.statusCode,200);
-    return sharp(response.rawPayload).removeAlpha().raw().toBuffer();
+    return download(A,{revision:3,version:2});
   };
-  const correct=await image('2027-05-15');
-  const stale=await image('2027-05-16');
-  assert.equal(stale.equals(correct),false,'同版日期已不符，应在 PNG 像素中警示');
-  assert.ok(stale.equals(await image('2027-06-23')),'警示仅显示问题类别，不能带出未上稿的新日期');
+  assert.equal((await image('2027-05-15')).statusCode,200);
+  for (const date of ['2027-05-16','2027-06-23']) {
+    const stale=await image(date);
+    assert.equal(stale.statusCode,409);
+    assert.equal(stale.json().error,'facts_changed');
+    assert.equal(stale.headers['content-disposition'],undefined);
+    assert.ok(!stale.body.includes(date));
+  }
 });
 
 test('带标识和底图的审稿件逐层核对隐私，不能沿用另一件、旧版或其他素材的确认',async t=>{

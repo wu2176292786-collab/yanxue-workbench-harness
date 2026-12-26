@@ -1,3 +1,4 @@
+import {unresolvedFacts} from './factBindings.ts'
 import {useRef} from 'react'
 import {useDesk} from './context.tsx'
 import {current,editable,itemLabel,items,type DeskItem} from './items.ts'
@@ -5,18 +6,19 @@ import {reviewFor} from './ReviewPanel.tsx'
 import type {Draft} from './useDraft.ts'
 import type {DeskDoc} from './api.ts'
 
+const roleLabels={editor:'编辑人员',admin:'项目负责人',owner:'项目所有者'}
 const actions = {
-  conflict:['草稿冲突','核对本机稿','编辑人员'],
-  facts:['资料变更','逐件复核','项目负责人'],
-  returned:['退回修改','查看退回意见','编辑人员'],
-  proof:['校稿必改','查看校稿','编辑人员'],
-  blocking:['阻断意见','处理意见','项目负责人'],
-  brief:['简报待核准','核准资料','项目负责人'],
-  review:['待审稿','核对校方确认','项目负责人'],
-  submit:['待送审','核对并送审','编辑人员'],
-  edit:['尚未保存','继续编辑','编辑人员'],
-  reopen:['终稿待复核','核对终稿','项目负责人'],
-  delivery:['有效定稿','查看交付文件','项目所有者'],
+  conflict:['草稿冲突','核对本机稿','editor'],
+  facts:['资料变更','逐件复核','admin'],
+  returned:['退回修改','查看退回意见','editor'],
+  proof:['校稿必改','查看校稿','editor'],
+  blocking:['阻断意见','处理意见','admin'],
+  brief:['简报待核准','核准资料','admin'],
+  review:['待审稿','核对校方确认','admin'],
+  submit:['待送审','核对并送审','editor'],
+  edit:['尚未保存','继续编辑','editor'],
+  reopen:['终稿待复核','核对终稿','admin'],
+  delivery:['有效定稿','查看交付文件','owner'],
 } as const
 type Action = keyof typeof actions
 
@@ -37,10 +39,7 @@ function task(doc:DeskDoc,item:DeskItem,draft:Draft):Action|undefined {
   if (item.status==='review') return 'review'
   if (local || !v.version) return 'edit'
   if (doc.proofs?.[item.id]?.issues.some(i=>i.level==='error')) return 'proof'
-  if (doc.brief && (['school','name','activityDate'] as const).some(k=>{
-    const f=doc.brief!.fields[k]
-    return !f.confirmed && (f.conflict || f.value)
-  })) return 'brief'
+  if (doc.brief && unresolvedFacts(doc.brief,item).length) return 'brief'
   return 'submit'
 }
 
@@ -63,13 +62,14 @@ export function NextTask({draft,frozen,choose,review,facts,delivery}:Props) {
     groups.get(step)!.push(item)
   }
   const order=(Object.keys(actions) as Action[]).filter(key=>groups.has(key))
-  const can=(key:Action)=>doc.access.canWrite && (actions[key][2]==='编辑人员' ||
-    doc.access.role==='owner' || (actions[key][2]==='项目负责人' && doc.access.role==='admin'))
+  const can=(key:Action)=>doc.access.canWrite && (actions[key][2]==='editor' ||
+    doc.access.role==='owner' || (actions[key][2]==='admin' && doc.access.role==='admin'))
   const primary=order.find(can) ?? order[0]
   if (!primary) return null
   const group=groups.get(primary)!
   const item=group[0]!
-  const [label,button,role]=actions[primary]
+  const [label,button,required]=actions[primary]
+  const role=roleLabels[required]
   const count=order.reduce((n,key)=>n+(key==='delivery'?0:groups.get(key)!.length),0)
   function start(key:Action,target:DeskItem) {
     dialog.current?.close()
@@ -93,7 +93,7 @@ export function NextTask({draft,frozen,choose,review,facts,delivery}:Props) {
       <div className="md-tools"><strong>待处理 {count} 件</strong>
         <button type="button" onClick={()=>dialog.current?.close()}>关闭待办</button></div>
       {order.filter(k=>k!=='delivery').map(key=><section key={key}>
-        <b>{actions[key][0]} · {actions[key][2]}</b>
+        <b>{actions[key][0]} · {roleLabels[actions[key][2]]}</b>
         {groups.get(key)!.map(target=><button type="button" key={target.id} disabled={frozen}
           onClick={()=>can(key)?start(key,target):choose(target)}>
           {itemLabel(target)} · 第 {current(target).version} 版

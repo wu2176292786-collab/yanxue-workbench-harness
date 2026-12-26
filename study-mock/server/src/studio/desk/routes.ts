@@ -1,3 +1,4 @@
+import { glyphsFor } from './glyphs.ts';
 import { previewSet, createSet, redactReceipts } from './starter.ts';
 import { longBannerEnabled } from './bannerSpec.ts';
 import {paidPilot,paidSettings} from './paid.ts';
@@ -32,7 +33,7 @@ import { hasScope } from '../../tenant/auth.ts';
 import type { WorkspaceRole } from '../../workspaces/model.ts';
 import type { StudioRouteCtx } from '../routes.ts';
 import { actorOf } from '../../browser-proof.ts';
-import { current, items, redactItems, type Design } from './items.ts';
+import { current, items, redactItems, type DeskItem, type Design } from './items.ts';
 import { commands } from './commands.ts';
 import { assertMigratedPilot, assertPrivateDesk, conflict, openDesk, tenantDeskKey } from './store.ts';
 import type { DeskAccess, DeskAsset, DeskContext } from './types.ts';
@@ -331,6 +332,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       const paidHandled = write && !!paid && typeof command==='string' && ['paidQuote','paidConfirm','paidCancel'].includes(command);
       const shapeChecked = write && command!=='regenerateDirections' && !paidHandled;
       const starting = write && (command==='previewSet' || command==='createSet');
+      const recovery = !write && (req.query as {recovery?:string}).recovery==='1';
       const knownCommand = starting || typeof command === 'string' && Object.hasOwn(commands, command);
       if (shapeChecked && ((!knownCommand && !submit && command!=='checkPrint') ||
           typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
@@ -341,7 +343,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       // 缓存键是租户域 deskKey，跨租户绝不共享方向。
       // 任何返回路径（含付费命令）都先解析，视图才能同包返回方向与元信息。
       let pricing=store.load(deskKey);
-      if (!starting && local && expireRepriced(pricing.state)) {
+      if (!starting && !recovery && local && expireRepriced(pricing.state)) {
         store.save(deskKey,pricing,Date.now());
         // 过期重价会推进版本号：重新读取，否则客户端按过期版本号的重生成会被误放行。
         pricing=store.load(deskKey);
@@ -357,7 +359,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         const regenerated: ResolvedDirections = await regenerateDirections(store,deskKey,preBrief);
         return respond(regenerated,true);
       }
-      const resolved = starting ? readDirections(store,deskKey,preBrief) : await resolveDirections(store,deskKey,preBrief);
+      const resolved = starting || recovery ? readDirections(store,deskKey,preBrief) : await resolveDirections(store,deskKey,preBrief);
       if(write&&paid&&typeof command==='string'&&['paidQuote','paidConfirm','paidCancel'].includes(command)){
         const loaded=await loadPaid(projectId);
         if(loaded.revision!==revision||!payload||typeof payload!=='object'||Array.isArray(payload))conflict();
@@ -369,7 +371,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       function respond(resolved: ResolvedDirections, readOnly=false) {
         const snapshot = store.load(deskKey);
         const brief = () => briefView(project, planning, snapshot.state, team);
-        const view = () => {
+        const view = (preview:DeskItem[]=[]) => {
           const facts = brief();
           const source = {brief:facts,state:snapshot.state,assets};
           // 简报变了只标记 stale，不自动刷新方向卡；stale 对照响应时刻的简报字段值指纹，
@@ -377,7 +379,9 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
           const directionsMeta = {stale:resolved.inputVersion!==inputVersionOf(facts), source:resolved.source,
             briefVersion:resolved.briefVersion, generatedAt:resolved.generatedAt, sparse:resolved.sparse, sceneType:resolved.sceneType,
             fingerprint:resolved.fingerprint};
-          return {paid:paid?.view({ctx:{...context,sheetRows:originals}}),generation:generationView({state:snapshot.state,access}),brief: facts,
+          const glyphs=glyphsFor([...items(snapshot.state),...preview].filter(i=>!i.removedAt && !current(i).blocked)
+            .map(item=>({item,design:current(item).design})),false)
+          return {glyphs,paid:paid?.view({ctx:{...context,sheetRows:originals}}),generation:generationView({state:snapshot.state,access}),brief: facts,
             directions: resolved.directions, directionsMeta,
             factChanges:factChanges(source), proofs:proofs(source), effectiveFinalIds:effectiveFinalIds(source)};
         };
@@ -397,12 +401,12 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         if (!write||readOnly||preview) {
           if (preview && revision!==snapshot.revision) conflict();
           const extra = preview ? {previewSet:previewSet(context,payload as Record<string,unknown>,snapshot.revision)} : {};
-          if (local) expireChangedQuote(context);
+          if (local && !recovery) expireChangedQuote(context);
           redactReceipts(snapshot.state,access.actorId);
           redactResults(context);
           redactItems(snapshot.state, assets);
           redactVisuals(snapshot.state, assets);
-          return { ...details, ...snapshot, ...view(), ...extra };
+          return { ...details, ...snapshot, ...view(extra.previewSet?.items), ...extra };
         }
 
         // 形状校验已在方向解析前完成，这里只剩依赖快照的核对与分发。

@@ -1,3 +1,4 @@
+import {unresolvedFacts} from './factBindings.ts'
 import type {DeskItem} from './items.ts'
 import {themes} from './coast.ts'
 import {PressNotice} from './PressNotice.tsx'
@@ -22,8 +23,8 @@ export function Preparation({disabled=false,onCreated}:{disabled?:boolean;onCrea
   const target=useRef<HTMLDivElement>(null)
   useEffect(()=>{target.current?.focus()},[proposalRowId])
   const conflicts=Object.values(doc.brief?.fields ?? {}).filter(f=>f.conflict && !f.confirmed)
-  const needsReview=doc.brief && (['name','school','activityDate'] as const)
-    .map(key=>doc.brief!.fields[key]).filter(f=>!f.confirmed && (f.value || f.conflict)).map(f=>f.label)
+  const needsReview=doc.brief && preview && [...new Set(preview.items.flatMap(i=>unresolvedFacts(doc.brief!,i)))]
+    .map(key=>doc.brief!.fields[key].label)
   const alert=useRef<HTMLParagraphElement>(null)
   useEffect(()=>{if (error) alert.current?.focus()},[error])
   const invalid=selected.some(r=>!supported(r.materialId,r.sizeIndex) ||
@@ -56,6 +57,7 @@ export function Preparation({disabled=false,onCreated}:{disabled?:boolean;onCrea
     </div>
     <small>{doc.access.canWrite ? '预览不建稿、不派单，增删选择不修改原物料清单。' : '当前仅可查看，请由项目编辑人员核对并保存。'}</small>
     {theme==='visual' && (!visual || visual.blocked) && <p role="alert">原方向或标识已失效，请选择基础排版、手动主题或更换主视觉。</p>}
+    {theme==='visual' && visual?.font==='serif' && <small>宋体方向在新稿中采用霞鹜文楷。如需思源黑体，请改选基础排版后重新预览。</small>}
     {message && <div className="md-tools">
       <b role="status">{message}</b>
       <button type="button" className={selected.length?'':'md-primary'} onClick={()=>setIntent('overview')}>查看已保存稿件</button>
@@ -63,12 +65,12 @@ export function Preparation({disabled=false,onCreated}:{disabled?:boolean;onCrea
     {pending && (busy ? <p role="status">正在核对保存结果…</p> : <div className="md-tools" role="alert" tabIndex={0}>
       保存结果待核实，请先查询原批回执。
       <button type="button" onClick={verify}>核实保存结果</button>
-      <button type="button" onClick={save}>按原批次重试</button>
+      <button type="button" onClick={save} disabled={!doc.access.canWrite}>按原批次重试</button>
     </div>)}
     {picked.length>4 && <p>已选 {picked.length} 件，每批最多 4 件。请指定留到下批的物料。</p>}
     {error && <p role="alert" ref={alert} tabIndex={-1}>{error}</p>}
     {invalid && <p role="alert" tabIndex={0}>请核对规格和印量（1 至 100000 的整数），不支持的规格请取消勾选并另做。</p>}
-    {preview && <SetPreview items={preview.items} themeName={preview.themeName} excluded={excluded} close={close} save={save} blocked={blocked}/>}
+    {doc.access.canWrite && preview && <SetPreview glyphs={preview.glyphs} items={preview.items} themeName={preview.themeName} excluded={excluded} close={close} save={save} blocked={blocked}/>}
     {disabled && <p role="status">请先保存或放弃下方的简报修改。</p>}
     {conflicts.map(f=><p key={f.label}>{f.label}来源冲突 · {f.sources.map(s=>
       s.source+'「'+s.value+'」'+new Date(s.updatedAt).toLocaleString('zh-CN')).join(' / ')}。请在整套设计中核准简报。</p>)}

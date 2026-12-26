@@ -25,6 +25,7 @@ export async function deskEnabled(signal?: AbortSignal) {
 type DeskProject = Pick<Project, 'projectId' | 'name' | 'school' | 'theme' | 'activityDate' | 'location' | 'audience' | 'headcount' | 'courses' | 'brandColor' | 'updatedAt'>
 export type DeskChoice = DeskProject & { deskUpdatedAt: number | null }
 export interface DeskDoc {
+  glyphs?:import('./artwork.ts').Glyphs
   pressCapability?: {state:'closed'|'offline'|'available';bannerSizeIndex:number}
   effectiveFinalIds?: string[]
   factChanges?: Record<string,import('./FactReview.tsx').FactChange[]>
@@ -46,8 +47,21 @@ export interface DeskDoc {
   state: Record<string, unknown>
 }
 
+const preparationPrefix='desk.preparation.v1.'
+export const preparationKey=(doc:DeskDoc,single:boolean)=>preparationPrefix+JSON.stringify([doc.access.actorId,doc.projectId,single])
+
+// 加载前尚不知道操作者，只判断项目是否需要只读恢复。读取清单内容时再按服务端返回的账号核验。
+function recovering(projectId:string) {
+  try {
+    return Object.keys(sessionStorage).some(key=>key.startsWith(preparationPrefix) &&
+      JSON.parse(key.slice(preparationPrefix.length))[1]===projectId &&
+      JSON.parse(sessionStorage.getItem(key) ?? 'null')?.pending)
+  } catch { return true }
+}
+
 async function readDoc(id: string, init: RequestInit) {
-  const doc = await request<DeskDoc>(`/api/projects/${encodeURIComponent(id)}/studio/desk`, init)
+  const query = !init.method && recovering(id) ? '?recovery=1' : ''
+  const doc = await request<DeskDoc>(`/api/projects/${encodeURIComponent(id)}/studio/desk${query}`, init)
   if (doc.projectId !== id || doc.project.projectId !== id) throw Error('项目资料不一致')
   return doc
 }
