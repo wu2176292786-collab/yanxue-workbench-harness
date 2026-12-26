@@ -99,11 +99,21 @@ for _name, _operation in (("desk_reviews_immutable", "UPDATE"), ("desk_reviews_r
                     "BEGIN SELECT RAISE(ABORT,'immutable'); END")
 
 
+# Match inspectDesk in store.ts: the direction cache is regenerable and predates
+# this table on migrated pilot files, so absence is not a mismatch. Presence must
+# match exactly. Rollback copies for a previous release must drop it — the old
+# release's strict schema inspection rejects any extra table.
+_DIRECTION = ("CREATE TABLE direction_cache ( project TEXT PRIMARY KEY, briefVersion TEXT NOT NULL,"
+              " source TEXT NOT NULL, generatedAt INTEGER NOT NULL, payload TEXT NOT NULL ) STRICT")
+
+
 def _snapshot(db, tenant, prefix, evidence):
     if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
         raise ValueError("invalid pilot snapshot")
     schema = {name: " ".join(sql.split()) for name, sql in db.execute(
         "SELECT name,sql FROM sqlite_schema WHERE sql IS NOT NULL")}
+    if schema.pop("direction_cache", _DIRECTION) != _DIRECTION:
+        raise ValueError("unexpected desk schema")
     if schema not in ({"desks": _DESK}, _PAID):
         raise ValueError("unexpected desk schema")
     rows = {}
@@ -227,6 +237,8 @@ def _publish(source, inputs, identities, output, tenant, before, after, new):
         staged = Path(work) / "desk.sqlite"
         with closing(sqlite3.connect(staged)) as db:
             source.backup(db)
+            # 方向缓存随备份一并保留：它按原键归属、可再生成，旧版单租户打开不检查额外表；
+            # 删掉它反而让恢复后的方向重新生成、与迁移前证据对不上。
             db.executemany("UPDATE desks SET revision=?, updatedAt=?, state=? WHERE project=?", edits)
             db.commit()
         staged.chmod(0o600)

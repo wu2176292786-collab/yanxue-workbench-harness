@@ -133,6 +133,9 @@ async function copy(source, target) {
         dest.exec('BEGIN IMMEDIATE');
         dest.prepare('UPDATE desks SET project=? || project').run(tenant+':');
         if (paid) dest.prepare('UPDATE desk_paid SET project=? || project').run(tenant+':');
+        // 方向缓存（若源库已有）与 desks 同键迁移，保持租户域归属一致。
+        if (dest.prepare("SELECT 1 FROM sqlite_schema WHERE name='direction_cache'").get())
+          dest.prepare('UPDATE direction_cache SET project=? || project').run(tenant+':');
         dest.exec('COMMIT');
       } finally { dest.close(); }
       const verify=new DatabaseSync(file,{readOnly:true});

@@ -14,7 +14,9 @@ export function withCoast(design:Design,theme:Coast):Design {
     const style=styles[key]
     if(style)styles[key]={...style,color:key==='activity'?accent:ink}
   }
-  return {...design,coast:theme,template:'ridge',palette:[ink,accent,paper],styles}
+  // 手动选配色主题就是明确要画面：撤掉动态方向稿的无插画标记。
+  const {sceneless,...rest}=design
+  return {...rest,coast:theme,template:'ridge',palette:[ink,accent,paper],styles}
 }
 function node(tag:string,attrs:Graphic['attrs']|null,...children:(Graphic|Graphic[]|false)[]):Graphic {
   return {tag,attrs:attrs??{},children:children.flat().filter(x=>x!==false)}

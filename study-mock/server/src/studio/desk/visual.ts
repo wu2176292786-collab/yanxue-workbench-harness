@@ -6,6 +6,10 @@ import type { Brief } from './brief.ts';
 
 export interface Direction {
   scene?: 'river' | 'lights' | 'nature';
+  /** 动态方向只继承排版几何，插画位是纯排版预览，不带场景画（ADR 0014）。 */
+  art?: 'typography';
+  /** 生成时归入的受控场景类型；保留在确认快照里供后续插画元件库使用。 */
+  sceneType?: string;
   template: 'ridge' | 'orbit' | 'folio';
   name: string;
   title: string;
@@ -18,7 +22,12 @@ export interface Direction {
   palette: [string, string, string];
 }
 
-export function directions({fields}: Brief): Direction[] {
+/**
+ * 旧的三张静态方向卡（海河漫游/津夜寻光/自然笔记）。新项目不再出现它们：
+ * 保留这份遗产定义仅为已确认 VisualVersion 快照的对照参照——快照本身已存全部字段，
+ * 渲染不读这里。确认命令另用 legacySceneOf 核对旧客户端回传的场景。
+ */
+export function legacyDirections({fields}: Brief): Direction[] {
   const title = fields.theme.value || fields.name.value;
   const subtitle = [fields.school.value, fields.location.value, fields.activityDate.value].filter(Boolean).join(' · ');
   return [
@@ -78,8 +87,15 @@ export function redactVisuals(state: DeskContext['state'], assets: DeskAsset[]) 
   }
 }
 
+// 旧方向卡的模板与场景对应关系。动态方向不带场景，但旧客户端仍按旧预览回传场景，
+// 核对沿用这张遗产映射：回传场景与模板的旧对应不符，说明预览的是漂移前的旧卡。
+const legacySceneOf: Record<Direction['template'], NonNullable<Direction['scene']>> = {
+  ridge: 'river', orbit: 'lights', folio: 'nature',
+};
+
 export const visualCommands: DeskCommands = {
-  confirmVisual({state,brief,assets,access,now}, {template,scene,briefVersion,previousVersion,reference,logo}) {
+  confirmVisual({state,brief,assets,access,now,directions: cards,directionsFingerprint: currentPrint},
+    {template,scene,briefVersion,previousVersion,reference,logo,directionsFingerprint: previewedPrint}) {
     if (access.role !== 'owner' && access.role !== 'admin') {
       throw new HttpError(403, 'visual_owner_only', '请由项目负责人确认主视觉');
     }
@@ -87,10 +103,16 @@ export const visualCommands: DeskCommands = {
     if (briefVersion !== brief.version || previousVersion !== history.length) {
       throw new HttpError(409, 'visual_changed', '简报或主视觉已变更，请重新核对');
     }
-    const direction = directions(brief).find(d => d.template === template);
+    // 方向内容指纹绑定确认与预览：客户端回传的指纹与本次解析的不一致，
+    // 说明确认时看到的不是当前这批方向（例如另一台设备刚重新生成）。缺省则沿用旧行为不核对。
+    if (previewedPrint!==undefined && previewedPrint!==currentPrint) {
+      throw new HttpError(409,'visual_changed','方向已变化，请重新预览再确认');
+    }
+    const direction = (cards ?? []).find(d => d.template === template);
     if (!direction) throw new HttpError(400, 'invalid_direction', '请选择一个主视觉方向');
-    // 旧客户端仅传模板，新客户端同时核对刚才预览的场景。
-    if (scene!==undefined && scene!==direction.scene)
+    // 旧客户端仅传模板，新客户端同时核对刚才预览的场景。动态方向没有场景，
+    // 回传场景按模板在旧方向卡里的对应核对——对不上即客户端仍在用漂移前的旧预览。
+    if (scene!==undefined && scene!==(direction.scene ?? legacySceneOf[direction.template]))
       throw new HttpError(409,'visual_changed','方向已变化，请重新预览再确认');
     history.push({...direction, version:history.length+1, authorId:access.actorId, createdAt:now,
       briefVersion:brief.version, reference:readAsset(assets, reference), logo:readAsset(assets, logo)});

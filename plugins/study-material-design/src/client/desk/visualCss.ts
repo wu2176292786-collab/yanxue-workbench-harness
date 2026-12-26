@@ -18,5 +18,6 @@ export const visualCss = `
 .md-visual .mv-art{width:112px;overflow:hidden;border-radius:6px}
 .md-visual img{width:52px;height:40px;object-fit:contain;vertical-align:middle;margin-right:6px}
 .md-visual p{margin:0}
+.md-visual .mv-stale{margin:0;font-size:12.5px;color:var(--md-accent,#8a5a00)}
 @container(max-width:740px){.md-visual .mv-grid{grid-template-columns:minmax(0,1fr)}}
 `
