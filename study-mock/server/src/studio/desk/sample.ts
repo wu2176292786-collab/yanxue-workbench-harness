@@ -1,3 +1,6 @@
+import { glyphsFor } from './glyphs.ts';
+import { changesFor } from './factReview.ts';
+import { isEffectiveFinal } from './final.ts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { existsSync } from 'node:fs';
 import { renderAsync } from '@resvg/resvg-js';
@@ -22,6 +25,8 @@ export function sampleItem({ctx}:Pick<DeliverySource,'ctx'>, itemId:unknown, ver
   const item = getItem(ctx,itemId,version);
   const saved = current(item);
   if (!saved.version || saved.blocked) throw new HttpError(409,'sample_unavailable','请先保存可用版本');
+  if (item.status==='locked' ? !isEffectiveFinal(ctx,item) : changesFor(ctx,item).length)
+    throw new HttpError(409,'facts_changed','请先核对已变更的项目资料和版本');
   assertAssets(ctx,saved.design);
   if (externalIssues(saved.design).some(i=>i.level==='error')) throw new HttpError(409,'external_content','含禁出信息，请先清除再下载');
   return item;
@@ -84,7 +89,7 @@ export async function artworkSvg(source:DeliverySource, item:DeskItem, reserveRe
   for (const ref of [design.background,design.logo]) {
     if (ref) urls.set(ref,await inlineImage(source.file(ref)));
   }
-  const {width,height,root} = artwork(item,design,ref=>urls.get(ref)!);
+  const {width,height,root} = artwork(item,design,ref=>urls.get(ref)!,glyphsFor([{item,design}]));
   // 图中的中文字没有可供避让的坐标。只在审稿预览中预留提示栏，保持比例，不裁切，不改送印数据。
   let content=xml(root);
   if (reserveReviewStrip) {

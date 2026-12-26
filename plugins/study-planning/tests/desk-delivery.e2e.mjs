@@ -8,11 +8,16 @@ import {chromium} from 'playwright'
 test('样张与打包分别确认每件文字、底图、标识，换版或更换素材后必须重审', async t=>{
   const bundle=await build({bundle:true,write:false,jsx:'automatic',platform:'browser',
     stdin:{resolveDir:fileURLToPath(new URL('../../study-material-design/', import.meta.url)), loader:'tsx',contents:`
+      import {useState} from 'react'
       import {createRoot} from 'react-dom/client'
       import {flushSync} from 'react-dom'
       import {DeskContext} from './src/client/desk/context.tsx'
       import {SampleDownload} from './src/client/desk/SampleDownload.tsx'
       import {Delivery} from './src/client/desk/Delivery.tsx'
+      function DeliveryHost(){
+        const [open,setOpen]=useState(false)
+        return <Delivery open={open} setOpen={setOpen} filter="" change={()=>{}} dirty={{}}/>
+      }
       const root=createRoot(document.getElementById('app'))
       window.render=(version,asset)=>{
         const background={id:'bg',version:asset,ownerId:'owner'}
@@ -20,12 +25,12 @@ test('样张与打包分别确认每件文字、底图、标识，换版或更�
         const design={background,logo,title:'成本分析课程'}
         const item={id:'poster',number:1,name:'宣传海报',quantity:1,materialId:'poster',sizeIndex:0,
           status:'editing',versions:[{version,design}]}
-        const doc={projectId:'p_one',project:{name:'合成'},access:{role:'owner',actorId:'owner'},
+        const doc={projectId:'p_one',project:{name:'合成'},access:{role:'owner',actorId:'owner',canWrite:true},
           revision:3,state:{items:[item]},assets:[background,logo].map(a=>({...a,url:'/asset/'+a.id})),
           proofs:{poster:{version,issues:[{code:'text-privacy'}]}}}
         flushSync(()=>root.render(<DeskContext.Provider value={{doc}}>
           <SampleDownload item={item} disabled={false}/>
-          <Delivery filter="" change={()=>{}} dirty={{}}/>
+          <DeliveryHost/>
         </DeskContext.Provider>))
       }
       window.render(1,'v1')
@@ -61,7 +66,8 @@ test('样张与打包分别确认每件文字、底图、标识，换版或更�
   await page.evaluate(()=>window.render(2,'v2'))
   await check(page,sample)
   assert.deepEqual(requests,[])
-  await Promise.all([page.waitForEvent('download'),sample.click()])
+  const [png]=await Promise.all([page.waitForEvent('download'),sample.click()])
+  await png.path()
   const target={itemId:'poster',version:2}
   const reviewedImages={...target,background:{id:'bg',version:'v2',ownerId:'owner'},logo:{id:'brand',version:'v1',ownerId:'owner'}}
   assert.deepEqual(requests[0].reviewedImages,reviewedImages)
@@ -73,7 +79,9 @@ test('样张与打包分别确认每件文字、底图、标识，换版或更�
   await dialog.getByRole('button',{name:'清空'}).click()
   await dialog.getByRole('button',{name:'全选可交付件'}).click()
   await check(dialog,zip)
-  await Promise.all([page.waitForEvent('download'),zip.click()])
-  assert.deepEqual(requests[1].lines,[{...target,status:'editing',reviewedText:target,reviewedImages}])
-  assert.deepEqual(requests[2],{...requests[1],verifyOnly:true})
+  const [archive]=await Promise.all([page.waitForEvent('download'),zip.click()])
+  await archive.path()
+  assert.deepEqual(requests[1],{...requests[0],verifyOnly:true})
+  assert.deepEqual(requests[2].lines,[{...target,status:'editing',reviewedText:target,reviewedImages}])
+  assert.deepEqual(requests[3],{...requests[2],verifyOnly:true})
 })

@@ -1,3 +1,4 @@
+import {onNewPicture,printed} from './pictureText.ts'
 import {textLayers} from './transfer.ts'
 import {supportsFit} from './framing.ts'
 import {FitOptions} from './FitOptions.tsx'
@@ -21,14 +22,14 @@ function AssetPicker({source,design,editor,disabled,item}:{item:DeskItem;source:
           const selected = doc.assets.find(a => a.id === e.target.value)
           const ref = selected ? {id:selected.id, ownerId:selected.ownerId, version:selected.version} : null
           editor.select(source)
-          const next={...design,[source]:ref}
+          const next=source==='background' ? onNewPicture(design,ref) : {...design,logo:ref}
           if (source==='background') {
             if (ref && supportsFit(item.materialId)) next.fit=design.fit ?? 'safe'
             else delete next.fit
           }
           editor.update(next)
         }}>
-        <option value="">{source==='logo'?'不添加标识':'模板插图'}</option>
+        <option value="">{source==='logo'?'不添加标识':'移除底图，保留可编辑文字'}</option>
         {doc.assets.map(a=><option value={a.id} key={a.id}>{a.filename}</option>)}
       </select>
     </label>
@@ -55,6 +56,7 @@ function NumberField({value,min,max,change}:{value:number;min:number;max:number;
 function Properties({item,design,editor,disabled}:{item:DeskItem;design:Design;editor:Editor;disabled:boolean}) {
   const {layer,update} = editor
   if (layer==='background') return <small>替换底图保留文字和标识，可在下方核对排版。</small>
+  if (printed(design,layer)) return <small>文字已画入图片，请更换无字底图后再排版。</small>
   if (layer==='logo' && !design.logo) return <small>请从当前项目获准素材中选择标识。</small>
   const style = styleOf(design,layer,item)
   const patch = (next:Partial<typeof style>)=>update(changeStyle(design,layer,next,item))
@@ -63,7 +65,7 @@ function Properties({item,design,editor,disabled}:{item:DeskItem;design:Design;e
     <legend>{layerNames[layer]}属性</legend>
     <div className="md-line">
       {layer!=='logo' && <label>字体<select value={style.font} onChange={e=>patch({font:e.target.value as typeof style.font})}>
-        <option value="sans">系统黑体</option><option value="serif">系统宋体</option>
+        <option value="sans">{item.fixedFonts?'思源黑体':'系统黑体'}</option><option value="serif">{item.fixedFonts?'霞鹜文楷':'系统宋体'}</option>
       </select></label>}
       <label>{layer==='logo'?'标识大小':'字号'}
         <NumberField min={12} max={limit} value={style.size} change={size=>patch({size})}/>
@@ -107,8 +109,8 @@ export function DesignEditor({item,draft,editor,remove}:{item:DeskItem;draft:Dra
       </div>
       {chat.open ? <DesignAssistant key={item.id} item={item} design={design} editor={editor} disabled={disabled}/> : <>
         {textLayers.map(layer=>
-          <label key={layer}>{layerNames[layer]}
-            <textarea rows={layer==='body'?3:1} id={'md-input-'+layer} disabled={disabled} maxLength={200} value={design[layer] ?? ''}
+          <label key={layer}>{layerNames[layer]}{printed(design,layer) && ' · 图内文字，请先更换无字底图'}
+            <textarea rows={layer==='body'?3:1} id={'md-input-'+layer} disabled={disabled || printed(design,layer)} maxLength={200} value={design[layer] ?? ''}
               onFocus={()=>editor.select(layer)} onChange={e=>editor.update({...design,[layer]:e.target.value})}
               placeholder={'填写'+layerNames[layer]}/>
           </label>)}

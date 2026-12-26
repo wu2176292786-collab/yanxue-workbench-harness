@@ -124,7 +124,35 @@ function scenery(design:Design, width:number, height:number, url:string|null, it
       el("text", { x: "260", y: height * .85 + 75, textAnchor: "middle", fontSize: "48", fontWeight: "700", letterSpacing: "12", fill: ink }, "研学手册")));
 }
 
-export function artwork(item:DeskItem, design:Design, url:(ref:NonNullable<Design['background']>)=>string) {
+export type Glyphs=Record<'sans'|'serif',Record<string,string>>
+
+// 输出与排版相同的字距和对齐。只替换文字，保留原有图层、图片和编辑热区。
+function outline(node:Graphic,paths:Record<string,string>,parent:Graphic['attrs']={}) {
+  const attrs={...parent,...node.attrs}
+  if (node.tag!=='text') {
+    for(const child of node.children) if(typeof child!=='string') outline(child,paths,attrs)
+    return
+  }
+  const value=node.children.join('')
+  const chars=Array.from(value)
+  // 尚未保存的编辑可能包含新字，留作本机输入预览，保存时重新验证。
+  if(chars.some(c=>!/^\s$/u.test(c) && !paths[c])) return
+  const size=Number(attrs.fontSize)
+  const spacing=Number(attrs.letterSpacing ?? 0)
+  const advance=(c:string)=>size*(/^[ -~]$/.test(c) ? .58 : 1)+spacing
+  const width=chars.reduce((sum,c)=>sum+advance(c),0)-spacing
+  let x=Number(attrs.x)-width*(attrs.textAnchor==='middle' ? .5 : attrs.textAnchor==='end' ? 1 : 0)
+  const children=[el('title',{},value)]
+  for (const char of chars) {
+    if(paths[char]) children.push(el('path',{d:paths[char]!,transform:'translate('+x+' '+attrs.y+') scale('+size/100+')'}))
+    x+=advance(char)
+  }
+  node.tag='g'
+  node.attrs=node.attrs.fill ? {fill:node.attrs.fill} : {}
+  node.children=children
+}
+
+export function artwork(item:DeskItem, design:Design, url:(ref:NonNullable<Design['background']>)=>string,glyphs?:Glyphs) {
   const {width,height,boxes} = layout(item,design)
   const base = scenery(design, width, height, design.background && url(design.background), item)
   const layers = boxes.map(({layer,lines,style,x,left,top})=>layer==='logo'
@@ -136,5 +164,9 @@ export function artwork(item:DeskItem, design:Design, url:(ref:NonNullable<Desig
     },lines.map((line,i)=>el('text',{
       x,y:top+style.size*(.94+i*lineHeight),textLength:line.width,lengthAdjust:'spacingAndGlyphs',xmlSpace:'preserve'
     },line.text))))
+  if (item.fixedFonts && glyphs) {
+    outline(base,glyphs.sans)
+    layers.forEach((layer,i)=>outline(layer,glyphs[boxes[i]!.style.font]))
+  }
   return {width,height,root:el('g',{},base,layers)}
 }

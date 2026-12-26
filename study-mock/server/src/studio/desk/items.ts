@@ -1,3 +1,4 @@
+import { glyphsFor } from './glyphs.ts';
 import { isDeepStrictEqual } from 'node:util';
 import {consistentWords,permitsLettering,validWords} from './pictureText.ts';
 import { bannerSpec } from './bannerSpec.ts';
@@ -47,6 +48,7 @@ export interface DesignVersion {
   blocked?: boolean;
 }
 export interface DeskItem {
+  fixedFonts?:true;
   id: string;
   number: number;
   rowId: string | null;
@@ -55,6 +57,12 @@ export interface DeskItem {
   sizeIndex: number;
   quantity: number;
   perStudent?: boolean;
+  /** 只在试排时出现。0 表示尚无印量，不能写入项目。 */
+  quantityPending?: true;
+  /** 起稿采用的已确认方向，后续编辑不改写来源。 */
+  visualVersion?: number;
+  /** 旧件与角色胸牌把项目名称排在活动行，其余起稿件用独立标题。 */
+  nameInTitle?: true;
   name: string;
   status: 'pending' | 'editing' | 'review' | 'locked';
   versions: DesignVersion[];
@@ -133,9 +141,11 @@ function readStyle(layer: ElementLayer, style: LayerStyle): LayerStyle {
   return {x, y, size, align, color, font};
 }
 
+export const designTextLimit = 200;
+
 export function readDesign(ctx: DeskContext, input: unknown): Design {
   const data = input as Partial<Design> | null;
-  if (typeof data?.title !== 'string' || data.title.length > 200) invalidDesign();
+  if (typeof data?.title !== 'string' || data.title.length > designTextLimit) invalidDesign();
   const design: Design = {title:data.title, background:readRef(data.background)};
   if (data.fit!==undefined) {
     if (!['safe','cover','inset'].includes(data.fit)) invalidDesign();
@@ -145,7 +155,7 @@ export function readDesign(ctx: DeskContext, input: unknown): Design {
   for (const key of ['date', 'activity', 'subtitle', 'body'] as const) {
     const value = data[key];
     if (value === undefined) continue;
-    if (typeof value !== 'string' || value.length > 200) invalidDesign();
+    if (typeof value !== 'string' || value.length > designTextLimit) invalidDesign();
     design[key] = value;
   }
   if (data.coast!==undefined) {
@@ -188,6 +198,7 @@ export function readDesign(ctx: DeskContext, input: unknown): Design {
 
 export function appendVersion(ctx: DeskContext, item: DeskItem, design: Design) {
   assertEditable(item);
+  if (item.fixedFonts) glyphsFor([{item,design}]);
   // 复制会新建空白件。按授权素材三元组追溯整个项目的原稿，换图后再选回也不能改写像素中的原文。
   const ref = design.background;
   const changedWords = ref && items(ctx.state).some(row => row.versions.some(({design: prior}) => {
@@ -202,7 +213,10 @@ export function appendVersion(ctx: DeskContext, item: DeskItem, design: Design) 
   const latest = projectFacts(ctx.brief);
   const facts = {...(current(item).facts ?? latest)};
   // 人工对齐简报的层也更新基准，其余层仍与原值比较，防止普通保存抹去待复核标记。
-  if (design.activity===activityLine(latest)) {
+  if (item.nameInTitle) {
+    if (design.activity===latest.school) facts.school=latest.school;
+    if (design.title===latest.name) facts.name=latest.name;
+  } else if (design.activity===activityLine(latest)) {
     facts.school=latest.school;
     facts.name=latest.name;
   }
@@ -224,9 +238,12 @@ export function copyVersion(ctx:DeskContext,item:DeskItem,source:DesignVersion,d
   const copy=items(ctx.state).at(-1)!;
   const count=Number(source.facts?.headcount);
   copy.name=item.name;
+  copy.fixedFonts=item.fixedFonts;
   copy.badgeRole=badgeRole(item);
   copy.quantity=source.quantity ?? (item.perStudent && Number.isSafeInteger(count) && count>0 ? count : item.quantity);
   copy.perStudent=item.perStudent;
+  copy.nameInTitle=item.nameInTitle;
+  copy.visualVersion=item.visualVersion;
   current(copy).quantity=copy.quantity;
   if (source.facts) current(copy).facts=source.facts;
   appendVersion({...ctx,measured:originalFrame(item,design) ?? ctx.measured},copy,design);

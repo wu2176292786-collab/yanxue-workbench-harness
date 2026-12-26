@@ -23,7 +23,7 @@ export function DeskEntry({ select, children }: Props) {
   const focusButton = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => {
     const node = root.current
-    if (!node || !focus) return
+    if (!node || !focus || mode!=='desk') return
     const button = focusButton.current
     const siblings:HTMLElement[] = []
     // 宿主导航仍然挂载。退出时只恢复由本工作台暂停的元素。
@@ -139,7 +139,12 @@ export function DeskEntry({ select, children }: Props) {
     }
   }, [mode, signal, doc?.projectId])
 
-  const openStudio = () => setMode('studio')
+  const [returnError,setReturnError]=useState('')
+  const [returning,setReturning]=useState(false)
+  const openStudio = () => {
+    setReturnError('')
+    setMode('studio')
+  }
   if (mode === 'legacy') return children
   if (mode === 'loading') return <p role="status">正在读取工作台…</p>
   if (mode === 'failed' || !data || !signal) return <section className="st-desk-unavailable" role="alert">
@@ -159,13 +164,31 @@ export function DeskEntry({ select, children }: Props) {
       throw err
     }
   }
-  if (mode === 'studio') return <div className="st-material-desk">
-    <button type="button" onClick={() => void enter(selected.current)}>返回物料设计台</button>
+  // 保持设计上下文挂载，返回时先重新核对原项目归属和权限。
+  const resume = async () => {
+    if (!doc) return enter()
+    setReturning(true)
+    setReturnError('')
+    try {
+      await reload()
+      if (signal.aborted) return
+      await focusDesk(doc.projectId,signal)
+      if (signal.aborted) return
+      window.dispatchEvent(new Event('study:workspace-changed'))
+      setMode('desk')
+    } catch (err) {
+      if (!signal.aborted) setReturnError(err instanceof Error ? err.message : '原项目暂时无法访问，请重试')
+    } finally {setReturning(false)}
+  }
+  return <>
+  {mode==='studio' && <div className="st-material-desk">
+    <button type="button" disabled={checking || returning} onClick={() => void resume()}>返回物料设计台</button>
+    {returnError && <p role="alert">{returnError}</p>}
     {doc && !checking && <GenerationJobs key={JSON.stringify([doc.projectId,doc.access.actorId])}
       doc={doc} run={run} reload={reload} entry="studio"/>}
     {children}
-  </div>
-  return <section className="md-entry" data-focus={focus} data-night={dark} aria-label="物料设计台" ref={root} style={{visibility: checking ? 'hidden' : 'visible'}}>
+  </div>}
+  <section className="md-entry" data-focus={focus} data-night={dark} aria-label="物料设计台" ref={root} style={{display:mode==='studio'?'none':undefined,visibility: checking ? 'hidden' : 'visible'}}>
     <style>{deskCss}</style>
     <header className="md-head">
       <strong><Send size={17}/>物料设计台</strong>
@@ -189,4 +212,5 @@ export function DeskEntry({ select, children }: Props) {
         </div>
       </div>}
   </section>
+  </>
 }

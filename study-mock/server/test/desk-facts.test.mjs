@@ -29,17 +29,22 @@ async function setup(t) {
     }
     return target;
   }
-  return {send,add,patch,B,read:()=>doc};
+  const sample=(target,verifyOnly)=>app.inject({method:'POST',headers:A,url:'/api/projects/'+projectId+'/studio/desk/sample',
+    payload:{revision:doc.revision,actorId:doc.access.actorId,...target,verifyOnly}});
+  return {send,add,patch,sample,B,read:()=>doc};
 }
 
 test('项目改期后仅引用日期的终稿退出进度，原稿和凭据不变，新件读取最新项目事实',async t=>{
-  const {send,add,patch,read}=await setup(t);
+  const {send,add,patch,read,sample}=await setup(t);
   await send('saveBrief',{version:read().brief.version,edits:{},confirm:true});
   const poster=await add('poster',{},true);
   const banner=await add('banner',{date:''},true);
   const before=read();
   assert.deepEqual(before.effectiveFinalIds,[poster.itemId,banner.itemId]);
+  assert.equal((await sample(poster,true)).statusCode,204);
   const after=await patch({activityDate:june});
+  for (const verifyOnly of [true,false]) assert.equal((await sample(poster,verifyOnly)).statusCode,409);
+  assert.equal((await sample(banner,true)).statusCode,204);
   assert.deepEqual(after.effectiveFinalIds,[banner.itemId]);
   assert.deepEqual(Object.keys(after.factChanges),[poster.itemId]);
   assert.equal(after.state.items[0].versions[1].design.date,may);
