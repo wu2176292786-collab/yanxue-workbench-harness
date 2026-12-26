@@ -20,7 +20,7 @@ test('样张与打包分别确认每件文字、底图、标识，换版或更�
         const design={background,logo,title:'成本分析课程'}
         const item={id:'poster',number:1,name:'宣传海报',quantity:1,materialId:'poster',sizeIndex:0,
           status:'editing',versions:[{version,design}]}
-        const doc={projectId:'p_one',project:{name:'合成'},access:{role:'owner',actorId:'owner'},
+        const doc={projectId:'p_one',project:{name:'合成'},access:{role:'owner',actorId:'owner',canWrite:true},
           revision:3,state:{items:[item]},assets:[background,logo].map(a=>({...a,url:'/asset/'+a.id})),
           proofs:{poster:{version,issues:[{code:'text-privacy'}]}}}
         flushSync(()=>root.render(<DeskContext.Provider value={{doc}}>
@@ -61,7 +61,8 @@ test('样张与打包分别确认每件文字、底图、标识，换版或更�
   await page.evaluate(()=>window.render(2,'v2'))
   await check(page,sample)
   assert.deepEqual(requests,[])
-  await Promise.all([page.waitForEvent('download'),sample.click()])
+  const [png]=await Promise.all([page.waitForEvent('download'),sample.click()])
+  await png.path()
   const target={itemId:'poster',version:2}
   const reviewedImages={...target,background:{id:'bg',version:'v2',ownerId:'owner'},logo:{id:'brand',version:'v1',ownerId:'owner'}}
   assert.deepEqual(requests[0].reviewedImages,reviewedImages)
@@ -73,7 +74,9 @@ test('样张与打包分别确认每件文字、底图、标识，换版或更�
   await dialog.getByRole('button',{name:'清空'}).click()
   await dialog.getByRole('button',{name:'全选可交付件'}).click()
   await check(dialog,zip)
-  await Promise.all([page.waitForEvent('download'),zip.click()])
-  assert.deepEqual(requests[1].lines,[{...target,status:'editing',reviewedText:target,reviewedImages}])
-  assert.deepEqual(requests[2],{...requests[1],verifyOnly:true})
+  const [archive]=await Promise.all([page.waitForEvent('download'),zip.click()])
+  await archive.path()
+  assert.deepEqual(requests[1],{...requests[0],verifyOnly:true})
+  assert.deepEqual(requests[2].lines,[{...target,status:'editing',reviewedText:target,reviewedImages}])
+  assert.deepEqual(requests[3],{...requests[2],verifyOnly:true})
 })

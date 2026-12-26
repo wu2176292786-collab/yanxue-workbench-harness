@@ -1,3 +1,4 @@
+import { memberLabel } from './member.ts'
 import { useState } from 'react'
 import { request } from '../pages/api.ts'
 import { useDesk } from './context.tsx'
@@ -6,7 +7,7 @@ import { current, type DeskItem } from './items.ts'
 
 type Target = Layer|'spec'|'brief'
 const names = {...layerNames,spec:'成品规格',brief:'项目简报'}
-const labels = {error:'必改',advice:'建议',unknown:'待人工核实'}
+const labels = {error:'必改',advice:'建议',unknown:'人工核对'}
 interface Issue {level:keyof typeof labels; code:string; layer:Target; message:string}
 export interface ProofResult {
   issues:Issue[]
@@ -61,13 +62,19 @@ export function ProofChecks({item,writable,locate,accept}:Props) {
   const errors = issues.filter(i=>i.level==='error').length
   return <section className="md-comments" aria-label="本版校稿">
     <b>校稿 · {errors ? errors+' 项必改，可带警示审稿' : '未发现必改项'}</b>
-    {issues.map(({code,layer,level,message})=><div key={code+layer}>
-      <strong style={{color:{error:'#b32424',advice:'#975408',unknown:'#425770'}[level]}}>{labels[level]} · {names[layer]}</strong>
+    {(['error','unknown','advice'] as const).map(level=>{
+      const group=issues.filter(issue=>issue.level===level)
+      return group.length>0 && <div key={level}>
+        <b>{labels[level]} · {group.length} 项</b>
+        {group.map(({code,layer,message},index)=><div key={code+layer+index}>
+      <strong style={{color:{error:'#b32424',advice:'#975408',unknown:'#425770'}[level]}}>{names[layer]}</strong>
       <small>{message}</small>
-      {layer!=='spec' && level!=='unknown' &&
+      {layer!=='spec' && (level!=='unknown' || layer==='brief') &&
         <button type="button" onClick={()=>locate(layer)}>定位{names[layer]}</button>}
-    </div>)}
-    {decision ? <small>保留理由 · {decision.reason}（{decision.authorId} · {new Date(decision.createdAt).toLocaleString('zh-CN')}）</small>
+        </div>)}
+      </div>
+    })}
+    {decision ? <small>保留理由 · {decision.reason}（{memberLabel(decision)} · {new Date(decision.createdAt).toLocaleString('zh-CN')}）</small>
       : writable && issues.some(i=>i.level==='advice') && <form onSubmit={e=>{
         e.preventDefault()
         accept(String(new FormData(e.currentTarget).get('reason')))
@@ -75,6 +82,6 @@ export function ProofChecks({item,writable,locate,accept}:Props) {
         <input name="reason" aria-label="保留理由" required maxLength={500} placeholder="说明保留本版设计的理由"/>
         <button>记录理由并保留本版建议项</button>
       </form>}
-    {item.materialId==='banner' && doc.access.canWrite && <PrintCheck item={item}/>}
+    {item.materialId==='banner' && item.sizeIndex===7 && doc.access.canWrite && <PrintCheck item={item}/>}
   </section>
 }
