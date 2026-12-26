@@ -21,6 +21,8 @@ export interface LayerStyle {
 export interface Design {
   pictureText?: import('./pictureText.ts').PictureText;
   coast?: 0|1|2;
+  /** ADR 0001：动态方向只继承排版几何。为 true 且没有底图时不画模板配套的场景插画。 */
+  sceneless?: true;
   fit?: import('./framing.ts').Fit;
   palette?: [string,string,string];
   subtitle?: string;
@@ -146,8 +148,13 @@ export function readDesign(ctx: DeskContext, input: unknown): Design {
     design[key] = value;
   }
   if (data.coast!==undefined) {
-    if (![0,1,2].includes(data.coast) || data.template!=='ridge') invalidDesign();
+    // 配色主题与无插画标记互斥：sceneless 会撤下主题画，两者同现的输入没有一致的含义。
+    if (![0,1,2].includes(data.coast) || data.template!=='ridge' || data.sceneless===true) invalidDesign();
     design.coast=data.coast;
+  }
+  if (data.sceneless!==undefined) {
+    if (data.sceneless!==true) invalidDesign();
+    design.sceneless=true;
   }
   if (data.template !== undefined) {
     if (!['ridge','orbit','folio'].includes(data.template)) invalidDesign();
@@ -257,7 +264,8 @@ export const itemCommands: DeskCommands = {
       role==='学生' && ctx.brief.fields.headcount.confirmed &&
       Number.isSafeInteger(Number(facts.headcount)) && Number(facts.headcount)>0;
     const activity=activityLine(facts);
-    const design = {title,background:null,activity:activity.length<=200 ? activity : '',
+    // 新建的稿不再自动带出模板场景画（ADR 0001）：插画位是配色排版底，要画面走配色主题或底图。
+    const design:Design = {title,background:null,sceneless:true,activity:activity.length<=200 ? activity : '',
       date:facts.activityDate.length<=200 ? facts.activityDate : ''};
     const quantity=row?.quantity ?? requested ?? (perStudent ? Number(facts.headcount) : 1);
     all.push({

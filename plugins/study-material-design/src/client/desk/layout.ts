@@ -66,8 +66,9 @@ export function alignLayer(design:Design, layer:ElementLayer, align:LayerStyle['
 }
 export function switchTemplate(design:Design, template:TemplateId, item?:Format): Design {
   const styles = design.logo ? {logo:styleOf(design,'logo',item)} : {}
+  // 切换排版几何同时剥离场景：配色主题画随之撤下，模板自带的场景插画也不再自动带出。
   const {coast:oldScene,...rest}=design
-  return {...rest,template,palette:palettes[template],styles}
+  return {...rest,template,palette:palettes[template],styles,sceneless:true}
 }
 
 // 使用相同的行宽排版、测边和绘制 SVG，避免预览、导出随运行环境字体度量改变断行。

@@ -21,6 +21,10 @@ export interface DeskAsset {
 
 export interface DeskContext {
   brief: Brief;
+  /** 本次请求解析出的方向卡（缓存或生成）。确认主视觉按这份核对模板，不再同步现算。 */
+  directions: import('./visual.ts').Direction[];
+  /** directions 这批内容的指纹；确认命令用它核对客户端预览的就是当前这批方向。 */
+  directionsFingerprint?: string;
   state: Record<string, unknown>;
   project: ProjectRecord;
   access: DeskAccess;

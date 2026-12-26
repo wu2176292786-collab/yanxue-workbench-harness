@@ -29,6 +29,7 @@ export const visualCss = `
 .mv-options button:nth-child(2) svg{right:50%;transform:translateX(50%)}
 .mv-options button[aria-pressed=true]>span{outline:2px solid var(--md-accent);outline-offset:1px}
 .mv-options button[aria-pressed=true]>span::after{content:'✓';position:absolute;top:6px;right:6px;color:#fff;background:#145df8;border-radius:50%;font-size:14px;width:22px;line-height:22px;box-shadow:0 0 0 1px white}
+.mv-stale{margin:0;font-size:12.5px;color:var(--md-accent,#8a5a00)}
 .mv-swatches{display:flex;align-items:center;gap:10px;border-block:1px solid var(--md-line);padding:14px 0}
 .mv-swatches strong{margin-right:auto}
 .mv-swatches span{width:min(16cqw,46px);aspect-ratio:1;border-radius:8px;border:1px solid #0001}

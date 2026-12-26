@@ -56,7 +56,8 @@ function Compare({last,done,preview}:{last?:VisualVersion; done:()=>void; previe
     setError('')
     try {
       const scene=doc.directions?.find(d=>d.template===template)?.scene
-      await run('confirmVisual',{template,scene,briefVersion:doc.brief?.version,previousVersion:last?.version ?? 0,reference,logo})
+      await run('confirmVisual',{template,scene,briefVersion:doc.brief?.version,previousVersion:last?.version ?? 0,reference,logo,
+        directionsFingerprint:doc.directionsMeta?.fingerprint})
       done()
     } catch(e) {setError(e instanceof Error ? e.message : '确认失败，请重试')}
     finally {setBusy(false)}
@@ -86,6 +87,22 @@ function Compare({last,done,preview}:{last?:VisualVersion; done:()=>void; previe
   </>
 }
 
+function Regenerate() {
+  const {doc,run} = useDesk()
+  const [busy,setBusy] = useState(false)
+  const [error,setError] = useState('')
+  if (!doc.access.canWrite) return null
+  return <>
+    <button type="button" disabled={busy} onClick={()=>{
+      setBusy(true)
+      setError('')
+      run('regenerateDirections',{}).catch(e=>setError(e instanceof Error ? e.message : '生成失败，请重试'))
+        .finally(()=>setBusy(false))
+    }}>{busy?'正在生成…':'重新生成方向'}</button>
+    {error && <small role="alert">{error}</small>}
+  </>
+}
+
 export function VisualSlot({preview,standalone}:{preview?:Preview;standalone?:boolean}) {
   const {doc,intent} = useDesk()
   const history = visuals(doc)
@@ -94,6 +111,7 @@ export function VisualSlot({preview,standalone}:{preview?:Preview;standalone?:bo
   const [showHistory,toggle] = useState(false)
   if (!doc.directions?.length || (!standalone && intent!=='overview' && intent!=='brief')) return null
   const open = expanded ?? ((standalone || intent==='brief') && !last)
+  const meta = doc.directionsMeta
   return <section className="md-visual" aria-label="项目主视觉">
     <style>{visualCss}</style>
     {preview && !open && !showHistory && <>
@@ -115,7 +133,10 @@ export function VisualSlot({preview,standalone}:{preview?:Preview;standalone?:bo
       {!open && <button type="button" className={preview ? undefined : 'mv-primary'} onClick={()=>setExpanded(true)}>
         {last?'更换主视觉':'比较三个方向'}</button>}
       {last && <button type="button" aria-expanded={showHistory} onClick={()=>toggle(!showHistory)}>确认历史（{history.length}）</button>}
+      <Regenerate/>
     </div>
+    {meta?.stale && <p role="note" className="mv-stale">简报在这组方向生成之后有修改，卡片仍按此前的简报内容，可继续使用或重新生成。</p>}
+    {!meta?.stale && meta?.sparse && <p role="note" className="mv-stale">简报的场景信息还很少，方向偏通用；完善简报后可重新生成。</p>}
     {last && !showHistory && (preview ? <small>当前版本 · {last.name}</small> : <RecordLine version={last}/>)}
     {showHistory && [...history].reverse().map(v=><RecordLine key={v.version} version={v}/>)}
     {open && <Compare key={last?.version ?? 0} last={last} preview={preview} done={()=>{setExpanded(false);preview?.change()}}/>}

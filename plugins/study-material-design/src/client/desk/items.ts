@@ -15,6 +15,8 @@ export interface LayerStyle {
 export interface Design {
   pictureText?: import('./pictureText.ts').PictureText;
   coast?: 0|1|2;
+  /** ADR 0001：动态方向只继承排版几何。为 true 且没有底图时不画模板配套的场景插画。 */
+  sceneless?: true;
   fit?: import('./framing.ts').Fit;
   palette?: [string,string,string];
   subtitle?: string;

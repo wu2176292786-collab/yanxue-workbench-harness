@@ -17,6 +17,9 @@ export function openDesk(path: string) {
   db.exec(`PRAGMA busy_timeout = 3000;
     CREATE TABLE IF NOT EXISTS desks (
       project TEXT PRIMARY KEY, revision INTEGER NOT NULL, updatedAt INTEGER NOT NULL, state TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS direction_cache (
+      project TEXT PRIMARY KEY, briefVersion TEXT NOT NULL, source TEXT NOT NULL, generatedAt INTEGER NOT NULL, payload TEXT NOT NULL
     ) STRICT`);
   const read = db.prepare('SELECT revision, updatedAt, state FROM desks WHERE project=?');
   const stamp = db.prepare('SELECT updatedAt FROM desks WHERE project=?');
@@ -25,6 +28,10 @@ export function openDesk(path: string) {
   const active = db.prepare(`SELECT project FROM desks WHERE EXISTS (
     SELECT 1 FROM json_each(state,'$.jobs') WHERE json_extract(value,'$.status') IN ('queued','dispatched','processing')
   )`);
+  // 方向卡缓存与版本链无关：读写不触碰 revision，过期与重写都发生在事务外。
+  const readCache = db.prepare('SELECT briefVersion, source, generatedAt, payload FROM direction_cache WHERE project=?');
+  const writeCache = db.prepare('INSERT INTO direction_cache VALUES (?,?,?,?,?) ON CONFLICT(project) DO UPDATE SET briefVersion=excluded.briefVersion, source=excluded.source, generatedAt=excluded.generatedAt, payload=excluded.payload');
+  const dropCache = db.prepare('DELETE FROM direction_cache WHERE project=?');
   return {
     paidDb: () => db,
     activeProjects: () => active.all().map(row=>String(row.project)),
@@ -41,6 +48,17 @@ export function openDesk(path: string) {
       }
     },
     updatedAt: (id: string) => (stamp.get(id)?.updatedAt as number | undefined) ?? null,
+    readDirections(id: string) {
+      const row = readCache.get(id) as { briefVersion: unknown; source: unknown; generatedAt: unknown; payload: unknown } | undefined;
+      if (!row) return null;
+      return { briefVersion: String(row.briefVersion), source: String(row.source), generatedAt: Number(row.generatedAt), payload: String(row.payload) };
+    },
+    upsertDirections(id: string, briefVersion: string, source: string, generatedAt: number, payload: string) {
+      writeCache.run(id, briefVersion, source, generatedAt, payload);
+    },
+    deleteDirections(id: string) {
+      dropCache.run(id);
+    },
     load(id: string): Snapshot {
       const row = read.get(id);
       if (!row) return { revision: 0, updatedAt: null, state: {} };

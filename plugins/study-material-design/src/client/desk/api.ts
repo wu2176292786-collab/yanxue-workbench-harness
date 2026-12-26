@@ -33,6 +33,8 @@ export interface DeskDoc {
   proofs?: Record<string,ProofResult>
   brief?: Brief
   directions?: Direction[]
+  /** 方向卡的来源与新鲜度。stale 表示简报在此之后改过，卡片仍是可用的旧简报方向。fingerprint 绑定确认与预览的这批内容。 */
+  directionsMeta?: {stale:boolean; source:string; briefVersion:string; generatedAt:number; sparse?:boolean; sceneType?:string|null; fingerprint?:string}
   projectId: string
   project: DeskProject
   access: { actorId: string; role: string; canWrite: boolean }

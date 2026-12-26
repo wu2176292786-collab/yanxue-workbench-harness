@@ -12,7 +12,8 @@ import { jobs, submitGeneration, testResultPng } from './jobs.ts';
 import { effectiveFinalIds } from './final.ts';
 import { quoteCommands, generationView, expireChangedQuote, expireRepriced, quotes, verifiedApproval } from './quotes.ts';
 import { printIssues, proofs, type PrintInput } from './proof.ts';
-import { directions, redactVisuals } from './visual.ts';
+import { redactVisuals } from './visual.ts';
+import { inputVersionOf, regenerateDirections, resolveDirections, type ResolvedDirections } from './directiongen.ts';
 import { studioSpecOf } from '../sheet.ts';
 import type { WorkspaceStore } from '../../workspaces/store.ts';
 import type { PlanningStore } from '../../planning/store.ts';
@@ -158,7 +159,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
     const planning=await ctx.planningStore?.get(id);
     const sheetRows=await ctx.requireProjectStore().listMaterials(id);
     const {revision,state}=store.load(id);
-    return {revision,ctx:{project,assets,state,sheetRows,brief:briefView(project,planning,state,null),
+    return {revision,ctx:{project,assets,state,sheetRows,brief:briefView(project,planning,state,null),directions:[],
       access:{role:'owner',actorId:tenant,canWrite:true},now:Date.now(),
       asset(id,version){const a=assets.find(a=>a.id===id&&a.version===version);if(!a)throw unavailable();return a}},
       file(id,version){
@@ -184,7 +185,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
     if (snapshot.revision!==revision) conflict();
     const brief = briefView(project,planning,snapshot.state,team);
     return {
-      ctx:{project,access,assets,state:snapshot.state,brief,sheetRows:[],now:Date.now(),
+      ctx:{project,access,assets,state:snapshot.state,brief,directions:[],sheetRows:[],now:Date.now(),
         asset(assetId,version) {
           const asset = assets.find(a=>a.id===assetId && a.version===version);
           if (!asset) throw new HttpError(409,'asset_unavailable','项目图片授权已失效');
@@ -296,29 +297,61 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       const submit = write && (command==='submitGeneration' || command==='submitBatch');
       // 异步核对绑定批准编号，事务内重读同一编号；重放在复核前直接返回已建任务。
       const verifiedQuoteId = submit ? await verifiedApproval(project,ctx.workspaceStore,store.load(projectId).state) : undefined;
+      // 形状校验不依赖任何快照状态，先于方向解析拒绝畸形命令——它们不该为缓存未命中付出生成延迟。
+      // 重新生成有内联校验、试点付费命令由独立分支校验分发，两者不在此拦截；其余写命令在这里挡住，
+      // 修订号冲突仍在快照读出后核对，语义不变。
+      const paidHandled = write && !!paid && typeof command==='string' && ['paidQuote','paidConfirm','paidCancel'].includes(command);
+      const shapeChecked = write && command!=='regenerateDirections' && !paidHandled;
+      const knownCommand = typeof command === 'string' && Object.hasOwn(commands, command);
+      if (shapeChecked && ((!knownCommand && !submit && command!=='checkPrint') ||
+          typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
+          !payload || typeof payload !== 'object' || Array.isArray(payload))) {
+        throw new HttpError(400, 'invalid_command', '请检查操作名称、项目版本和参数');
+      }
+      // 方向卡按命令前的简报惰性解析：确认命令核对的就是客户端预览的这份，缓存在版本链之外。
+      // 任何返回路径（含付费命令）都先解析，视图才能同包返回方向与元信息。
+      const pricing=store.load(projectId);
+      if (local && expireRepriced(pricing.state)) store.save(projectId,pricing,Date.now());
+      const preBrief = briefView(project, planning, pricing.state, team);
+      if (write && command==='regenerateDirections') {
+        if (!payload || typeof payload!=='object' || Array.isArray(payload) || typeof revision!=='number' ||
+            !Number.isSafeInteger(revision) || revision < 0) {
+          throw new HttpError(400,'invalid_command','请检查操作名称、项目版本和参数');
+        }
+        if (revision!==pricing.revision) conflict();
+        if (!access.canWrite) throw new HttpError(403,'write_forbidden','没有修改权限，无法重新生成方向');
+        const resolved: ResolvedDirections = await regenerateDirections(store,projectId,preBrief);
+        return respond(resolved,true);
+      }
+      const resolved = await resolveDirections(store,projectId,preBrief);
       if(write&&paid&&typeof command==='string'&&['paidQuote','paidConfirm','paidCancel'].includes(command)){
         const loaded=await loadPaid(projectId);
         if(loaded.revision!==revision||!payload||typeof payload!=='object'||Array.isArray(payload))conflict();
         await paid.action(loaded,command,payload as Record<string,unknown>);
-        return respond(true);
+        return respond(resolved,true);
       }
-      // 先独立提交目录变价事件，之后即使旧版请求被拒绝，也不能回滚失效记录。
-      const pricing=store.load(projectId);
-      if (local && expireRepriced(pricing.state)) store.save(projectId,pricing,Date.now());
-      return submit ? store.transaction(respond) : respond();
+      return submit ? store.transaction(()=>respond(resolved)) : respond(resolved);
 
-      function respond(readOnly=false) {
+      function respond(resolved: ResolvedDirections, readOnly=false) {
         const snapshot = store.load(projectId);
         const brief = () => briefView(project, planning, snapshot.state, team);
         const view = () => {
           const facts = brief();
           const source = {brief:facts,state:snapshot.state,assets};
-          return {paid:paid?.view({ctx:{...context,sheetRows:originals}}),generation:generationView({state:snapshot.state,access}),brief: facts, directions: directions(facts),
+          // 简报变了只标记 stale，不自动刷新方向卡；stale 对照响应时刻的简报字段值指纹，
+          // 手改简报不改变 brief.version，但改变生成读取的输入。
+          const directionsMeta = {stale:resolved.inputVersion!==inputVersionOf(facts), source:resolved.source,
+            briefVersion:resolved.briefVersion, generatedAt:resolved.generatedAt, sparse:resolved.sparse, sceneType:resolved.sceneType,
+            fingerprint:resolved.fingerprint};
+          return {paid:paid?.view({ctx:{...context,sheetRows:originals}}),generation:generationView({state:snapshot.state,access}),brief: facts,
+            directions: resolved.directions, directionsMeta,
             factChanges:factChanges(source), proofs:proofs(source), effectiveFinalIds:effectiveFinalIds(source)};
         };
         const now = Date.now();
         const context: DeskContext = {
           brief: brief(),
+          directions: resolved.directions,
+          directionsFingerprint: resolved.fingerprint,
           state: snapshot.state, project, access, assets, sheetRows, now, verifiedQuoteId, measured,
           asset(id, version) {
             const item = assets.find(a => a.id === id && a.version === version);
@@ -334,11 +367,8 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
           return { ...details, ...snapshot, ...view() };
         }
 
+        // 形状校验已在方向解析前完成，这里只剩依赖快照的核对与分发。
         const handler = typeof command === 'string' && Object.hasOwn(commands, command) ? commands[command] : undefined;
-        if ((!handler && !submit && command!=='checkPrint') || typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
-            !payload || typeof payload !== 'object' || Array.isArray(payload)) {
-          throw new HttpError(400, 'invalid_command', '请检查操作名称、项目版本和参数');
-        }
         if (!submit && revision !== snapshot.revision) conflict();
         if (command==='checkPrint') {
           const {itemId,version,print} = payload as {itemId:string;version:number;print:PrintInput};

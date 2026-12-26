@@ -3,6 +3,10 @@ import type { AssetRef } from './items.ts'
 
 export interface Direction {
   scene?: 'river' | 'lights' | 'nature';
+  /** 动态方向只继承排版几何，插画位是纯排版预览，不带场景画（ADR 0001）。 */
+  art?: 'typography';
+  /** 生成时归入的受控场景类型；保留在确认快照里供后续插画元件库使用。 */
+  sceneType?: string;
   template: 'ridge' | 'orbit' | 'folio';
   name: string;
   title: string;

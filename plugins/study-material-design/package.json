@@ -1,6 +1,6 @@
 {
   "name": "dsh-study-material-design",
-  "version": "0.4.18",
+  "version": "0.4.19",
   "private": true,
   "description": "研学实践宝业务插件：研学品牌、数据页面（模板/素材/项目）、模板提示词配方与研学数据工具；一切生图交给 dsh-image-gen 插件。",
   "type": "module",

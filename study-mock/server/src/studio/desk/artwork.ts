@@ -93,7 +93,8 @@ function scenery(design:Design, width:number, height:number, url:string|null, it
   const format=item.materialId
   const template:TemplateId = design.template ?? 'ridge'
   const [ink,accent,paper] = paletteOf(design)
-  const scene = design.coast!==undefined && !url ?
+  // 动态方向稿不画场景插画：纸色底加版型装饰件。旧稿没有 sceneless 标记，画面逐节点不变。
+  const scene = design.sceneless===true ? null : design.coast!==undefined && !url ?
     el("g",{transform:"scale(1.666667 1.555556)"},coast(design.coast)) : template === 'ridge' ? Lake() : template === 'orbit' ? Orbit() : City();
   const banner = format === 'banner';
   const book = format === 'handbook';
@@ -106,9 +107,9 @@ function scenery(design:Design, width:number, height:number, url:string|null, it
       banner ? el("g", {},
         el("path", { d: 'M0 32H' + width + 'M0 968H' + width, stroke: accent, strokeWidth: "16" }),
         el("path", { d: 'M' + width * .14 + ' 500H' + width * .27 + ' M' + width * .73 + ' 500H' + width * .86, stroke: accent, strokeWidth: "8" }),
-        el("svg", { x: width - height, width: height, height: height, viewBox: '0 ' + cropTop + ' 1000 1000' }, scene)) : badge || book ?
-        el("svg", { y: height * .44, width: width, height: height * .56, viewBox: '0 ' + cropTop + ' 1000 1000', preserveAspectRatio: "xMidYMid slice" }, scene) :
-        el("svg", { width: width, height: height, viewBox: "0 0 1000 1400", preserveAspectRatio: "none" }, scene),
+        scene ? el("svg", { x: width - height, width: height, height: height, viewBox: '0 ' + cropTop + ' 1000 1000' }, scene) : false) : badge || book ?
+        (scene ? el("svg", { y: height * .44, width: width, height: height * .56, viewBox: '0 ' + cropTop + ' 1000 1000', preserveAspectRatio: "xMidYMid slice" }, scene) : false) :
+        (scene ? el("svg", { width: width, height: height, viewBox: "0 0 1000 1400", preserveAspectRatio: "none" }, scene) : false),
     badge && el("g", { fontFamily: "PingFang SC, Microsoft YaHei, sans-serif", transform: 'translate(80 ' + height * (raised ? .405 : .54) + ')' },
       el("rect", { width: "840", height: height * (raised ? .215 : .37), rx: "28", fill: "#fffdf5", opacity: ".97" }),
       el("text", { x: "420", y: raised?54:98, fontSize: "38", fontWeight: "700", fill: "#385069", textAnchor: "middle" }, "胸牌母版"),

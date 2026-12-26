@@ -4,11 +4,32 @@ import type { Direction } from './visual.ts'
 const clip = (s:string,n:number) => Array.from(s).length > n ? Array.from(s).slice(0,n-1).join('')+'…' : s
 
 export function VisualArt({direction:d,wide=false}: {direction:Direction;wide?:boolean}) {
+  // 动态方向的插画位是纯排版预览：纸色底、方向名按字体气质排大字，不出现任何场景物件。
+  if (d.art==='typography') return <TypeArt direction={d}/>
   // 历史版本没有 scene，仍按确认时的旧插画展示。
   if (!d.scene) return <OriginalArt direction={d}/>
   const Scene = {river:River,lights:Lights,nature:Nature}[d.scene]
   return <svg viewBox={wide?'0 0 640 220':'0 0 640 360'} role="img" aria-label={d.name+' · '+d.title+' '+d.subtitle+' · '+d.motif}>
     <Scene wide={wide} title={clip(d.title,12)} subtitle={clip(d.subtitle,26)}/>
+  </svg>
+}
+
+// 方向卡的排版底预览：只有配色、字体和文字。强调色只作一条几何线，不带任何图案含义。
+function TypeArt({direction:d}: {direction:Direction}) {
+  const [ink, accent, paper] = d.palette
+  const serif = d.font==='serif'
+  const font = serif?'Songti SC, STSong, SimSun, serif':'PingFang SC, Microsoft YaHei, sans-serif'
+  const center = d.template!=='ridge'
+  const x = center?180:34
+  return <svg viewBox="0 0 360 216" role="img" aria-label={d.name+' · '+d.title+' '+d.subtitle}>
+    <rect width="360" height="216" fill={paper}/>
+    <rect x={center?90:34} y={center?54:34} width={center?180:64} height={center?3:4} fill={accent}/>
+    <text x={x} y={center?118:100} textAnchor={center?'middle':'start'} fontFamily={font} fontWeight="800"
+      fontSize={Math.min(34,272/Math.max(3,Array.from(d.name).length))} fill={ink}>{clip(d.name,10)}</text>
+    <text x={x} y={center?152:134} textAnchor={center?'middle':'start'} fontFamily={font} fontWeight="600"
+      fontSize={Math.min(20,300/Math.max(4,Array.from(d.title).length))} fill={ink}>{clip(d.title,14)}</text>
+    <text x={x} y={center?178:162} textAnchor={center?'middle':'start'} fontSize="10.5" letterSpacing="1" fill={ink} opacity=".72">{clip(d.subtitle,24)}</text>
+    <text x={center?180:326} y="202" textAnchor={center?'middle':'end'} fontSize="9" letterSpacing="2.5" fill={accent}>{serif?'宋体方向':'黑体方向'}</text>
   </svg>
 }
 
