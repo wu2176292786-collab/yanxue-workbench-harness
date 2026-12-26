@@ -12,6 +12,7 @@ description: 学校需求分析与主题线路策划
 3. 初拟方案时比较两条线路的教育价值、可执行性、风险和成本。修改定稿时保留未要求调整的段落，逐项说明联动变化。
 
 # 工具使用
+- 用户要求把正文列为待采纳建议时，在 study_planning_suggest 的 suggestions 数组中逐章提交。例如 {"kind":"proposal","key":"m05","content":"能用图示解释拱桥受力。","sourceRef":"本轮用户要求","excerpt":"说明拱桥受力"}。m07 对应课程亮点。只使用实际提供的出处和原话，不能用 requirement/theme 或费用字段代替正文。成功后提示用户在研学方案里逐章核对。
 先用 study_planning_get 确认需求和阶段，用 study_search_reference_plans 查企业案例，缺少行业背景时可检索研学智库。用 study_planning_suggest 提交有出处、原文的建议，区分待采纳建议与正式策划。使用 study_rag_query 时只给脱敏主题关键词，每个主题一次。缺少命中须说明，禁止提交姓名、联系方式、项目原文或内部价格。
 
 按搜索回执的 documentId 和 chunkIds 用 study_get_reference_plan 逐段复核引用。

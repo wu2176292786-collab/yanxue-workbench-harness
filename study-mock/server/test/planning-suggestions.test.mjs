@@ -115,3 +115,21 @@ test('改目的地后旧报价失效；原报价行不改变',async t=>{
   assert.equal((await raw('POST',endpoint(d.suggestions[0]),{expectedRevision:rev(),decision:'accept'})).statusCode,409);
   assert.deepEqual(d.budgetItems,base.budgetItems);
 });
+
+test('EXP12 章节建议分开核对，助手不能采纳，原稿变化后拒绝覆盖', async t=>{
+  const {app,raw,ok,rev}=await fresh(); t.after(()=>app.close());
+  const rows=['m05','m07'].map(key=>({kind:'proposal',key,content:'观察古桥\n记录受力位置 '+key,sourceRef:'用户任务',excerpt:'课程目标和亮点'}));
+  const draft=await ok('POST','/suggestions',{suggestions:rows},AGENT);
+  assert.equal(draft.suggestions.length,2);
+  assert.equal(draft.proposal.find(m=>m.key==='m05').section,null);
+  const [a,b]=draft.suggestions;
+  assert.equal((await raw('POST',endpoint(a),{decision:'accept',expectedRevision:rev()},AGENT)).statusCode,403);
+  const accepted=await ok('POST',endpoint(a),{decision:'accept'});
+  assert.equal(accepted.proposal.find(m=>m.key==='m05').section.content,rows[0].content);
+  assert.equal(accepted.suggestions[0].stale,false);
+  const edited=await ok('PATCH','',{proposal:{sections:{m07:'用户新稿'}}});
+  assert.equal(edited.suggestions[0].stale,true);
+  assert.equal((await raw('POST',endpoint(b),{decision:'accept',expectedRevision:rev()})).statusCode,409);
+  for (const patch of [{key:'__proto__'},{content:''},{content:'13812345678'},{decision:'accept'}])
+    assert.equal((await raw('POST','/suggestions',{expectedRevision:rev(),suggestions:[{...rows[0],...patch}]},AGENT)).statusCode,400);
+});

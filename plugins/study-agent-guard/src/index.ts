@@ -26,7 +26,7 @@ type Chain = { tool: string; args: unknown; successes: number; failures: number;
 type Task = {
   warned?: boolean; recoveryCount: number; leakedTurn?: number; invalidStep?: string
   started: number; calls: number; last?: Chain; locked: Chain[]; pending: Set<Chain>
-  expertDenials: number; maxPages?: number; projectRead?: Chain; projectReads: number; deniedSteps: number; denied: boolean; executed: boolean
+  invalidSuggestions?: number; expertDenials: number; maxPages?: number; projectRead?: Chain; projectReads: number; deniedSteps: number; denied: boolean; executed: boolean
 }
 type Admission = { task: Task; chain: Chain; dispatched: boolean; paidKey?: string }
 const source = { kind: 'study-agent-guard' as const }
@@ -66,6 +66,7 @@ const deterministicKinds = new Set(['invalid_input', 'policy_blocked', 'permissi
 
 function classify(detail: string): string | undefined {
   const text = detail.slice(0, 1024).toLowerCase()
+  if (/invalid_suggestion|missing_required_argument|route_unverified|invalid_planning|请先核对费用行和单位|研学数据后端拒绝了本次操作[（(](400|422)[）)]/.test(text)) return 'invalid_input'
   if (/quality_gate|没通过检查，未保存|invalid.argument|validation|找不到该物料行|查不到编号为 (?:sp_|sv_)|revision_conflict|版本已变更.*重新读取|参数无效/.test(text)) return 'invalid_input'
   if (POLICY_REJECTION.test(detail) || POLICY_REJECTION.test(text)) return 'policy_blocked'
   if (/dns|enotfound|eai_again/.test(text)) return 'dns'
@@ -87,7 +88,7 @@ function uncertain(kind: string, polling: boolean): boolean {
   return kind === 'unknown_result' || (!polling && (kind === 'network_timeout' || kind === 'connection_lost'))
 }
 function guidance(kind: string): string {
-  if (kind === 'invalid_input') return '请按工具返回的检查结果修正文档或参数，再提交。'
+  if (kind === 'invalid_input') return '请按工具返回的检查结果修正文档或参数，不要原样重试。无法核实时请停止并说明。'
   if (kind === 'policy_blocked') return '当前操作受到业务规则、阶段或用户确认限制。正式写入和待确认建议须分别核实，按回执告知用户，不要原样重试或绕过限制。'
   if (kind === 'permission') return '没有执行这项操作的权限，重试不会获得授权。请停止调用并告知用户。'
   if (kind === 'insufficient_credits') return '积分或额度不足，重试不会恢复额度。请停止调用并告知用户处理。'
@@ -189,6 +190,8 @@ export function apply(ctx: Context, config: Config = {}): void {
     let task = tasks.get(exec.agent)
     if (!task) tasks.set(exec.agent, task = freshTask())
     if (task.expertDenials >= stall) return deny(task, '连续越权尝试已达上限，本轮已停止。')
+    if (exec.name === 'study_planning_suggest' && (task.invalidSuggestions ?? 0) >= stall)
+      return deny(task, '本轮建议已多次未通过校验。请停止试探其他字段，汇报原因并等待用户核对。')
     const elapsed = Date.now() - task.started
     if (elapsed >= timeout) return deny(task, `本轮已运行约 ${Math.round(elapsed / 60000)} 分钟，达到时间上限。请汇总已有结果。`)
     if (task.calls >= limit) return deny(task, `本轮已调用 ${task.calls} 次工具，达到次数上限。请汇总已有结果。`)
@@ -294,6 +297,8 @@ export function apply(ctx: Context, config: Config = {}): void {
       chain.successes = 0
       chain.failures++
       const kind = failureClass(result)
+      if (exec.name === 'study_planning_suggest' && kind === 'invalid_input')
+        task.invalidSuggestions = (task.invalidSuggestions ?? 0) + 1
       const ambiguous = uncertain(kind, polling.has(exec.name))
       const cap = deterministicKinds.has(kind) ? deterministic : failures
       if (ambiguous) chain.reason = '上次操作结果未确认。请查询原任务状态；仍无法确认时，请用户决定是否继续。'

@@ -307,9 +307,18 @@ test('正式物料专家核对未派发批准，仅返回可核对状态，不�
   const {base,hits} = await backend(t,{
     [`GET /api/projects/${PROJECT}`]: {json:{project:{projectId:PROJECT},materials:[{id:ROW,materialId:'banner',quantity:2,status:'ready'}]}},
     [sheetPath]: {json:sheetOf(runOf())},
+    [`GET /api/projects/${PROJECT}/planning`]: {json:{projectId:PROJECT,requirements:{
+      teachers:{value:4,status:'confirmed',source:'user',sourceRef:'私人记录'},
+      students:{value:48,status:'pending',source:'agent'},
+      contact:{value:'私人号码',status:'confirmed',source:'user'},
+      budgetBasis:{value:'students',status:'confirmed',source:'user'},
+    }}},
   })
   const {tools,exec} = host(t,base,{},()=> 'material-designer')
   const result = await tools.get('study_get_project').execute({projectId:PROJECT},exec)
+  assert.deepEqual(result.requirements,{teachers:{value:4,status:'confirmed',source:'user'},
+    budgetBasis:{value:'students',status:'confirmed',source:'user'}})
+  assert.doesNotMatch(result.expertText,/私人|pending/)
   assert.deepEqual(result.materials[0].approval,{valid:true,claimed:false})
   assert.doesNotMatch(JSON.stringify(result),/price|run_1|inputs|minimax/)
   assert.equal(hits[dispatchPath] ?? 0,0)

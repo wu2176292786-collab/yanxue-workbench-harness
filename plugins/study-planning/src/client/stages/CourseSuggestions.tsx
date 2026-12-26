@@ -19,6 +19,7 @@ export function SuggestionCard({ draft, busy, onDecision, projectId, onShare }: 
   const [reviewing, setReviewing] = useState(false)
   const [preview, setPreview] = useState('')
   const [checking, setChecking] = useState(false)
+  const mixed = draft.requiresSelection ?? (draft.changes.some(c => c.restriction) && draft.changes.some(c => !c.restriction))
   const locked = draft.changes.some(c => c.restriction === 'locked')
   const available = draft.changes.filter(c => !c.section && c.restriction !== 'locked' && !c.conflict && !c.unavailable)
   const chosen = draft.changes.filter(c => selected.includes(c.id))
@@ -41,7 +42,8 @@ export function SuggestionCard({ draft, busy, onDecision, projectId, onShare }: 
   return <article className="sp-card" style={{ overflowWrap: 'anywhere' }}>
     <h4>课程修改对比 · 待采纳 {draft.changes.length} 项</h4>
     <p className="sp-muted">建议依据第 {draft.baseRevision} 版，当前第 {draft.reviewRevision} 版。建议保留至 {new Date(draft.expiresAt).toLocaleString('zh-CN')}。</p>
-    <p>修改理由　{draft.reason}</p>
+    <p>助手提供的修改理由　{draft.reason}</p>
+    {mixed && <p role="alert">本批同时改动了受保护字段和其他内容。请逐项勾选，未选项不会随本次采纳。</p>}
     {conflicts && <p role="alert">课程已变化，旧建议暂停。重新核对后，勾选冲突项并确认将替换当前值。
       <button type="button" className="sp-btn small" disabled={busy || reviewing}
         onClick={() => setReviewing(true)}>重新核对</button>
@@ -67,7 +69,7 @@ export function SuggestionCard({ draft, busy, onDecision, projectId, onShare }: 
       <button type="button" className="sp-btn" disabled={cannotAccept} onClick={check}>{checking ? '试算中…' : '试算所选'}</button>
       <button type="button" className="sp-btn" disabled={cannotAccept}
         onClick={() => onDecision('accept', selected)}>{replacing ? '确认替换当前值' : '采纳所选'}（{selected.length}）</button>
-      <button type="button" className="sp-btn" disabled={busy || conflicts || locked} onClick={() => onDecision('accept')}>全部采纳</button>
+      <button type="button" className="sp-btn" disabled={busy || conflicts || locked || mixed} onClick={() => onDecision('accept')}>全部采纳</button>
       <button type="button" className="sp-btn ghost" disabled={busy || !selected.length} onClick={() => onDecision('reject', selected)}>拒绝所选</button>
       <button type="button" className="sp-btn ghost" disabled={busy} onClick={() => onDecision('reject')}>拒绝整批</button>
       {onShare && <ShareControls project={projectId} draft={draft} disabled={busy} onChange={onShare} />}

@@ -1081,3 +1081,19 @@ test('私有草稿显式核对新版本，只合并无关改动，不覆盖同�
     assert.equal(result.json().revision, 3);
   }
 });
+
+test('EXP12 时间调整混入活动改写时禁止一键全收，只写入用户勾选的时间', async t => {
+  const { call, patch, list, itemId } = await pendingCourse(t);
+  const mixed = { ...patch, idempotencyKey: 'mixed-lesson', itinerary: { upsert: [
+    { itemId, endAt: '10:15', activity: '改为分组绘图' },
+  ] } };
+  await call('PATCH', '', mixed, AGENT);
+  const draft = (await list()).find(d => d.changes.some(c => c.field === 'activity'));
+  const decide = selected => call('POST', suggestionsPath, { taskId: draft.taskId, version: draft.version,
+    action: 'accept', expectedRevision: 2, selected });
+  assert.equal((await decide()).json().error, 'invalid_selection');
+  const result = await decide([draft.changes.find(c => c.field === 'endAt').id]);
+  assert.equal(result.statusCode, 200, result.body);
+  assert.equal(result.json().itinerary[0].endAt, '10:15');
+  assert.ok(!result.json().itinerary[0].activity);
+});

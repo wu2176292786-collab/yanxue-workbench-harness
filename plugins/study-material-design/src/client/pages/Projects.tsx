@@ -857,6 +857,17 @@ export function CreateProjectModal({
   const [fields, setFields] = useState<DraftFields>(EMPTY_FIELDS);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  const [parseAvailable, setParseAvailable] = useState<boolean | null>(null);
+  useEffect(() => {
+    let active = true;
+    void planApi.parseStatus().then(({available}) => {
+      if (!active) return;
+      setParseAvailable(available);
+      if (!available) setShowFields(true);
+    }, () => { if (active) setParseAvailable(true); });
+    return () => { active = false; };
+  }, []);
+
   const suggestions = parsed?.parsed.suggestedMaterials ?? [];
 
   const applyParse = (res: PlanParseResult) => {
@@ -895,6 +906,7 @@ export function CreateProjectModal({
       const res = planMode === 'text' ? await planApi.parseText(text) : await planApi.parseFile(file!);
       applyParse(res);
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'parse_not_configured') setParseAvailable(false);
       // Parse failures never block the flow — manual fields stay available.
       setParseError(`${errText(err)}。你仍可手动填写项目信息。`);
       setShowFields(true);
@@ -1004,7 +1016,11 @@ export function CreateProjectModal({
           {nameError && <div className="pj-field-error" role="alert">{nameError}</div>}
         </FormField>
 
-        <div className="pj-plan-box">
+        {parseAvailable === false && <p role="status">当前未配置自动解析，请手动填写项目信息。请自行保留方案原文。</p>}
+        {parseAvailable === false && text && <FormField id="pj-plan-source" label="原方案（请在创建前复制留档）">
+          <textarea id="pj-plan-source" readOnly value={text} onFocus={event => event.currentTarget.select()} />
+        </FormField>}
+        <div className="pj-plan-box" hidden={parseAvailable === false} style={parseAvailable === false ? { display: 'none' } : undefined}>
           <div className="pj-plan-head">
             <span className="pj-plan-title">
               <FileText size={15} aria-hidden />
@@ -1061,7 +1077,7 @@ export function CreateProjectModal({
 
           <div className="pj-parse-row">
             <span className="pj-parse-hint">解析只提取项目信息，不生成图片、不计费</span>
-            <button type="button" className="mini-btn" onClick={() => void parse()} disabled={parsing}>
+            <button type="button" className="mini-btn" onClick={() => void parse()} disabled={parsing || parseAvailable !== true}>
               {parsing ? (
                 <>
                   <Loader2 size={14} className="pj-spin" aria-hidden />

@@ -48,6 +48,7 @@ test('enforcement: project endpoints reject anonymous callers with 401 auth_requ
     ['POST', '/api/projects'],
     ['GET', '/api/projects/p_whatever'],
     ['POST', '/api/projects/p_whatever/archive'],
+    ['GET', '/api/plans/parse-status'],
     ['POST', '/api/plans/parse'],
   ]) {
     const resp = await app.inject({ method, url, ...(method === 'POST' ? { payload: {} } : {}) });

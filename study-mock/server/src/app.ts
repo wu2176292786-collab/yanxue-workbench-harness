@@ -21,6 +21,7 @@ import { extname, join, normalize } from 'node:path';
 import { config, DATA_DIR, FILES_DIR, TEMPLATE_REFS_DIR, cosConfigured } from './config.ts';
 import { negotiateImageFile } from './image-opt.ts';
 import { HttpError } from './errors.ts';
+import { UnverifiedRoute } from './planning/transport.ts';
 import { CourseInfeasible } from './planning/course-checks.ts';
 import { CourseConfirmationRequired } from './planning/course-fields.ts';
 import { MATERIALS, generationPixelsFor, printPixelsFor } from './materials.ts';
@@ -251,6 +252,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof HttpError || err instanceof AuthError || err instanceof ProjectError) {
       void reply.status(err.status).send({ error: err.code, message: err.message,
+        ...(err instanceof UnverifiedRoute ? { candidate: err.candidate } : {}),
         ...(err instanceof CourseInfeasible ? { courseChecks: err.courseChecks } : {}),
         ...(err instanceof CourseConfirmationRequired ? { restricted: err.restricted } : {}),
       });
@@ -651,6 +653,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   };
 
   const PARSE_TEXT_CAP = 20_000;
+
+  app.get('/api/plans/parse-status', async () => ({ available: textLlmConfigured() }));
 
   app.post('/api/plans/parse', { bodyLimit: 10 * 1024 * 1024 }, async (req) => {
     // 解析会调用 LLM（成本外溢），租户模式下按租户限流；不写库。

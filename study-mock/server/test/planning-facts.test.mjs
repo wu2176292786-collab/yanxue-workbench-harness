@@ -53,7 +53,7 @@ test('数据不全时如实写待确认或未核算，不补一个看起来合�
   assert.doesNotMatch(proposalFacts(doc, 'm09'), /每名学生分摊/);
 });
 
-test('导出的方案：事实块在前、叙述在后；改造前写的模块原样保留，不叠加事实块', () => {
+test('导出的方案：事实块在前、叙述在后；改造前写的模块原样保留，不叠加事实块', async () => {
   const { doc } = write(planned(), { m06: '上午集中观察，下午整理记录。' });
   assert.equal(doc.proposal.m06.programFacts, true);
   const md = proposalMarkdown(doc, { projectName: '湿地观鸟研学', generatedAt: 0 });
@@ -68,6 +68,13 @@ test('导出的方案：事实块在前、叙述在后；改造前写的模块�
   // 用户接着改旧模块：仍按旧方式；助手重写：改用新方式。
   assert.equal(write(legacy, { m06: '用户改了一句' }).doc.proposal.m06.programFacts, undefined);
   legacy.ahead = { through: 'handbook', grantedAt: 1 };
+  const { propose, decide } = await import('../src/planning/suggestions.ts');
+  const pending = await propose(legacy, { suggestions: [
+    { kind: 'proposal', key: 'm06', content: '助手重写的衔接', sourceRef: '任务说明', excerpt: '整章重写' },
+  ] }, 'agent', 10);
+  const adopted = decide(pending.doc, pending.doc.suggestions[0].suggestionId, 'accept', 11).doc;
+  assert.equal(adopted.proposal.m06.source, 'user');
+  assert.match(proposalMarkdown(adopted, { projectName: '研学', generatedAt: 0 }), /湿地观鸟课[\s\S]*助手重写的衔接/);
   assert.equal(write(legacy, { m06: '助手重写的叙述' }, 'agent').doc.proposal.m06.programFacts, true);
 });
 

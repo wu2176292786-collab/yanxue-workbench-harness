@@ -107,7 +107,13 @@ export function authorizeTool({ name, kind, args }: ToolRequest, projectId: stri
   const policy = policies.get(name)
   if (!policy || policy.kind !== kind) return '专家没有执行这项操作的权限。'
   if (!record(args)) return '工具参数无效。'
-  if (Object.keys(args).some(key => !policy.fields.includes(key))) return '工具参数超出专家权限。'
+  const extra = Object.keys(args).filter(key => !policy.fields.includes(key))
+  if (extra.length) {
+    const misplaced = extra.filter(k => lessonFields.includes(k))
+    if (name === 'study_planning_update' && misplaced.length)
+      return '参数无效，顶层多出 ' + misplaced.join('、') + '。请检查 itinerary.upsert 是否截断，分小批重新组织完整条目。'
+    return '工具参数超出专家权限。'
+  }
   if (name === 'study_list_materials' && args.materialId !== undefined &&
       (typeof args.materialId !== 'string' || !/^[a-z][a-z0-9-]{0,39}$/.test(args.materialId))) return '请使用物料目录中的物料编号。'
   if (name === 'study_get_reference_plan' && (!Array.isArray(args.chunkIds) || !args.chunkIds.length ||
@@ -117,9 +123,10 @@ export function authorizeTool({ name, kind, args }: ToolRequest, projectId: stri
   if (!projectId) return '请先在工作台将当前对话关联到一个项目，未关联时仍可咨询。'
   // 通用公文没有 projectId。只能在已关联会话排版内联正文，绝不能按 fromTrip 读取其他团单。
   if (name === 'study_generate_document') return args.document != null || '请提供要排版的公文正文。'
+  if (args.projectId == null || args.projectId === '') return 'missing_required_argument: projectId。请在顶层填写当前项目编号。'
   if (args.projectId !== projectId) return '只能操作当前对话已关联的项目。'
   if (policy.fields.includes('expectedRevision') &&
-      !validVersion(args.expectedRevision)) return '请先读取当前策划版本。'
+      !validVersion(args.expectedRevision)) return '请先读取当前策划版本。顶层必须填写有效的 expectedRevision。'
   if (name === 'study_sheet_prompt' && (typeof args.rowId !== 'string' || !/^pm_[A-Za-z0-9]+$/.test(args.rowId) ||
       (args.model !== undefined && (typeof args.model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/.test(args.model))))) {
     return '请使用物料清单中的行编号和有效的模型编号。'
@@ -165,9 +172,13 @@ function courseDraft({ itinerary, proposalSections, requestUnlock, courseReason 
     if (!record(itinerary)) return 'itinerary 必须是对象，例如 {"upsert":[{"kind":"course","day":1,"title":"观察"}]}。'
     if (Object.keys(itinerary).some(key => key !== 'upsert')) return '课程行程只允许 upsert，不能删除或修改其他字段。'
     if (!Array.isArray(itinerary.upsert) || !itinerary.upsert.length) return 'itinerary.upsert 必须是非空数组。'
+    if (itinerary.upsert.length > 6)
+      return '参数无效，每批最多处理 6 节课程。请分批提交并逐批核对最新版本。'
     for (const [index,item] of itinerary.upsert.entries()) {
       const path = 'itinerary.upsert[' + index + ']'
       if (!record(item) || !Object.keys(item).some(k=>k!=='itemId')) return path + ' 缺少课程字段。'
+      if (typeof item.title === 'string' && /^(?:(?:大巴|乘车|校车)(?:前往|返|出发)|(?:午餐|用餐)休息|(?:学生|师生)交接|(?:前往|返程|返回|抵达|到达).{0,20}(?:乘车|车上|交接)|(?:午休|午餐|早餐|晚餐|用餐|返程|家长交接|集合上车)(?:$|[ ·、（(与及和]))/.test(item.title.trim()))
+        return path + ' 参数无效，交通、用餐、休息与交接是非教学环节。请单列交给用户在行程表录入，勿作为课程提交。'
       if (item.kind !== undefined && item.kind !== 'course') return path + ' 只允许 course，不得混入交通或用餐。'
       for (const [key,value] of Object.entries(item)) {
         if (!lessonFields.includes(key)) return path + ' 包含无权修改的课程字段。'

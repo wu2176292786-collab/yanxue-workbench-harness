@@ -16,7 +16,7 @@ const minute = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.sli
 
 // 两个活动之间的交通段本身就是可用车程的一部分。只在有地点的活动之间核对，不拿路线估值充当实测。
 function legs(doc: PlanningDoc) {
-  const result = new Map<string, { from: ItineraryItem; to: ItineraryItem; available: number }>();
+  const result = new Map<string, { from: ItineraryItem; to: ItineraryItem; available: number; group: string | null }>();
   const stops = doc.itinerary.filter(i => i.kind !== 'transfer')
     .sort((a, b) => a.day - b.day || a.startAt.localeCompare(b.startAt));
   for (const day of new Set(stops.map(i => i.day))) {
@@ -36,7 +36,7 @@ function legs(doc: PlanningDoc) {
           const key = from.itemId + ':' + to.itemId;
           // 全员活动之间，不同分组的空闲时长可能不同，按时间最紧的组检查。
           const available = Math.max(0, minute(to.startAt) - minute(from.endAt) - occupied);
-          if (available < (result.get(key)?.available ?? Infinity)) result.set(key, { from, to, available });
+          if (available < (result.get(key)?.available ?? Infinity)) result.set(key, { from, to, available, group });
         }
         from = to;
         occupied = 0;
@@ -74,14 +74,17 @@ export function recordTransfer(doc: PlanningDoc, value: unknown, actor: Actor) {
 }
 
 export function transferViews(doc: PlanningDoc, today: string) {
-  return legs(doc).map(({ from, to, available }) => {
+  return legs(doc).map(({ from, to, available, group }) => {
     const current = context(doc, from, to);
     const evidence = doc.transferEvidence?.find(e => e.fromId === from.itemId && e.toId === to.itemId);
-    const reason = !evidence ? '缺少车程依据'
+    const byVehicle = doc.itinerary.some(i => i.kind === 'transfer' && i.day === from.day &&
+      (!verifiedGroup(i) || verifiedGroup(i) === group) &&
+      i.startAt >= from.endAt && i.endAt <= to.startAt && !/步行|徒步/.test(i.title));
+    const reason = !evidence ? (byVehicle ? '缺少车程依据' : '缺少转场依据，场内步行可用实走时间和带队人核实记录')
       : !Object.entries(current).every(([k, v]) => evidence[k as keyof TransferEvidence] === v) ? '原依据已失效'
       : evidence.validUntil < today || current.date && evidence.validUntil < current.date ? '依据已过期或未覆盖活动日'
       : evidence.status !== 'verified' ? '仅有估算' : null;
-    return { ...current, available, reason, ...(evidence && { evidence }),
+    return { ...current, available, byVehicle, reason, ...(evidence && { evidence }),
       fromTitle: from.title, toTitle: to.title, startAt: to.startAt, endAt: to.endAt };
   });
 }

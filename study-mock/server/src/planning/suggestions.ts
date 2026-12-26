@@ -2,13 +2,14 @@
 import { isDeepStrictEqual } from 'node:util';
 import { HttpError } from '../errors.ts';
 import { quantityText, yuan } from './budget.ts';
-import { appendEvent, newId, normalizeFieldValue, REQUIREMENT_FIELDS, type Actor, type BudgetItem, type PlanningDoc, type RequirementField } from './model.ts';
+import { appendEvent, LIMITS, PROPOSAL_MODULE_BY_KEY, newId, normalizeFieldValue, REQUIREMENT_FIELDS, type Actor, type BudgetItem, type PlanningDoc, type RequirementField } from './model.ts';
 import { pricingIntent, type PricingIntent, type Lookup } from './pricing-intents.ts';
 import { isIsoDate } from './model.ts';
 import { applyPatch, beijingDay } from './service.ts';
 
 type Base = { suggestionId: string; sourceRef: string; excerpt: string; label: string; before: string; after: string };
 export type Suggestion = Base & (
+  | { kind: 'proposal'; key: string; originalRevision: number | null; basis: number }
   | { kind: 'requirement'; field: string; value: string | number; original: RequirementField | null }
   | (PricingIntent & { itemId: string; original: BudgetItem; priceRevision: number })
   | { kind: 'quote'; reviewOnly?: boolean; validUntil?: string; itemId: string; unitPriceMinor: number; quantityMilli: number; original: BudgetItem; priceRevision: number }
@@ -27,7 +28,13 @@ function quoteBasis(doc: PlanningDoc) {
   const deps = ['headcount','dates','route','resources','logistics','itinerary','audience','budget'] as const;
   return Math.max(0, ...deps.map(dep => doc.depRevisions[dep] ?? 0));
 }
+function sectionBasis(doc: PlanningDoc, key: string) {
+  const module = PROPOSAL_MODULE_BY_KEY.get(key);
+  return module ? Math.max(0, ...module.deps.map(d => doc.depRevisions[d] ?? 0)) : -1;
+}
 function stale(doc: PlanningDoc, s: Suggestion, now = Date.now()) {
+  if (s.kind === 'proposal') return (doc.proposal[s.key]?.revision ?? null) !== s.originalRevision ||
+    sectionBasis(doc, s.key) !== s.basis;
   if (s.kind === 'quote' && s.validUntil && s.validUntil < beijingDay(now)) return true;
   if (s.kind === 'requirement') return !isDeepStrictEqual(doc.requirements[s.field] ?? null, s.original);
   return !isDeepStrictEqual(doc.budgetItems.find(i => i.itemId === s.itemId), s.original)
@@ -38,13 +45,28 @@ export function suggestionViews(doc: PlanningDoc) {
     suggestionId: s.suggestionId, kind: s.kind, label: s.label, before: s.before, after: s.after,
     sourceRef: s.sourceRef, excerpt: s.excerpt, stale: stale(doc, s),
     ...('reviewOnly' in s ? { reviewOnly: s.reviewOnly } : {}),
-    ...(s.kind === 'requirement' ? { field: s.field } : { itemId: s.itemId }),
+    ...(s.kind === 'proposal' ? { key: s.key } : s.kind === 'requirement' ? { field: s.field } : { itemId: s.itemId }),
   }));
 }
 async function draft(doc: PlanningDoc, input: unknown, now: number, lookup?: Lookup): Promise<Suggestion> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) bad('请逐项填写建议');
   const r = input as Record<string,unknown>;
   const common = { suggestionId: newId('sg'), sourceRef: text(r.sourceRef, 100), excerpt: text(r.excerpt, 200) };
+  if (r.kind === 'proposal') {
+    if (Object.keys(r).some(k => !['kind','key','content','sourceRef','excerpt'].includes(k)) ||
+        typeof r.key !== 'string' || typeof r.content !== 'string') bad('章节建议需要模块编号和正文');
+    const module = PROPOSAL_MODULE_BY_KEY.get(r.key);
+    const content = r.content.replace(/\r\n?/g, '\n').trim();
+    if (!module || !content || content.length > LIMITS.sectionChars ||
+        /[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]|1[3-9]\d{9}|\d{17}[\dXx]/.test(content))
+      bad('请核对方案模块、正文长度并移除个人信息');
+    const previous = doc.proposal[r.key];
+    if (content === previous?.content) bad('章节内容没有变化');
+    if (r.key === 'm06' && content.split('\n').some(line => line.trimStart().startsWith('|')))
+      bad('课程安排表由系统生成，建议只写衔接说明');
+    return { ...common, kind: 'proposal', key: r.key, before: previous?.content ?? '', after: content,
+      originalRevision: previous?.revision ?? null, basis: sectionBasis(doc,r.key), label: module.title };
+  }
   const keys = r.kind === 'requirement' ? ['field','value'] :
     r.kind === 'teacherPolicy' ? ['itemId','unit','fee','payer','waived'] :
     r.kind === 'supplierChange' ? ['itemId','unit','serviceId','quoteId'] :
@@ -96,7 +118,7 @@ export async function propose(current: PlanningDoc, body: Record<string,unknown>
   const raw = body.suggestions;
   if (!Array.isArray(raw) || !raw.length || raw.length > 12 || (current.suggestions?.length ?? 0) + raw.length > 60) bad('每次可提交 1 至 12 条建议，累计最多 60 条，请先处理已有建议');
   const batch = await Promise.all(raw.map(r => draft(current,r,now,lookup)));
-  const key = (s: Suggestion) => s.kind !== 'requirement' ? 'q:' + s.itemId : 'r:' + s.field;
+  const key = (s: Suggestion) => s.kind === 'proposal' ? 'p:' + s.key : s.kind !== 'requirement' ? 'q:' + s.itemId : 'r:' + s.field;
   const active = new Set((current.suggestions ?? []).filter(s => !stale(current,s)).map(key));
   for (const s of batch) {
     if (active.has(key(s))) bad('同一项已有建议，请先核对或忽略');
@@ -115,7 +137,8 @@ export function decide(current: PlanningDoc, id: string, decision: unknown, now:
   if (decision === 'accept') {
     if ('reviewOnly' in s && s.reviewOnly) bad('这条只记录变更意向，不能直接修改成本');
     if (stale(current,s,now)) throw new HttpError(409,'suggestion_stale','资料已更新，请重新核对');
-    const patch = s.kind === 'requirement'
+    const patch = s.kind === 'proposal' ? { proposal: { sections: { [s.key]: s.after } } }
+      : s.kind === 'requirement'
       ? { requirements: { [s.field]: { value:s.value, sourceRef:s.sourceRef, status:'confirmed' } } }
       : s.kind === 'teacherPolicy' ? { budget: { upsert: [{ itemId:s.itemId, quantityMilli:s.quantityMilli }] } }
       : { budget: { upsert:[{ itemId:s.itemId, quantityMilli:s.quantityMilli, unitPriceMinor:s.unitPriceMinor,
@@ -123,6 +146,8 @@ export function decide(current: PlanningDoc, id: string, decision: unknown, now:
     const result = applyPatch(current,patch,'user',now);
     if (!result) bad('没有可采用的改动');
     doc = result.doc;
+    // 用户采纳的是整章新叙述，替换旧稿后必须继续由程序生成事实表。
+    if (s.kind === 'proposal') doc.proposal[s.key]!.programFacts = true;
   } else doc = advance(current,now,'user');
   doc.suggestions = current.suggestions!.filter(row => row.suggestionId !== id);
   appendEvent(doc,'suggestion','user',(decision === 'accept' ? '采用' : '忽略') + '建议：' + s.label + '（' + s.sourceRef + '）',now);

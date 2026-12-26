@@ -87,7 +87,7 @@ export async function keepSuggestion(store: CourseDraftStore, batch: Batch, curr
 }
 
 export function suggestionView({ digest, changes, ...draft }: CourseSuggestion, doc: PlanningDoc) {
-  return { ...draft, reviewRevision: doc.revision, changes: changes.map(change => {
+  const rows = changes.map(change => {
     if (!('itemId' in change || 'section' in change)) return { ...change, conflict: false };
     const row = 'itemId' in change ? doc.itinerary?.find(i => i.itemId === change.itemId && i.kind === 'course') : undefined;
     if ('itemId' in change && !row) return { ...change, unavailable: true, conflict: true };
@@ -98,7 +98,9 @@ export function suggestionView({ digest, changes, ...draft }: CourseSuggestion, 
     // 发生冲突时，原勾选失效。只有查看过当前项目版本的新选项才能提交。
     const id = conflict ? createHash('sha256').update(JSON.stringify([digest, change.id, doc.revision])).digest('hex') : change.id;
     return { ...change, id, restriction, current, conflict };
-  }) };
+  });
+  const requiresSelection = rows.some(c => c.restriction) && rows.some(c => !c.restriction);
+  return { ...draft, reviewRevision: doc.revision, changes: rows, requiresSelection };
 }
 
 export type SuggestionDecision = { key: DraftScope; before: CourseSuggestion; after: CourseSuggestion | null };
@@ -149,5 +151,7 @@ export async function decideSuggestion(access: { suggestions: CourseSuggestion[]
   const result = applyPatch(doc, patch, 'user', now);
   if (!result) throw conflict();
   assertCourseFeasible(result.doc, beijingDay(now));
+  if (selected === undefined && view.requiresSelection)
+    throw new HttpError(400, 'invalid_selection', '本批含其他内容改写，请核对差异后逐项勾选。');
   return { doc: result.doc, extra: { impact: result.impact }, decision: { key, before, after } };
 }

@@ -6,6 +6,7 @@
  * 用户改过的模块 Agent 不能不经同意就覆盖；上游数据变了，只有相关模块被标成过期。
  * 分模块编辑和精修的交互参考了同事的 YanxueAgent（已获授权）。
  */
+import { Suggestions } from './Suggestions.tsx'
 import { moduleIssues } from '../suggestions.ts'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, Download, Pencil, Sparkles } from 'lucide-react'
@@ -73,6 +74,7 @@ export function ProposalStage({ ctx }: { ctx: StudioCtx }) {
     closePrevious={a.artifactId === returned?.source} onFeedback={setFeedback} />
 
   return <section>
+    <Suggestions ctx={ctx} kind="proposal" />
     <SectionHead title="研学方案" sub={`现行 12 模块课程方案。已写 ${written.length} / 12${stale.length ? `，其中 ${stale.length} 个需要核对` : ''}。`}
       right={<div className="sp-row-actions">
         {written.length > 0 && <a className="sp-btn small" href={planningApi.exportUrl(snap.projectId, 'proposal.docx')} download title={draftReason || '导出 Word'}><Download size={13} />Word{suffix}</a>}

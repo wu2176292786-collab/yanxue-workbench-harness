@@ -342,6 +342,21 @@ export class StudyApi {
     return await this.call('GET', `/api/projects?limit=${limit}`, undefined, signal)
   }
 
+  async confirmedCounts(projectId: string, signal?: AbortSignal) {
+    const data = await this.call<{projectId: string; requirements?: Record<string, {value:unknown;status:string;source:string}>}>(
+      'GET', `/api/projects/${encodeURIComponent(projectId)}/planning`, undefined, signal)
+    if (data.projectId !== projectId) return {}
+    const facts: Record<string, unknown> = {}
+    for (const key of ['students', 'teachers', 'budgetBasis']) {
+      const f = data.requirements?.[key]
+      if (!f || f.status !== 'confirmed' || !['user','agent','project','document','manual'].includes(f.source)) continue
+      if (key === 'budgetBasis' ? f.value !== 'students' && f.value !== 'all'
+        : typeof f.value !== 'number' || !Number.isSafeInteger(f.value) || f.value < 0) continue
+      facts[key] = { value:f.value, status:f.status, source:f.source }
+    }
+    return facts
+  }
+
   async project(projectId: string, signal?: AbortSignal): Promise<ProjectDetail> {
     return await this.call('GET', `/api/projects/${encodeURIComponent(projectId)}`, undefined, signal)
   }

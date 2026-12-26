@@ -2,7 +2,7 @@ import type { Snapshot, QualityReview } from './api.ts'
 
 export interface Suggestion {
   suggestionId: string
-  kind: 'requirement' | 'quote' | 'teacherPolicy' | 'supplierChange'
+  kind: 'proposal' | 'requirement' | 'quote' | 'teacherPolicy' | 'supplierChange'
   reviewOnly?: boolean
   label: string
   before: string
@@ -10,6 +10,7 @@ export interface Suggestion {
   sourceRef: string
   excerpt: string
   stale: boolean
+  key?: string
   field?: string
   itemId?: string
 }
@@ -21,8 +22,8 @@ export function pendingFields(snap: Pick<Snapshot, 'requirements' | 'fields' | '
     snap.fields[key] && snap.requirements[key].value !== null && snap.requirements[key].status === 'pending')
 }
 
-export function visibleSuggestions(rows: Suggestion[], kind: 'requirement'|'quote') {
-  return rows.filter(row => kind === 'quote' ? row.kind !== 'requirement' : row.kind === kind)
+export function visibleSuggestions(rows: Suggestion[], kind: 'requirement'|'quote'|'proposal') {
+  return rows.filter(row => kind === 'quote' ? row.kind !== 'requirement' && row.kind !== 'proposal' : row.kind === kind)
 }
 
 export function decisionRequest(row: Suggestion, decision: 'accept' | 'dismiss', revision: number) {

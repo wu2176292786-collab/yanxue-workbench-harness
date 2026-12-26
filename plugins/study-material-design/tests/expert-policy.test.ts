@@ -61,3 +61,23 @@ test('专家查企业资料只允许指定段落，供应商查询不接受写�
   assert.equal(read('study_list_supplier_services', {supplierId:'sp_1'}), true)
   assert.notEqual(read('study_list_suppliers', {confirmed:true}), true)
 })
+
+test('EXP12 缺参、越界和截断的课程参数分别报错', () => {
+  const write=(value:object)=>String(authorizeTool({name:'study_planning_update',sessionId:'s',kind:'write',args:value},'p_bound'))
+  const base={expectedRevision:2,itinerary:{upsert:[{title:'观察'}]}}
+  assert.match(write(base),/missing_required_argument.*projectId/)
+  assert.match(write({...base,projectId:'p_other'}),/只能操作/)
+  assert.match(write({...base,...args,expectedRevision:undefined}),/expectedRevision/)
+  assert.match(write({...base,...args,startAt:'09:00',title:null}),/startAt.*itinerary.upsert/)
+})
+
+test('EXP12 课程批次提示分段，不把交通、午餐、交接伪装成课',()=>{
+  const write=(upsert: object[])=>authorizeTool({sessionId:'s',name:'study_planning_update',kind:'write',
+    args:{...args,expectedRevision:1,itinerary:{upsert}}},'p_bound')
+  for(const title of ['大巴返校','学生交接','午餐休息','前往基地与车上微课','午餐与餐前任务补充','午休与记录整理','返程乘车与车上总结','抵达学校·解散与家长交接'])
+    assert.match(String(write([{kind:'course',title}])),/非教学/)
+  assert.equal(write([{kind:'course',title:'桥梁受力观察'}]),true)
+  assert.equal(write([{kind:'course',title:'午餐营养研究'}]),true)
+  assert.match(String(write(Array(15).fill({itemId:'it_1',objective:'观察'}))),/分批/)
+  assert.match(String(write(Array(15).fill({title:'探究'}))),/分批/)
+})

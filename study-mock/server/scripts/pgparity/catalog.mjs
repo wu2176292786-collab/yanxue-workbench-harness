@@ -46,6 +46,7 @@ export const LITERAL_ROUTES = [
   { file: 'app.ts', method: 'GET', path: '/api/auth/me', auth: 'mixed', response: 'json', coverage: 'probed', probe: 'auth-me' },
   { file: 'app.ts', method: 'POST', path: '/api/auth/wechat-login', auth: 'public', response: 'json', coverage: 'probed-error', probe: 'wechat-login-unconfigured', note: 'WECHAT 未配置时如实 503，两侧同形态' },
   { file: 'app.ts', method: 'POST', path: '/api/uploads', auth: 'mixed', response: 'json', coverage: 'write', note: '上传：二进制存储驱动语义，不在 PG 切换范围（文件二进制不落 PG）' },
+  { file: 'app.ts', method: 'GET', path: '/api/plans/parse-status', auth: 'mixed', response: 'json', coverage: 'out-of-scope', reason: '仅读取文本解析配置是否可用，不涉及存储' },
   { file: 'app.ts', method: 'POST', path: '/api/plans/parse', auth: 'mixed', response: 'json', coverage: 'write', note: 'LLM 调用端点：不配真实 LLM，不属于存储语义' },
   { file: 'app.ts', method: 'POST', path: '/api/projects', auth: 'mixed', response: 'json', coverage: 'write', note: '基线构造覆盖其写效果；响应含服务端时间戳，写后重读覆盖' },
   { file: 'app.ts', method: 'GET', path: '/api/projects', auth: 'mixed', response: 'json', coverage: 'probed', probe: 'projects-list' },
@@ -293,7 +294,7 @@ export const DYNAMIC_ROUTES = [
 /** 机器枚举对照表：catalog 必须解释 grep 扫到的每一处注册（含动态）。
  *  catalog-probe.mjs 会重新扫描 src/ 并与本表对账——漏解释即失败。 */
 export const SCAN_EXPECTED = {
-  literalCount: 172,
+  literalCount: 173,
   dynamicSites: [
     { file: 'studio/desk/bundle.ts', line: 61, catalogedAs: 'POST …/desk/bundle' },
     { file: 'studio/desk/paid.ts', line: 233, catalogedAs: 'POST …/desk-worker/claim' },
@@ -331,7 +332,7 @@ export const SCAN_EXPECTED = {
     { file: 'learning/routes.ts', line: 396, catalogedAs: 'POST /api/learning/methods/:name/{pin,lock}（DYNAMIC_ROUTES，flagRoute 模板字面量）' },
     { file: 'learning/admin-routes.ts', line: 273, catalogedAs: 'POST /internal/learning/admin（DYNAMIC_ROUTES，ADMIN_PATH 常量拼接）' },
   ],
-  totalRegistrations: 207,
+  totalRegistrations: 208,
 };
 
 /** 统计（catalog-probe 输出与 PR 说明引用）。 */

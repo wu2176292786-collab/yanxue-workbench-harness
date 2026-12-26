@@ -232,18 +232,18 @@ function RouteRow({ route, ctx }: { route: TransportRoute; ctx: StudioCtx }) {
   return <div className="sp-resrow">
     <div>
       <b>{route.label ? `「${route.label}」` : ''}{route.stops[0]?.name} → {route.stops[route.stops.length - 1]?.name}</b>{' '}
-      {route.outdated
+      {route.unverified ? <Chip tone="orange">地点不符，禁止计量</Chip> : route.outdated
         ? <Chip tone="orange">出发地/目的地已变更</Chip>
         : <Chip tone="green">地图实测</Chip>}
       {route.queriedBy === 'agent' && <Chip tone="gray">Agent 查询</Chip>}
       <p className="sp-muted">
-        {route.mode === 'driving'
+        {route.unverified ? route.stops.map(s => s.input + ' → ' + s.name).join('、') : route.mode === 'driving'
           ? `全程 ${kmText(route.totalDistanceMeters)} · 小客车约 ${clockText(minutes)} · 大巴按 ${clockText(route.totalBusMinutes ?? minutes)} 安排${route.tollsYuan !== null ? ` · 过路费约 ${route.tollsYuan} 元` : ''}`
           : `全程 ${kmText(route.totalDistanceMeters)} · 步行约 ${clockText(minutes)}`}
         {route.stops.length > 2 ? ` · 经 ${route.stops.slice(1, -1).map(s => s.name).join('、')}` : ''}
         {route.note ? ` · ${route.note}` : ''}
       </p>
-      <p className="sp-muted">查于 {queried}；大巴时间按小客车 ×{route.busTimeFactor} 估算，不含上下车集合，以车队和踩点为准{route.outdated ? '。查询之后出发地或目的地有修改，这条路线可能已不对应本次行程，建议重新查询' : ''}</p>
+      {route.unverified ? <p>请核对完整地点并重新查询。原结果不能用于核价和排期。</p> : <p className="sp-muted">查于 {queried}；大巴时间按小客车 ×{route.busTimeFactor} 估算，不含上下车集合，以车队和踩点为准{route.outdated ? '。查询之后出发地或目的地有修改，这条路线可能已不对应本次行程，建议重新查询' : ''}</p>}
     </div>
     <button type="button" className="sp-btn ghost small" aria-label="删除这条路线" disabled={ctx.busy}
       onClick={() => void ctx.post(`transport/${route.routeId}/delete`)}><Trash2 size={13} /></button>

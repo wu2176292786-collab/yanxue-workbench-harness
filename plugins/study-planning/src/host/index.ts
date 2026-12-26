@@ -174,7 +174,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     if (method === 'GET' && path.includes('/course-check/') && response.status >= 500) throw new TransportError('暂时无法核对课程。')
     if (!response.ok) throw new Error(access !== undefined
       ? expertError(json?.error, response.status, access.action === 'course' ? json?.restricted : undefined,
-          access.action === 'course' ? json?.courseChecks : undefined)
+          access.action === 'course' ? json?.courseChecks : undefined, access.action === 'route' ? json?.candidate : undefined)
       : String(json.message ?? `研学数据后端返回 ${response.status}`))
     if (draftProjectId) {
       if (json?.projectId && json.projectId !== draftProjectId) throw new Error('当前无法继续处理这项修改。')
@@ -266,12 +266,14 @@ export function apply(ctx: Context, config: Config = {}): void {
   const fields = ['school', 'schoolStage', 'grade', 'students', 'teachers', 'startDate', 'endDate', 'departure', 'destination', 'theme', 'transportPref', 'lodgingPref', 'mealPref']
   tool('suggest', {
     name: 'study_planning_suggest',
-    description: '把对话或资料里的需求和供应商报价列给用户逐条核对，不改表。每次 1 到 12 条，每条要有来源和原文。门票和餐费按单次每人分列，谁免收、是否免收、含税口径或总价不明确先问。更换供应商仅记录意向，在当前企业库核对唯一服务和报价，不按同名猜测。缺失、有歧义或不能匹配的先问用户，不猜测，不用其他工具绕过核对。',
+    description: '方案章节正文用 kind=proposal、key=m05 等模块编号和 content，不能放入需求主题。把章节、需求和供应商报价列给用户逐条核对，不改表。每次 1 到 12 条，每条要有来源和原文。门票和餐费按单次每人分列，谁免收、是否免收、含税口径或总价不明确先问。更换供应商仅记录意向，在当前企业库核对唯一服务和报价，不按同名猜测。缺失、有歧义或不能匹配的先问用户，不猜测，不用其他工具绕过核对。',
     parameters: {
       projectId: PROJECT_ID, expectedRevision: REVISION,
       suggestions: { type: 'array', required: true, items: {
         type: 'object', additionalProperties: false, properties: {
-          kind: { type: 'string', required: true, enum: ['requirement', 'quote','teacherPolicy','supplierChange'], description: '需求、报价、教师计费或更换供应商' },
+          kind: { type: 'string', required: true, enum: ['proposal', 'requirement', 'quote','teacherPolicy','supplierChange'], description: '方案章节、需求、报价、教师计费或更换供应商' },
+          key: str('仅 proposal 使用，按策划快照选 m01 至 m12，如 m05 课程目标、m07 课程亮点'),
+          content: str('仅 proposal 使用，单个章节的正文，不复制系统生成的表格'),
           field: { type: 'string', enum: fields, description: '需求字段' },
           value: str('需求内容，人数填整数字符串，日期用 YYYY-MM-DD，学段用 primary、junior、senior、other'),
           itemId: str('已有费用行编号。企业库或已核实费用只能提出变更意向'),
@@ -290,28 +292,35 @@ export function apply(ctx: Context, config: Config = {}): void {
     },
     async execute(args: any, exec: RequestContext) {
       if (exec.access) args = structuredClone(args)
-      if (!Array.isArray(args.suggestions) || !args.suggestions.length || args.suggestions.length > 12) throw new Error('每次请提交 1 至 12 条建议')
+      if (!Array.isArray(args.suggestions) || !args.suggestions.length || args.suggestions.length > 12) throw new Error('invalid_suggestion 每次请提交 1 至 12 条建议')
       const suggestions = args.suggestions.map((row: any) => {
         const { kind, field, unit, itemId, quantity, sourceRef, excerpt } = row ?? {}
-        if (![sourceRef, excerpt].every(v => typeof v === 'string' && v.trim())) throw new Error('需要来源和原文')
+        if (![sourceRef, excerpt].every(v => typeof v === 'string' && v.trim())) throw new Error('invalid_suggestion 需要来源和原文')
         const common = { kind, sourceRef, excerpt }
+        if (kind === 'proposal') {
+          if (!/^m(0[1-9]|1[0-2])$/.test(row.key ?? '') || typeof row.content !== 'string' ||
+              !row.content.trim() || row.content.trim().length > 20000 ||
+              Object.keys(row).some(k => !['kind','key','content','sourceRef','excerpt'].includes(k)))
+            throw new Error('invalid_suggestion 请核对章节编号、正文和出处，不要混用需求或报价字段')
+          return { ...common, key: row.key, content: row.content.trim() }
+        }
         if (kind === 'teacherPolicy' || kind === 'supplierChange') {
-          if (!itemId || !unit) throw new Error('请先核对费用行和单位')
+          if (!itemId || !unit) throw new Error('invalid_suggestion 请先核对费用行和单位')
           if (kind === 'supplierChange') {
-            if (!row.serviceId || !row.quoteId) throw new Error('请在企业库核对服务和报价')
+            if (!row.serviceId || !row.quoteId) throw new Error('invalid_suggestion 请在企业库核对服务和报价')
             return { ...common, itemId, unit, serviceId:row.serviceId, quoteId:row.quoteId }
           }
-          if (!row.fee || !row.payer || typeof row.waived !== 'boolean') throw new Error('请先明确教师费用类别和免收方')
+          if (!row.fee || !row.payer || typeof row.waived !== 'boolean') throw new Error('invalid_suggestion 请先明确教师费用类别和免收方')
           return { ...common, itemId, unit, fee:row.fee, payer:row.payer, waived:row.waived }
         }
         if (kind === 'requirement' && fields.includes(field)) {
           const raw = row.value
-          if (typeof raw !== 'string' || !raw.trim()) throw new Error('缺少需求内容，请先核对')
+          if (typeof raw !== 'string' || !raw.trim()) throw new Error('invalid_suggestion 缺少需求内容，请先核对')
           const count = field === 'students' || field === 'teachers'
-          if (count && !/^[0-9]{1,6}$/.test(raw.trim())) throw new Error('人数请填写整数')
+          if (count && !/^[0-9]{1,6}$/.test(raw.trim())) throw new Error('invalid_suggestion 人数请填写整数')
           return { ...common, field, value: count ? Number(raw) : raw.trim() }
         }
-        if (kind !== 'quote' || !itemId || !unit || typeof row.unitPrice !== 'string' || !/^[0-9]{1,10}(?:[.][0-9]{1,2})?$/.test(row.unitPrice.trim())) throw new Error('请核对成本项、计价单位和单价（元）')
+        if (kind !== 'quote' || !itemId || !unit || typeof row.unitPrice !== 'string' || !/^[0-9]{1,10}(?:[.][0-9]{1,2})?$/.test(row.unitPrice.trim())) throw new Error('invalid_suggestion 请核对成本项、计价单位和单价（元）')
         return { ...common, itemId, unit, unitPriceMinor: yuanToMinor(row.unitPrice, '单价'), ...(quantity === undefined ? {} : {quantity}), ...(row.requestOnly === undefined ? {} : {requestOnly:row.requestOnly}), ...(row.validUntil === undefined ? {} : {validUntil:row.validUntil}) }
       })
       const body = { expectedRevision: args.expectedRevision, suggestions }
@@ -323,7 +332,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         return expertResult({ ...expertReceipt(snap, exec.access), draft: 'suggestion' }, '建议已提交，' + (snap.replayed ? '没有重复写入，' : '') + '请用户在工作台核对，本操作不会采纳建议。')
       }
       const snap = await write('POST', path, payload, exec)
-      return { revision: snap.revision, text: '建议已提交，请用户到需求采集或资源计调逐项核对，尚未改动表内数据。策划版本：' + snap.revision }
+      return { revision: snap.revision, text: '建议已提交，请用户到研学方案、需求采集或资源计调逐项核对，尚未改动表内数据。策划版本：' + snap.revision }
     },
   })
 

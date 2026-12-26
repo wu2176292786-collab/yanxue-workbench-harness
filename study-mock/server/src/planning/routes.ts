@@ -558,7 +558,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     doc.revision += 1;
     doc.updatedAt = now();
     doc.updatedBy = actor;
-    appendEvent(doc, 'review', actor, '删除了教学质量审查意见', now());
+    appendEvent(doc, 'review', actor, '删除了审查意见', now());
     return { doc };
   }));
 
