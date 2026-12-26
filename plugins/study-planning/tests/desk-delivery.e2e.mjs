@@ -8,11 +8,16 @@ import {chromium} from 'playwright'
 test('样张与打包分别确认每件文字、底图、标识，换版或更换素材后必须重审', async t=>{
   const bundle=await build({bundle:true,write:false,jsx:'automatic',platform:'browser',
     stdin:{resolveDir:fileURLToPath(new URL('../../study-material-design/', import.meta.url)), loader:'tsx',contents:`
+      import {useState} from 'react'
       import {createRoot} from 'react-dom/client'
       import {flushSync} from 'react-dom'
       import {DeskContext} from './src/client/desk/context.tsx'
       import {SampleDownload} from './src/client/desk/SampleDownload.tsx'
       import {Delivery} from './src/client/desk/Delivery.tsx'
+      function DeliveryHost(){
+        const [open,setOpen]=useState(false)
+        return <Delivery open={open} setOpen={setOpen} filter="" change={()=>{}} dirty={{}}/>
+      }
       const root=createRoot(document.getElementById('app'))
       window.render=(version,asset)=>{
         const background={id:'bg',version:asset,ownerId:'owner'}
@@ -25,7 +30,7 @@ test('样张与打包分别确认每件文字、底图、标识，换版或更�
           proofs:{poster:{version,issues:[{code:'text-privacy'}]}}}
         flushSync(()=>root.render(<DeskContext.Provider value={{doc}}>
           <SampleDownload item={item} disabled={false}/>
-          <Delivery filter="" change={()=>{}} dirty={{}}/>
+          <DeliveryHost/>
         </DeskContext.Provider>))
       }
       window.render(1,'v1')
