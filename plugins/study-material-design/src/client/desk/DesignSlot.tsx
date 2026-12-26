@@ -79,7 +79,7 @@ export function DesignSlot() {
     if ((current(active).version || draft.dirty) && !window.confirm('从总览移除这一件？未保存的修改将丢失，已保存的历史仍保留。'+notice)) return
     void command('removeItem', { itemId: active.id, version: current(active).version })
   }
-  if (intent === 'brief') return null
+  if (intent === 'brief' || (intent==='overview' && !all.length && !(doc.state.items as DeskItem[])?.length)) return null
   if (intent === 'add') return <Preparation onCreated={choose}/>
   const overview = intent === 'overview'
   const visible = overview ? filtered(doc,filter) : all
@@ -111,7 +111,7 @@ export function DesignSlot() {
       j.itemId===active.id && ['queued','dispatched','processing','unknown'].includes(j.status)) &&
       <p role="status">此件有在途任务。改稿、锁定或移除后，已派单项仍按回执结算，结果只归原版本。</p>}
     {active && <DraftNotice item={active} draft={draft} choose={choose}/>}
-    {!all.length ? <><p>尚无物料</p><VisualSlot/>{summary}</> : <div className="md-work" data-overview={overview}
+    {!all.length ? <p>尚无物料</p> : <div className="md-work" data-overview={overview}
       data-left={overview || editor.left} data-right={editor.right}
       onKeyDown={e=>{
         if (overview || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase()!=='z') return

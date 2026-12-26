@@ -17,3 +17,5 @@ export const reference = [
   ['StaffAssignment', '服务人员配置', '项目团队岗位，不能据此补全成人数', '规划中', 'OBJ-014 · 10-E0007'],
   ['HistoricalPlan', '历史方案文档', '历史资料，不能代替本项目事实', '外部', 'zhiku.ts · extractPlanFacts'],
 ] as const
+
+export const suggestionText = (text:string) => text.replace(' · 设计台规格 Q7 建议','').replace('设计台规格 Q7 建议','建议')

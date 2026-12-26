@@ -1,3 +1,4 @@
+import {suggestionText} from './brief.ts'
 import {Preparation} from './Preparation.tsx'
 import { useState } from 'react'
 import { useDesk } from './context.tsx'
@@ -10,11 +11,11 @@ const date = (ms: number) => new Date(ms).toLocaleString('zh-CN', { hour12: fals
 function Sources({brief}: {brief: Brief}) {
   return <details className="md-brief-book">
     <summary>业务手册与适用范围</summary>
-    <p>业务手册 v0.7.0 · 快照 da90cf3。以下定义仅供参考。分组、结营建议来自设计台规格 Q7，份数按学生每人一份估算。无出处的建议须人工核实。</p>
-    {reference.map(([id, label, scope, status, source]) => <article key={id}>
+    <p>以下定义仅供参考。分组、结营按活动安排建议物料，份数按学生每人一份估算。无出处的建议须人工核实。</p>
+    {reference.map(([id, label, scope, status]) => <article key={id}>
       <b>{label} · {status}</b>
       {status !== '已实现' && <span> · 尚未强制执行</span>}
-      <div>{scope}</div><small>{id} · {source}</small>
+      <div>{scope}</div>
     </article>)}
     <p>企业配置 · {brief.team
       ? brief.team.name + ' · 品牌色' + (brief.team.brandColor || '未设置') + ' · 团队资料 ' + date(brief.team.updatedAt)
@@ -107,7 +108,7 @@ export function BriefSlot() {
           {write && <button type="button" aria-label={'移除'+item.name} disabled={busy || !!draft}
             onClick={() => changeItem(item.id,false)}>移除</button>}
         </div>
-        <div>{item.reason}</div>
+        <div>{suggestionText(item.reason)}</div>
         <small>{item.basis}</small>
       </article>)}
       {!!available.length && write && <form className="md-brief-actions" key={available.map(a => a[0]).join('-')}
