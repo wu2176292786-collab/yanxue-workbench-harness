@@ -619,3 +619,19 @@ test('遗产草稿切换排版模板明确剥离场景画（ADR 0014 行为，�
   // 不动 legacyDraft 本身：渲染路径的既有数据零行为变化由基线对照覆盖。
   assert.equal(legacyDraft.sceneless, undefined);
 });
+
+test('T03 核实原批回执不触发模型，方向缓存为空也只读当前项目和本人回执',async t=>{
+  const {app,url,A,B} = await freshDesk(t,{owner:true,memberRole:'viewer',project});
+  const llm=stubLlm(()=>VALID_GEN);
+  try {
+    for (const headers of [A,B]) {
+      const response=await app.inject({url:url+'?recovery=1',headers});
+      assert.equal(response.statusCode,200,response.body);
+      assert.equal(response.json().revision,0);
+      assert.deepEqual(response.json().state.setReceipts ?? [],[]);
+    }
+    assert.equal(llm.calls.length,0);
+    await app.inject({url,headers:A});
+    assert.equal(llm.calls.length,1);
+  } finally {llm.restore()}
+});

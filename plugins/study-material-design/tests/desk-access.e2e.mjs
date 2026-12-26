@@ -44,3 +44,38 @@ test('T11 · 团队只读成员不可编辑或取件，撤权后原链接、保�
   assert.equal(after.revision,before.revision)
   assert.deepEqual(after.state,before.state)
 })
+
+test('T11 同一编辑降为只读，立即关闭试排，原批仍能核实但不可重试',async t=>{
+  const f=await freshDesk(t,{owner:true,memberRole:'editor'})
+  const member=await f.workspaceStore.getMember(f.workspaceId,f.memberId)
+  const signed=(url,payload)=>f.app.inject({url,payload,headers:f.B,method:payload?'POST':'GET'})
+  let saves=0
+  const {page,go,button}=await openDesk(t,{...f,signed},{intercept:async({route,data})=>{
+    if(data?.command!=='createSet') return false
+    saves++
+    await route.abort()
+    return true
+  }})
+  async function role(role) {
+    await f.workspaceStore.putMember({...member,role})
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
+    await page.getByText(role==='viewer'?/当前仅可查看，请由项目编辑人员/:/预览不建稿/).waitFor()
+  }
+  await go()
+  await button('整套设计').click()
+  await button('免费预览 4 件').click()
+  await button('确认保存 4 件').waitFor()
+  await role('viewer')
+  assert.equal(await button('确认保存 4 件').count(),0)
+  await role('editor')
+  await button('免费预览 4 件').click()
+  await button('确认保存 4 件').click()
+  await button('核实保存结果').waitFor()
+  await role('viewer')
+  assert.ok(await button('按原批次重试').isDisabled())
+  await page.reload()
+  await button('核实保存结果').click()
+  assert.ok(await button('按原批次重试').isDisabled())
+  assert.equal(saves,1)
+  assert.equal((await f.get()).json().revision,0)
+})

@@ -170,3 +170,15 @@ test('从清单核对 12 米限制，保存后可直接查看当批稿件',async
   await button('打包审稿').waitFor()
   assert.equal((await read()).state.items[1].sizeIndex,7)
 })
+
+test('T04 胸牌活动行合并校名后超限，指明出错行且整批不写入',async t=>{
+  const {page,f,go,button,read}=await deskBrowser(t)
+  await f.store.patchProject(f.projectId,{school:'校'.repeat(195)})
+  await go()
+  await button('整套设计').click()
+  const before=await read()
+  await button('免费预览 4 件').click()
+  await page.getByRole('alert').filter({hasText:/第 3 件.*胸牌.*活动行.*200/}).waitFor({timeout:2500})
+  assert.equal(await button('确认保存 4 件').count(),0)
+  assert.deepEqual((await read()).state,before.state)
+})

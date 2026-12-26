@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useDesk } from './context.tsx'
 import { downloadDesk } from './download.ts'
-import { current, deliveryKey, designAvailable, dimensions, type DeskItem } from './items.ts'
+import { current, needsDeliveryReview, deliveryKey, designAvailable, dimensions, type DeskItem } from './items.ts'
 import { useImageReview } from './ImageReview.tsx'
 import { sampleName } from './sampleName.ts'
 
@@ -19,6 +19,7 @@ export function SampleDownload({item,disabled}:{item:DeskItem;disabled:boolean})
     return ()=>pending.current?.abort()
   },[key,disabled])
   if (doc.access.role!=='owner' || !doc.access.canWrite || saved.blocked || !designAvailable(doc,saved.design)) return null
+  if (needsDeliveryReview(doc,item)) return <small>请先核对资料与版本，再下载审稿图。</small>
   async function download() {
     const request = new AbortController()
     pending.current = request

@@ -3,21 +3,26 @@ import {requireVisual,type VisualVersion} from './visual.ts'
 import {unresolvedFacts} from './factBindings.ts'
 import {palettes} from './palette.ts'
 import {HttpError} from '../../errors.ts'
-import {current, itemCommands, items, appendVersion, type DeskItem, type Design} from './items.ts'
+import {current, designTextLimit, readDesign, itemCommands, items, appendVersion, type DeskItem, type Design} from './items.ts'
 import {withCoast, type Coast} from './coast.ts'
 import {layout,changeStyle} from './layout.ts'
 import {conflict} from './store.ts'
 import type {DeskContext} from './types.ts'
 
 // 只排版当前项目已有的内容。没有核准的学生数不自动乘份数。
-function initial(item:DeskItem,ctx:DeskContext,theme:Coast|'neutral'|VisualVersion) {
+function initial(item:DeskItem,ctx:DeskContext,theme:Coast|'neutral'|VisualVersion,position:number) {
   const original=current(item).design
   const {name:field,school,activityDate}=ctx.brief.fields
   const name=field.confirmed ? field.value.trim() : ''
   if (!original.title) item.nameInTitle=true
-  const title=original.title || (name.length<=200 ? name : '')
+  const title=original.title || name
   const activity=[school.confirmed && school.value,original.title && name].filter(Boolean).join(' · ')
-  const design={...original,title,activity,date:activityDate.confirmed ? original.date : ''}
+  const date=activityDate.confirmed ? activityDate.value : ''
+  for (const [label,text] of [['主标题',title],['活动行',activity],['日期',date]] as const) {
+    if (text.length>designTextLimit) throw new HttpError(400,'text_too_long',
+      '第 '+position+' 件「'+item.name+'」'+label+'超过 '+designTextLimit+' 字，请缩短设计简报中的对应文字后重新预览。')
+  }
+  const design={...original,title,activity,date}
   const visual=typeof theme==='object' ? theme : null
   let next:Design=typeof theme==='number' ? withCoast(design,theme) :
     {...design,template:visual?.template ?? 'ridge',palette:visual?.palette ?? palettes.ridge,logo:visual?.logo ?? null}
@@ -45,7 +50,7 @@ function initial(item:DeskItem,ctx:DeskContext,theme:Coast|'neutral'|VisualVersi
       if(!box.overflow && box.width<=width*room && box.height<=height*ratio/100)break
     }
   }
-  return next
+  return readDesign(ctx,next)
 }
 
 function prepare(ctx:DeskContext,{rows,theme,visualVersion,briefVersion,expectedActorId}:Record<string,unknown>,legacy=false) {
@@ -72,7 +77,7 @@ function prepare(ctx:DeskContext,{rows,theme,visualVersion,briefVersion,expected
       item.quantity=0
       current(item).quantity=0
     }
-    appendVersion(ctx,item,initial(item,ctx,style))
+    appendVersion(ctx,item,initial(item,ctx,style,created.length+1))
     created.push(item)
   }
   return created

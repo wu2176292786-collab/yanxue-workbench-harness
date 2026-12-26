@@ -3,7 +3,7 @@ import {visuals} from './visual.ts'
 import {themes} from './coast.ts'
 import {useEffect,useRef,useState} from 'react'
 import {ApiError} from '../pages/api.ts'
-import type {DeskDoc} from './api.ts'
+import {preparationKey,type DeskDoc} from './api.ts'
 import {useDesk} from './context.tsx'
 import {checklist,setPayload,type Choice,type Plan} from './preparation.ts'
 import {formatNames} from './formats.ts'
@@ -22,14 +22,13 @@ type Batch={
 }
 type Local={plan:Plan;pending?:Batch;resume?:boolean}
 type Receipt={requestId:string;actorId:string;itemIds:string[]}
-const key=(doc:DeskDoc,single:boolean)=>'desk.preparation.v1.'+JSON.stringify([doc.access.actorId,doc.projectId,single])
+
 
 // 先重新取得有权限的项目文档。浏览器只保留本标签页的清单输入和原批请求，不缓存画面或素材。
 function restore(doc:DeskDoc,single:boolean):Local|undefined {
-  if (!doc.access.canWrite) return
   try {
-    const entry:Local=JSON.parse(sessionStorage.getItem(key(doc,single)) ?? 'null')
-    if (entry?.plan?.edits && entry.plan.extra.every(r=>Object.hasOwn(formatNames,r.materialId))) return entry
+    const entry:Local=JSON.parse(sessionStorage.getItem(preparationKey(doc,single)) ?? 'null')
+    if ((doc.access.canWrite || entry?.pending) && entry?.plan?.edits && entry.plan.extra.every(r=>Object.hasOwn(formatNames,r.materialId))) return entry
   } catch { /* 本机存储不可用时仍允许免费试排。 */ }
 }
 export const resumePreparation=(doc:DeskDoc)=>restore(doc,false)?.resume ? 'brief' :
@@ -62,9 +61,12 @@ export function usePreparation(onCreated?: (item:DeskItem)=>void) {
   const [error,setError]=useState('')
   const [message,setMessage]=useState('')
   const [preview,setPreview]=useState<Preview>()
+  useEffect(()=>{
+    if (!doc.access.canWrite) setPreview(undefined)
+  },[doc.access.canWrite])
   const lock=useRef(false)
   function store(next:Local) {
-    try {sessionStorage.setItem(key(doc,single),JSON.stringify(next))}
+    try {sessionStorage.setItem(preparationKey(doc,single),JSON.stringify(next))}
     catch {
       setError('本机无法保留批次，请允许浏览器存储后再保存。')
       return false
@@ -95,7 +97,7 @@ export function usePreparation(onCreated?: (item:DeskItem)=>void) {
     setMessage('回执已核实，已保存 '+receipt.itemIds.length+' 件。'+(count?'还剩 '+count+' 件，请核对下一批。':''))
   },[receipt,pending])
   const compare=async()=>{
-    if (lock.current || pending) return
+    if (!doc.access.canWrite || lock.current || pending) return
     lock.current=true
     setBusy(true)
     setError('')
@@ -112,7 +114,7 @@ export function usePreparation(onCreated?: (item:DeskItem)=>void) {
   }
 
   const save=async()=>{
-    if (lock.current || (!pending && !preview)) return
+    if (!doc.access.canWrite || lock.current || (!pending && !preview)) return
     const batch=pending ?? {
       requestId:crypto.randomUUID(),revision:preview!.revision,previewId:preview!.previewId,
       payload:preview!.payload,remaining:remaining(plan,rows),

@@ -1,3 +1,5 @@
+import { changesFor } from './factReview.ts';
+import { isEffectiveFinal } from './final.ts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { existsSync } from 'node:fs';
 import { renderAsync } from '@resvg/resvg-js';
@@ -22,6 +24,8 @@ export function sampleItem({ctx}:Pick<DeliverySource,'ctx'>, itemId:unknown, ver
   const item = getItem(ctx,itemId,version);
   const saved = current(item);
   if (!saved.version || saved.blocked) throw new HttpError(409,'sample_unavailable','请先保存可用版本');
+  if (item.status==='locked' ? !isEffectiveFinal(ctx,item) : changesFor(ctx,item).length)
+    throw new HttpError(409,'facts_changed','请先核对已变更的项目资料和版本');
   assertAssets(ctx,saved.design);
   if (externalIssues(saved.design).some(i=>i.level==='error')) throw new HttpError(409,'external_content','含禁出信息，请先清除再下载');
   return item;

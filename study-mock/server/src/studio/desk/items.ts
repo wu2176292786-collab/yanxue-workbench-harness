@@ -139,9 +139,11 @@ function readStyle(layer: ElementLayer, style: LayerStyle): LayerStyle {
   return {x, y, size, align, color, font};
 }
 
+export const designTextLimit = 200;
+
 export function readDesign(ctx: DeskContext, input: unknown): Design {
   const data = input as Partial<Design> | null;
-  if (typeof data?.title !== 'string' || data.title.length > 200) invalidDesign();
+  if (typeof data?.title !== 'string' || data.title.length > designTextLimit) invalidDesign();
   const design: Design = {title:data.title, background:readRef(data.background)};
   if (data.fit!==undefined) {
     if (!['safe','cover','inset'].includes(data.fit)) invalidDesign();
@@ -151,7 +153,7 @@ export function readDesign(ctx: DeskContext, input: unknown): Design {
   for (const key of ['date', 'activity', 'subtitle', 'body'] as const) {
     const value = data[key];
     if (value === undefined) continue;
-    if (typeof value !== 'string' || value.length > 200) invalidDesign();
+    if (typeof value !== 'string' || value.length > designTextLimit) invalidDesign();
     design[key] = value;
   }
   if (data.coast!==undefined) {

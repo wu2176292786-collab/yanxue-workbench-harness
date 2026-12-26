@@ -331,6 +331,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       const paidHandled = write && !!paid && typeof command==='string' && ['paidQuote','paidConfirm','paidCancel'].includes(command);
       const shapeChecked = write && command!=='regenerateDirections' && !paidHandled;
       const starting = write && (command==='previewSet' || command==='createSet');
+      const recovery = !write && (req.query as {recovery?:string}).recovery==='1';
       const knownCommand = starting || typeof command === 'string' && Object.hasOwn(commands, command);
       if (shapeChecked && ((!knownCommand && !submit && command!=='checkPrint') ||
           typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0 ||
@@ -341,7 +342,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       // 缓存键是租户域 deskKey，跨租户绝不共享方向。
       // 任何返回路径（含付费命令）都先解析，视图才能同包返回方向与元信息。
       let pricing=store.load(deskKey);
-      if (!starting && local && expireRepriced(pricing.state)) {
+      if (!starting && !recovery && local && expireRepriced(pricing.state)) {
         store.save(deskKey,pricing,Date.now());
         // 过期重价会推进版本号：重新读取，否则客户端按过期版本号的重生成会被误放行。
         pricing=store.load(deskKey);
@@ -357,7 +358,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         const regenerated: ResolvedDirections = await regenerateDirections(store,deskKey,preBrief);
         return respond(regenerated,true);
       }
-      const resolved = starting ? readDirections(store,deskKey,preBrief) : await resolveDirections(store,deskKey,preBrief);
+      const resolved = starting || recovery ? readDirections(store,deskKey,preBrief) : await resolveDirections(store,deskKey,preBrief);
       if(write&&paid&&typeof command==='string'&&['paidQuote','paidConfirm','paidCancel'].includes(command)){
         const loaded=await loadPaid(projectId);
         if(loaded.revision!==revision||!payload||typeof payload!=='object'||Array.isArray(payload))conflict();
@@ -397,7 +398,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
         if (!write||readOnly||preview) {
           if (preview && revision!==snapshot.revision) conflict();
           const extra = preview ? {previewSet:previewSet(context,payload as Record<string,unknown>,snapshot.revision)} : {};
-          if (local) expireChangedQuote(context);
+          if (local && !recovery) expireChangedQuote(context);
           redactReceipts(snapshot.state,access.actorId);
           redactResults(context);
           redactItems(snapshot.state, assets);
