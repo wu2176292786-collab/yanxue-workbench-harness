@@ -24,7 +24,7 @@ MINIMAX_CN_API_KEY=... node evals/run.mjs --live --runs 3 --out /tmp/evals-out
 # 换模型：YX_EVAL_PROVIDER / YX_EVAL_MODEL / YX_EVAL_KEY_ENV
 ```
 
-真实模型的评测会产生文字模型的费用，一次任务大约 1 到 4 分钟。评测里没有装生图插件，不会出图。
+真实模型的评测会产生文字模型的费用，一次任务大约 1 到 4 分钟。评测里不装真实的生图插件；装的是 `image-gen-stub/` 里的零成本替身（`generate_image` / `edit_image` 同名、只写占位文件），让批准的派单链路端到端走通而不真实出图。
 每次运行的原始记录（后端收到的请求、Agent 的回复、最终数据）存在 `--out` 目录里，结果不对时先看这个。
 
 ## 怎么用结果

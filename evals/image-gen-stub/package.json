@@ -1,0 +1,22 @@
+{
+  "name": "dsh-eval-image-gen-stub",
+  "version": "0.1.0",
+  "private": true,
+  "description": "评测专用：generate_image / edit_image 的零成本替身，让批准的派单链路在无界面 Harness 里端到端走通，不真实出图。",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "manifestVersion": 1
+  }
+}
