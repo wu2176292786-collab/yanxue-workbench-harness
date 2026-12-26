@@ -175,6 +175,10 @@ test('course stage gates and protected-field decisions are policy blocks, never 
   const messages = [
     '前一阶段还没有经用户确认，本次未写入。请用户先在策划工作台确认相应阶段，勿重试。写教学章节前须先确认课程规划。',
     '整批课程未保存。it_47e07493aab04df3 的所需资源（影响行程或时长）、it_47e07493aab04df3 的风险提示（需核对）。请用户确认改动范围，在工作台的课程规划中处理建议，不要自行拆批或重试。',
+    '整批课程未保存。' + '需用户确认。'.repeat(50) + '不要自行拆批或重试。',
+    'not_approved', 'approval_outdated', 'already_dispatched', 'unconfirmed_row',
+    '「条幅」不在用户批准的生成批次里。', '之前的批准不算数了。',
+    '「海报」已经按这份批准派发过一次。', '「队旗」还没有经用户确认，不能生成。',
     '整批课程未保存。it_1（整课已锁定）。锁定课程只能单独通过 requestUnlock 申请解锁。混合批次请用户在工作台改选，不要自行拆批或重试。',
   ]
   for (const failure of messages) {
@@ -183,7 +187,7 @@ test('course stage gates and protected-field decisions are policy blocks, never 
     for (let n = 0; n < 2; n++) {
       const result = await f.call(submit, { markdown: '同一载荷' })
       assert.equal(result.additionalContexts[0].source.summary, 'guard:policy_blocked')
-      assert.match(result.additionalContexts[0].content[0].text, /本次没有生效.*告知用户.*不要原样重试或绕过限制/)
+      assert.match(result.additionalContexts[0].content[0].text, /正式写入和待确认建议须分别核实.*告知用户.*不要原样重试或绕过限制/)
       assert.doesNotMatch(result.additionalContexts[0].content[0].text, /瞬时故障|稍后重试/)
     }
     const stopped = await f.call(submit, { markdown: '同一载荷' })

@@ -35,6 +35,7 @@ export function expertTool(tool:ModelTool):ModelTool {
   result.description = '仅增改课程。先读取版本与阶段，课程规划待确认时只提交 itinerary.upsert。保护字段变更待用户确认，禁止拆批重试。'
   const allowed = ['projectId','expectedRevision','itinerary','proposalSections','requestUnlock','courseReason']
   for (const field of Object.keys(fields)) if (!allowed.includes(field)) delete fields[field]
+  if (fields.itinerary) fields.itinerary.description = '已有课程按 fieldSources 区分可直写的教学活动、评价、目标与受保护字段。时间、地点、资源和风险应另交用户确认。'
   const itinerary = fields.itinerary?.properties
   if (itinerary) {
     delete itinerary.remove

@@ -210,7 +210,7 @@ function courseConfirmation(restricted: unknown, locked = false) {
   }
   return '整批课程未保存。' + (details.length ? details.join('、') + '。' : '') + (locked
     ? '锁定课程只能单独通过 requestUnlock 申请解锁。混合批次请用户在工作台改选，不要自行拆批或重试。'
-    : '正式策划未写入；后端已将本批可核对的改动保存为待用户确认的课程建议，请用户到工作台的课程规划中查看后决定是否采纳，不要自行拆批或重试。')
+    : '正式策划未写入。待用户确认的课程建议可能已保存，请用户到工作台的课程规划中核对，未见回执前不判断建议是否保存，不要自行拆批或重试。')
 }
 
 export function expertError(code: unknown, status: number, restricted?: unknown, checks?: unknown) {

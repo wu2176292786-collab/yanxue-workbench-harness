@@ -52,7 +52,8 @@ function equalArguments(left: unknown, right: unknown): boolean {
 const POLICY_REJECTION = new RegExp([
   'course_(?:locked|confirmation_required|lock_state|review_conflict|review_updated|batch_closed|batch_conflict)',
   'confirmed_field|user_only|stage_not_confirmed|user_edited_section|invalid_course_draft',
-  '整批课程未保存[\\s\\S]{0,180}(?:请用户确认改动范围|请申请解锁|在工作台核对后调整|不要自行拆批|不要自动拆批)',
+  '整批课程未保存|not_approved|approval_outdated|already_dispatched|unconfirmed_row',
+  '不在用户批准的生成批次里|之前的批准不算数了|已经按这份批准派发过|还没有经用户确认，不能生成|无法核对该行的有效批准',
   '阶段还没有经用户确认|用户只允许助手连续做到|不要换个办法绕过去',
   '此操作需要用户本人在策划工作台|已确认的需求只能由用户本人|已有用户手改内容',
   '课程研发师只能|仅课程研发师可单独申请|本批课程建议已处理|课程修改批次不匹配',
@@ -87,7 +88,7 @@ function uncertain(kind: string, polling: boolean): boolean {
 }
 function guidance(kind: string): string {
   if (kind === 'invalid_input') return '请按工具返回的检查结果修正文档或参数，再提交。'
-  if (kind === 'policy_blocked') return '操作未满足当前业务规则、阶段或用户确认限制，本次没有生效。请按工具结果核对缺口并告知用户，不要原样重试或绕过限制。'
+  if (kind === 'policy_blocked') return '当前操作受到业务规则、阶段或用户确认限制。正式写入和待确认建议须分别核实，按回执告知用户，不要原样重试或绕过限制。'
   if (kind === 'permission') return '没有执行这项操作的权限，重试不会获得授权。请停止调用并告知用户。'
   if (kind === 'insufficient_credits') return '积分或额度不足，重试不会恢复额度。请停止调用并告知用户处理。'
   if (kind === 'human_verification') return '需要用户完成人机验证，重试不会通过。请停止调用并请用户处理。'

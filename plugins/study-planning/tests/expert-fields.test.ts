@@ -253,7 +253,7 @@ test('课程工具保留整批暂停的具体原因，过滤错误中夹带的�
   for (const patch of [{ endAt: '11:30' }, { objective: '辨认候鸟', endAt: '11:30' }]) {
     await assert.rejects(update(patch), (err: Error) => {
       assert.match(err.message, /整批.*未保存.*it_1.*结束时间.*时长.*用户确认/)
-      assert.match(err.message, /后端已将本批可核对的改动保存为待用户确认的课程建议/)
+      assert.match(err.message, /待用户确认的课程建议可能已保存.*未见回执前不判断/)
       assert.doesNotMatch(err.message, /项目毫无|没有任何待确认建议/)
       assert.doesNotMatch(err.message, privateData)
       return true
