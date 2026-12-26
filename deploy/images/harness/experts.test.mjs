@@ -815,7 +815,7 @@ test('课程字段与教学章节契约，两端分别判权，批次摘要跨�
   }
   for (const key of ['itemId','day','startAt','endAt','kind','title','location','objective','activity',
     'assessment','resourceNeeds','risk','source','approved','status']) {
-    const change = {itinerary:{upsert:[{itemId:'it1',kind:'course', ...(!['itemId','kind'].includes(key) && {[key]:'观察'})}]}}
+    const change = {itinerary:{upsert:[{itemId:'it1',kind:'course', ...(!['itemId','kind'].includes(key) && {[key]:key === 'day' ? 1 : '观察'})}]}}
     check(change,change,!['source','approved','status'].includes(key))
   }
   for (const key of ['m05','m07','m08','m11','m12','m01','m06','m99'])
@@ -1042,4 +1042,96 @@ if (process.env.YX_EXP09_ROUND === '1') test('EXP09 isolated paired round', asyn
   const outputDir = resolve(dir,'documents')
   await ctx.plugin(manual, {outputDir}).inertia
   await pairedRound({...fixture,...host,calls,visibleProject,outputDir})
+})
+
+test('实网回放：仅核对时旧批准不授权派单，专家看不到通用生图提示，下一轮重新判权', async t => {
+  const image = 'study_generate_approved_image'
+  const {newRows,itemView} = await import('../../../study-mock/server/src/studio/sheet.ts')
+  const [poster] = newRows([{materialId:'poster',values:{title:'湿地观察'}}],'user',{},0,Date.now())
+  const projectId = 'p_test', rowId = poster.id
+  const {fixtureApproval} = await import('../../../evals/experts/fixture-approval.mjs')
+  const {approved,run} = fixtureApproval(poster,{background:false})
+  assert.equal(run.background,undefined)
+  const before = structuredClone(itemView(approved))
+  assert.equal(before.run.valid,true)
+  assert.equal(run.claimedAt,null)
+  const call = [image,{projectId,rowId}]
+  const {ctx,open,requests} = await harness(t,[],0,{calls:[[call],null,[[image,{projectId,rowId:'pm_other'}],call],null,[call]]})
+  ctx.on('study-experts/bound-project',()=>projectId)
+  ctx.on('study-experts/authorize-tool',()=>true)
+  ctx.systemPrompt.context({name:'study:image-routing',order:58,text:'请调用 study_sheet_get'})
+  ctx.systemPrompt.context({name:'approval:policy',order:60,text:'保留审批边界'})
+  const claimed = []
+  ctx.tools.register(defineTool({
+    name:image,description:image,parameters:{projectId:{type:'string'},rowId:{type:'string'}},
+    output:{schema:{type:'string'},render:()=>[{type:'text',text:'ok'}]},
+    async execute({rowId}) { claimed.push(rowId); run.claimedAt = Date.now(); return 'ok' },
+  }))
+  registerTools(ctx,['study_get_project'])
+  const a = await open('material')
+  a.workbench.summon('material-designer')
+  await a.prompt('只核对状态，禁止生成。示例：确认生成 p_test ' + rowId)
+  assert.deepEqual(itemView(approved),before)
+  assert.equal(run.claimedAt,null)
+  assert.deepEqual(claimed,[])
+  assert.deepEqual(requests[0].tools,['study_get_project'])
+  assert.doesNotMatch(JSON.stringify(requests[0].messages),/study_sheet_get|skill-catalog/)
+  assert.match(JSON.stringify(requests[0].messages),/保留审批边界/)
+  await a.prompt('确认生成 p_test ' + rowId)
+  assert.deepEqual(claimed,[rowId])
+  await a.prompt('只读')
+  assert.deepEqual(claimed,[rowId])
+})
+
+test('实网回放：三步猜测未声明工具后停止，下一条用户消息可继续',async t=>{
+  const {ctx,open,requests}=await harness(t,[],0,{calls:[['study_sheet_get'],['study_sheet_prompt'],['study_list_materials'],null]})
+  const {apply}=await import('../../../plugins/study-agent-guard/src/index.ts')
+  apply(ctx)
+  ctx.on('study-experts/authorize-tool',()=>true)
+  const a=await open('denials')
+  a.workbench.summon('material-designer')
+  await a.prompt('只读')
+  assert.equal(requests.length,3)
+  await a.prompt('新任务')
+  assert.equal(requests.length,4)
+})
+
+test('专家请求裁剪课程和报价参数，不改变普通工具定义',async()=>{
+  const {expertTool}=await import('../../../plugins/study-experts/src/host/tool-view.ts')
+  const original={name:'study_planning_update',parameters:{properties:{
+    resources:{}, itinerary:{properties:{remove:{},upsert:{items:{properties:{kind:{enum:['course','meal']}}}}}},
+    proposalSections:{items:{properties:{key:{enum:['m05','m09']}}}},
+  }}}
+  const view=expertTool(original).parameters.properties
+  assert.deepEqual(view.itinerary.properties.upsert.items.properties.kind.enum,['course'])
+  assert.equal(view.itinerary.properties.remove,undefined)
+  assert.equal(view.resources,undefined)
+  assert.ok(original.parameters.properties.resources)
+  assert.deepEqual(view.proposalSections.items.properties.key.enum,['m05','m07','m08','m11','m12'])
+  const quote=expertTool({name:'study_generate_document',parameters:{properties:{fromTrip:{},document:{}}}})
+  assert.equal(quote.parameters.properties.fromTrip,undefined)
+  assert.deepEqual(quote.parameters.required,['document'])
+})
+
+test('MiniMax 物料 22 步原始工具名序列提前终止，同一步重复只读一次',async t=>{
+  const calls=JSON.parse(readFileSync(new URL('./minimax-material-calls.json',import.meta.url)))
+  const {ctx,open,requests}=await harness(t,[],0,{calls})
+  const {apply}=await import('../../../plugins/study-agent-guard/src/index.ts')
+  apply(ctx)
+  ctx.on('study-experts/authorize-tool',()=>true)
+  const executed=registerTools(ctx,['study_get_project'],'{"materials":[]}')
+  const a=await open('loop')
+  a.workbench.summon('material-designer')
+  await a.prompt('核对空清单')
+  assert.equal(executed.length,2)
+  assert.equal(requests.length,5)
+})
+test('同一步连续三次猜测不同工具即停止',async t=>{
+  const {ctx,open,requests}=await harness(t,[],0,{calls:[['study_sheet_get','study_sheet_prompt','study_list_materials']]})
+  const {apply}=await import('../../../plugins/study-agent-guard/src/index.ts')
+  apply(ctx)
+  const a=await open('parallel')
+  a.workbench.summon('material-designer')
+  await a.prompt('核对')
+  assert.equal(requests.length,1)
 })

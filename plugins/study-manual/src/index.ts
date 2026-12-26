@@ -149,6 +149,8 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   /** 通用公文文档（通知/预案等）：结构与手册无关，扁平 sections。 */
   const generateSimple = async (input: unknown, filename?: string, maxPages?: number): Promise<ManualRecord> => {
+    if (input && typeof input === 'object' && ('document' in input || 'doc' in input))
+      throw new SimpleDocValidationError(['document 多嵌套了一层。正确参数示例 {"document":{"meta":{"title":"报价"},"sections":[{"heading":"费用","paragraphs":["待核对"]}]}}。回执标题放在 document.attachment.title。'])
     const { doc, warnings: validationWarnings } = validateSimpleDoc(input)
     if (maxPages !== undefined && (!Number.isSafeInteger(maxPages) || maxPages < 1)) {
       throw new SimpleDocValidationError(['maxPages 必须是正整数'])
@@ -207,7 +209,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       if (pages > input.maxPages) {
         const chars = input.recordExtras.wordCount
         const target = Math.floor(chars * input.maxPages / pages)
-        throw new SimpleDocValidationError([`排版后是 ${pages} 页，超过要求的 ${input.maxPages} 页。本次正文约 ${chars} 字，按这个结构 ${input.maxPages} 页最多约 ${target} 字，请把正文删到 ${target} 字以内再试。若有另起一页的回执或多行表格，也需调整结构。`])
+        throw new SimpleDocValidationError([`排版后是 ${pages} 页，超过要求的 ${input.maxPages} 页。本次正文约 ${chars} 字，按这个结构 ${input.maxPages} 页最多约 ${target} 字，请把正文删到 ${target} 字以内再试。请保留页数上限，精简表格并预留回执页。重排参考 ${JSON.stringify({maxPages:input.maxPages,actualPages:pages,targetChars:target})}。`])
       }
     }
     const warnings: string[] = [...validationWarnings]

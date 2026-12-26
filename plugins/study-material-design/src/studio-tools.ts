@@ -103,7 +103,7 @@ export function describeSheetItem(item: StudioSheetItem): string {
     item.missing?.length ? `  缺必填：${item.missing.map(m => `${m.key}（${m.label}）`).join('、')}` : '',
     item.assetId ? (item.acceptance ? (item.acceptance.acceptedWarnings ? '  用户已验收并接受自检风险。' : '  用户已验收。') : '  历史归档没有人工验收记录，请勿声称用户已验收。') : '',
     item.check ? `  出稿自检：${item.check.items.filter(i => i.level !== 'ok').map(i => i.text).join('；') || '像素、比例、印刷精度都对得上'}。把没过的项如实告诉用户，不要说「已检查无误」。` : '',
-    item.run?.background ? `  后台任务 ${item.run.background.reason ?? item.run.background.state}，不要手动派发或自动归档，候选由用户验收。` : item.run ? `  生成批次：${item.run.claimed ? '已按用户的批准派发过生成，不要再生成第二次' : item.run.valid ? '用户已批准，可以用 study_generate_approved_image 执行（只有一次）' : '用户批准后内容又改过，批准失效，请用户重新批准'}` : '',
+    item.run?.background ? `  后台任务 ${item.run.background.reason ?? item.run.background.state}，不要手动派发或自动归档，候选由用户验收。` : item.run ? `  生成批次：${item.run.claimed ? '已按用户的批准派发过生成，不要再生成第二次' : item.run.valid ? '用户已批准，仍需用户单独发送该行确认指令才能执行一次' : '用户批准后内容又改过，批准失效，请用户重新批准'}` : '',
     item.next && !item.run?.background && !(item.run && item.next === 'generate') ? `  下一步：${NEXT_TEXT[item.next] ?? item.next}` : '',
   ].filter(Boolean).join('\n')
 }

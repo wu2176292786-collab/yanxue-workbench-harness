@@ -195,7 +195,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
     <button type="button" className="yx-b-primary" disabled={api.generating} onClick={() => { setMenu(false); setReview(true) }}>
       批量生成 · {selection.length} 项
     </button>
-    {handable.length > 0 && <button type="button" title="批准后，助手可以按清单上的内容逐行生成这几张，每行一张；你可以随时停止"
+    {handable.length > 0 && <button type="button" title="批准后逐行发送确认指令，每行一张，可停止未派发的行"
       onClick={() => { setHandNote(''); setHandover(true) }}>{`交给助手生成 · ${handable.length} 张`}</button>}
     <button type="button" className="yx-ms-icon-btn" aria-label="清空勾选" title="清空勾选" onClick={() => setSelection([])}><X size={15} /></button>
     {handNote && <p className="yx-ms-error" role="alert">{handNote}</p>}

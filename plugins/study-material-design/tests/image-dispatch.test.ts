@@ -299,3 +299,18 @@ test('普通组和专家组在试点收到同一份物料进度，不传价格�
   sheet.items.push({ ...sheet.items[0], rowId: 'pm_other' })
   await assert.rejects(read(), /不一致/)
 })
+
+test('正式物料专家核对未派发批准，仅返回可核对状态，不暴露批准标识、底图或价格', async t => {
+  const prior = process.env.YX_EXPERT_PROFILE
+  t.after(() => { if (prior === undefined) delete process.env.YX_EXPERT_PROFILE; else process.env.YX_EXPERT_PROFILE = prior })
+  process.env.YX_EXPERT_PROFILE = 'study-production'
+  const {base,hits} = await backend(t,{
+    [`GET /api/projects/${PROJECT}`]: {json:{project:{projectId:PROJECT},materials:[{id:ROW,materialId:'banner',quantity:2,status:'ready'}]}},
+    [sheetPath]: {json:sheetOf(runOf())},
+  })
+  const {tools,exec} = host(t,base,{},()=> 'material-designer')
+  const result = await tools.get('study_get_project').execute({projectId:PROJECT},exec)
+  assert.deepEqual(result.materials[0].approval,{valid:true,claimed:false})
+  assert.doesNotMatch(JSON.stringify(result),/price|run_1|inputs|minimax/)
+  assert.equal(hits[dispatchPath] ?? 0,0)
+})

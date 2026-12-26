@@ -117,7 +117,7 @@ export function HandoverDialog({ api, scope, entries, onApproved, onClose }: {
           </div>
         </article>
       })}
-      <p>批准后，助手按清单内容和项目视觉规范逐行生成，每行一张、每行只派单一次。你可以随时在物料清单停止批次里还没生成的行；已派发的行不能撤回。</p>
+      <p>批准后，请从清单复制每行的确认指令，在关联项目的对话中逐条发送。每行一张，只派单一次。你可以随时在物料清单停止批次里还没生成的行；已派发的行不能撤回。</p>
     </section>
     <footer>
       {error ? <p className="yx-b-warning" role="alert">{error}</p>

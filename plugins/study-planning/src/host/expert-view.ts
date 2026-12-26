@@ -220,7 +220,7 @@ export function expertError(code: unknown, status: number, restricted?: unknown,
     case 'confirmed_field': return '已确认的需求只能由用户本人修改。'
     case 'user_only': return '此操作需要用户本人在策划工作台完成。'
     case 'user_edited_section': return '此处已有用户手改内容，不能覆盖。'
-    case 'stage_not_confirmed': return '前一阶段还没有经用户确认，请先在策划工作台核对授权。'
+    case 'stage_not_confirmed': return '前一阶段还没有经用户确认，本次未写入。请用户先在策划工作台确认相应阶段，勿重试。写教学章节前须先确认课程规划。'
     case 'revision_conflict': return '策划版本已变更，请重新读取后核对。'
     case 'handbook_version': return '手册正文已变更，请按当前版本重新出件。'
     case 'handbook_file': return '请选择本项目对应版本和受众的手册文件。'

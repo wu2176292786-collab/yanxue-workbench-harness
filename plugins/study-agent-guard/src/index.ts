@@ -2,6 +2,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ToolExecution, ToolExecutionResult, PreToolDecision, PostToolDecision } from '@deepseek-ai/dsh-tools'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    'study-experts/active-role'(request: {agent: object}): string | undefined
+  }
+}
+
 export const name = 'dsh-study-agent-guard'
 export interface Config {
   maxToolCalls?: number
@@ -20,7 +26,7 @@ type Chain = { tool: string; args: unknown; successes: number; failures: number;
 type Task = {
   warned?: boolean; recoveryCount: number; leakedTurn?: number; invalidStep?: string
   started: number; calls: number; last?: Chain; locked: Chain[]; pending: Set<Chain>
-  deniedSteps: number; denied: boolean; executed: boolean
+  expertDenials: number; maxPages?: number; projectRead?: Chain; projectReads: number; deniedSteps: number; denied: boolean; executed: boolean
 }
 type Admission = { task: Task; chain: Chain; dispatched: boolean; paidKey?: string }
 const source = { kind: 'study-agent-guard' as const }
@@ -69,7 +75,7 @@ function positive(value: number, field: string): number {
 }
 
 function freshTask(): Task {
-  return { recoveryCount: 0, started: Date.now(), calls: 0, locked: [], pending: new Set(), deniedSteps: 0, denied: false, executed: false }
+  return { expertDenials: 0, projectReads: 0, recoveryCount: 0, started: Date.now(), calls: 0, locked: [], pending: new Set(), deniedSteps: 0, denied: false, executed: false }
 }
 
 function deny(task: Task, reason: string): PreToolDecision {
@@ -102,9 +108,10 @@ export function apply(ctx: Context, config: Config = {}): void {
     const task = tasks.get(agent)
     if (messages.some(m => m.source.kind === 'user')) tasks.set(agent, freshTask())
     else if (task) {
+      task.projectRead = undefined
       task.deniedSteps = task.denied && !task.executed ? task.deniedSteps + 1 : 0
       task.denied = task.executed = false
-      if (task.deniedSteps >= stall) return Promise.resolve({ kind: 'reject' as const })
+      if (task.expertDenials >= stall || task.deniedSteps >= stall) return Promise.resolve({ kind: 'reject' as const })
     }
     return next()
   })
@@ -155,6 +162,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     if (!exec.agent) return next()
     let task = tasks.get(exec.agent)
     if (!task) tasks.set(exec.agent, task = freshTask())
+    if (task.expertDenials >= stall) return deny(task, '连续越权尝试已达上限，本轮已停止。')
     const elapsed = Date.now() - task.started
     if (elapsed >= timeout) return deny(task, `本轮已运行约 ${Math.round(elapsed / 60000)} 分钟，达到时间上限。请汇总已有结果。`)
     if (task.calls >= limit) return deny(task, `本轮已调用 ${task.calls} 次工具，达到次数上限。请汇总已有结果。`)
@@ -163,7 +171,15 @@ export function apply(ctx: Context, config: Config = {}): void {
     if (fields?.length && args && typeof args === 'object' && !Array.isArray(args)) {
       args = Object.fromEntries(Object.entries(args).filter(([key]) => !fields.includes(key)))
     }
+    if (exec.name === 'study_generate_document' && ctx.bail('study-experts/active-role', {agent:exec.agent}) === 'cost-estimator') {
+      const pages = (args as {maxPages?:number} | null)?.maxPages
+      if (task.maxPages && (!Number.isSafeInteger(pages) || !pages || pages > task.maxPages))
+        return deny(task, '本轮报价须保留 maxPages 上限 ' + task.maxPages + '，请压缩正文。放宽上限需用户另行确认。')
+      if (pages && Number.isSafeInteger(pages) && pages > 0) task.maxPages = pages
+    }
     const matches = (c: Chain) => c.tool === exec.name && equalArguments(c.args, args)
+    if (task.projectRead && matches(task.projectRead))
+      return deny(task, '本步已读取该项目，请使用本步结果。')
     const locked = task.locked.find(matches)
     if (locked?.reason) return deny(task, locked.reason)
     for (const pending of task.pending) {
@@ -180,8 +196,13 @@ export function apply(ctx: Context, config: Config = {}): void {
       keys.add(paidKey)
     }
     const chain = task.last && matches(task.last) ? task.last : { tool: exec.name, args, successes: 0, failures: 0 }
+    if (exec.name === 'study_get_project' && ctx.bail('study-experts/active-role', {agent:exec.agent}) === 'material-designer') {
+      task.projectRead = chain
+      task.projectReads++
+      if (task.projectReads > 2) return deny(task, '已核对过物料清单。缺少证据请报告无法核实，禁止换工具探测。')
+    }
     task.pending.add(chain)
-    task.calls++ // Reserve before downstream approval; refund undispatched calls on tools/result.
+    task.calls++ // Expert policy denials consume budget even before dispatch.
     admissions.set(exec, { task, chain, dispatched: false, paidKey })
     return next()
   })
@@ -189,6 +210,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.on('tools/execute', (exec, next) => {
     const admission = admissions.get(exec)
     if (admission) {
+      if (admission.task.expertDenials < stall) admission.task.expertDenials = 0
       admission.dispatched = true
       admission.task.executed = true
       admission.task.last = admission.chain
@@ -230,7 +252,16 @@ export function apply(ctx: Context, config: Config = {}): void {
     const { task, chain } = entry
     task.pending.delete(chain)
     if (!entry.dispatched) {
-      task.calls--
+      if (result.isError && result.error?.info?.code === 'STUDY_EXPERT_DENIED') {
+        task.expertDenials++
+        task.denied = true
+        task.last = chain
+        chain.successes = 0
+        if (++chain.failures >= deterministic) {
+          chain.reason = '该操作已被专家权限多次拒绝，请说明缺少的权限并结束核对。'
+          task.locked.push(chain)
+        }
+      } else task.calls--
       if (entry.paidKey && exec.agent) paidKeys.get(exec.agent)?.delete(entry.paidKey)
       return
     }
