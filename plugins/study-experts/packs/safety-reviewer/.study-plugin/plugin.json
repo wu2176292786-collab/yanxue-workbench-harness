@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "safety-reviewer",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "expertType": "agent",
   "order": 60,
   "displayName": "研学安全审查员",
@@ -26,7 +26,8 @@
   },
   "tools": {
     "read": [
-      "study_planning_get"
+      "study_planning_get",
+      "study_rag_query"
     ],
     "write": [
       "study_planning_record_review"

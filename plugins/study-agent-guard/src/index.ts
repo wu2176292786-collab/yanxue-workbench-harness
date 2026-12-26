@@ -47,18 +47,35 @@ function equalArguments(left: unknown, right: unknown): boolean {
     keys.every(key => Object.hasOwn(b, key) && equalArguments(a[key], b[key]))
 }
 
+// 业务规则、阶段闸门和用户确认限制不是网络抖动。分类只影响重试提示和相同调用的
+// 失败预算，不会越过工具自己的拒绝；模型仍须按工具正文处理或向用户说明。
+const POLICY_REJECTION = new RegExp([
+  'course_(?:locked|confirmation_required|lock_state|review_conflict|review_updated|batch_closed|batch_conflict)',
+  'confirmed_field|user_only|stage_not_confirmed|user_edited_section|invalid_course_draft',
+  '整批课程未保存[\\s\\S]{0,180}(?:请用户确认改动范围|请申请解锁|在工作台核对后调整|不要自行拆批|不要自动拆批)',
+  '阶段还没有经用户确认|用户只允许助手连续做到|不要换个办法绕过去',
+  '此操作需要用户本人在策划工作台|已确认的需求只能由用户本人|已有用户手改内容',
+  '课程研发师只能|仅课程研发师可单独申请|本批课程建议已处理|课程修改批次不匹配',
+  '当前专家没有这项策划操作的权限|专家没有执行这项操作的权限|当前专家未声明此工具',
+  '请先在工作台将当前对话关联到一个项目|只能操作当前对话已关联的项目',
+].join('|'))
+const PERMISSION = /permission|forbidden|eacces|unauthorized|not authorized|无权|没有(?:执行|查看|使用|访问)?[^。；\n]{0,12}权限/
+const TRANSPORT = /连不上研学数据后端|研学数据后端的响应传输中断|暂时无法核对课程/
+const deterministicKinds = new Set(['invalid_input', 'policy_blocked', 'permission', 'insufficient_credits', 'human_verification'])
+
 function classify(detail: string): string | undefined {
   const text = detail.slice(0, 1024).toLowerCase()
-  if (/quality_gate|没通过检查，未保存|invalid.argument|validation/.test(text)) return 'invalid_input'
+  if (/quality_gate|没通过检查，未保存|invalid.argument|validation|找不到该物料行|查不到编号为 (?:sp_|sv_)|revision_conflict|版本已变更.*重新读取|参数无效/.test(text)) return 'invalid_input'
+  if (POLICY_REJECTION.test(detail) || POLICY_REJECTION.test(text)) return 'policy_blocked'
   if (/dns|enotfound|eai_again/.test(text)) return 'dns'
   if (/connect(?:ion)?[ _-]timeout|connect[ _-]etimedout/.test(text)) return 'connect_timeout'
   if (/timeout|timed[ _-]?out/.test(text)) return 'network_timeout'
   if (/econnreset|socket hang up/.test(text)) return 'connection_lost'
-  if (/econnrefused|network unavailable/.test(text)) return 'network'
-  if (text.includes('captcha')) return 'human_verification'
-  if (/permission|forbidden|eacces/.test(text)) return 'permission'
+  if (/econnrefused|network unavailable/.test(text) || TRANSPORT.test(detail)) return 'network'
+  if (text.includes('captcha') || /人机验证|验证码/.test(detail)) return 'human_verification'
+  if (PERMISSION.test(text)) return 'permission'
   if (/rate[ _-]?limit|too many requests|\b429\b/.test(text)) return 'rate_limit'
-  if (/credit|quota/.test(text)) return 'insufficient_credits'
+  if (/credit|quota/.test(text) || /余额不足|积分不足|额度不足/.test(detail)) return 'insufficient_credits'
   if (/unknown[ _-](result|outcome)|result[ _-]unknown|\baccepted\b/.test(text)) return 'unknown_result'
 }
 function failureClass(result: Extract<ToolExecutionResult, { isError: true }>): string {
@@ -67,6 +84,14 @@ function failureClass(result: Extract<ToolExecutionResult, { isError: true }>): 
 }
 function uncertain(kind: string, polling: boolean): boolean {
   return kind === 'unknown_result' || (!polling && (kind === 'network_timeout' || kind === 'connection_lost'))
+}
+function guidance(kind: string): string {
+  if (kind === 'invalid_input') return '请按工具返回的检查结果修正文档或参数，再提交。'
+  if (kind === 'policy_blocked') return '操作未满足当前业务规则、阶段或用户确认限制，本次没有生效。请按工具结果核对缺口并告知用户，不要原样重试或绕过限制。'
+  if (kind === 'permission') return '没有执行这项操作的权限，重试不会获得授权。请停止调用并告知用户。'
+  if (kind === 'insufficient_credits') return '积分或额度不足，重试不会恢复额度。请停止调用并告知用户处理。'
+  if (kind === 'human_verification') return '需要用户完成人机验证，重试不会通过。请停止调用并请用户处理。'
+  return `工具失败分类：${kind}。请先核对上次结果是否生效；确认是瞬时故障后再按原参数重试。`
 }
 
 function positive(value: number, field: string): number {
@@ -236,8 +261,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       summary = `guard:${kind}`
       if (uncertain(kind, polling.has(exec.name))) {
         message = '操作结果未确认。请先查询原任务状态，避免重复提交。'
-      } else if (kind === 'invalid_input') message = '请按工具返回的检查结果修正文档或参数，再提交。'
-      else message = `工具失败分类：${kind}。请检查上次结果，瞬时故障可稍后重试。`
+      } else message = guidance(kind)
     } else if (!polling.has(exec.name) && chain.successes + 1 === warning && warning < repeat) {
       summary = 'guard:repeat'
       message = '相同操作已多次成功。请使用已有结果、查询进度或汇总给用户。'
@@ -270,8 +294,9 @@ export function apply(ctx: Context, config: Config = {}): void {
       chain.failures++
       const kind = failureClass(result)
       const ambiguous = uncertain(kind, polling.has(exec.name))
-      const cap = ['invalid_input', 'permission', 'insufficient_credits', 'human_verification'].includes(kind) ? deterministic : failures
+      const cap = deterministicKinds.has(kind) ? deterministic : failures
       if (ambiguous) chain.reason = '上次操作结果未确认。请查询原任务状态；仍无法确认时，请用户决定是否继续。'
+      else if (chain.failures >= cap && deterministicKinds.has(kind)) chain.reason = '这项限制不会因重复提交而改变。请停止相同调用，按原错误处理或询问用户。'
       else if (chain.failures >= cap) chain.reason = '相同操作多次失败。请按原错误修正参数、查询状态或询问用户。'
     } else {
       chain.failures = 0

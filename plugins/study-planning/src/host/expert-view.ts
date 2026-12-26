@@ -109,8 +109,15 @@ export function expertPlan(snap: any, access: PlanningAccess, includeProposal: b
     requirements,
     itinerary: snap.itinerary.map((item: any) => protect({
       ...fields(item, schedule),
+      ...(access.action === 'course' && item.fieldSources && typeof item.fieldSources === 'object' ? {
+        fieldSources: Object.fromEntries(Object.entries(item.fieldSources).filter(([key, value]) =>
+          schedule.includes(key) && ['user', 'agent', 'empty'].includes(value as string))),
+      } : {}),
       ...(access.action === 'course' && snap.courseLocks?.[item.itemId] ? { lockStatus: snap.courseLocks[item.itemId].status } : {}),
     }, ['title', 'location', 'objective', 'activity', 'assessment', 'resourceNeeds', 'risk'])),
+    ...(access.action === 'course' ? {
+      courseEditRule: '已有课程仅 fieldSources 为 agent 的 activity/assessment/objective，或来源为 empty 且当前值为 null 的这三项，可直接经版本校验写入草稿；其余字段受保护。新增课程无此限制。',
+    } : {}),
     stages: snap.stages.map((stage: any) => fields(stage, ['key', 'label', 'status', 'confirmedRevision', 'draftOnly'])),
     quality: {
       ...fields(snap.quality, ['hardPass', 'checkedRevision']),
@@ -203,7 +210,7 @@ function courseConfirmation(restricted: unknown, locked = false) {
   }
   return '整批课程未保存。' + (details.length ? details.join('、') + '。' : '') + (locked
     ? '锁定课程只能单独通过 requestUnlock 申请解锁。混合批次请用户在工作台改选，不要自行拆批或重试。'
-    : '请用户确认改动范围，在工作台的课程规划中处理建议，不要自行拆批或重试。')
+    : '正式策划未写入；后端已将本批可核对的改动保存为待用户确认的课程建议，请用户到工作台的课程规划中查看后决定是否采纳，不要自行拆批或重试。')
 }
 
 export function expertError(code: unknown, status: number, restricted?: unknown, checks?: unknown) {
@@ -220,7 +227,7 @@ export function expertError(code: unknown, status: number, restricted?: unknown,
     case 'confirmed_field': return '已确认的需求只能由用户本人修改。'
     case 'user_only': return '此操作需要用户本人在策划工作台完成。'
     case 'user_edited_section': return '此处已有用户手改内容，不能覆盖。'
-    case 'stage_not_confirmed': return '前一阶段还没有经用户确认，本次未写入。请用户先在策划工作台确认相应阶段，勿重试。写教学章节前须先确认课程规划。'
+    case 'stage_not_confirmed': return '前一阶段还没有经用户确认，本次未写入。请核对阶段状态并告知用户在工作台确认，勿重试、拆章节或绕过。写教学章节前须先确认课程规划。'
     case 'revision_conflict': return '策划版本已变更，请重新读取后核对。'
     case 'handbook_version': return '手册正文已变更，请按当前版本重新出件。'
     case 'handbook_file': return '请选择本项目对应版本和受众的手册文件。'

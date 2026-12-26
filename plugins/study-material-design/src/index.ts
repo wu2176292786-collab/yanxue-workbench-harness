@@ -276,7 +276,7 @@ export function apply(ctx: Context, config: Config): void {
 
   // ---- Agent tools (data only) ------------------------------------------------------
 
-  for (const tool of studioTools(api)) ctx.tools.register(tool)
+  for (const tool of studioTools(api, agent => ctx.bail('study-experts/active-role', { agent }) === 'material-designer')) ctx.tools.register(tool)
 
   ctx.tools.register(defineTool({
     name: 'study_generate_approved_image',

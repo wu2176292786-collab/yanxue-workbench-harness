@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "cost-estimator",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "expertType": "agent",
   "order": 50,
   "displayName": "研学成本报价师",
@@ -27,7 +27,10 @@
   "tools": {
     "read": [
       "study_planning_get",
-      "study_get_supplier_quotes"
+      "study_match_suppliers",
+      "study_get_supplier_quotes",
+      "study_list_suppliers",
+      "study_list_supplier_services"
     ],
     "write": [],
     "generate": [

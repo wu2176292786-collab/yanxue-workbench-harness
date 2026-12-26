@@ -78,10 +78,18 @@ interface Policy {
 const versioned = ['projectId', 'expectedRevision']
 const policies = new Map<string, Policy>([
   ['study_search_reference_plans', { kind: 'read', independent: true, fields: ['query', 'limit'] }],
+  ['study_get_reference_plan', { kind: 'read', independent: true, fields: ['documentId', 'chunkIds'] }],
+  ['study_list_suppliers', { kind: 'read', independent: true, fields: ['q', 'category', 'region', 'limit'] }],
+  ['study_list_supplier_services', { kind: 'read', independent: true, fields: ['supplierId'] }],
   ['study_match_suppliers', { kind: 'read', independent: true, fields: ['category', 'region', 'headcount', 'ageGroup', 'limit'] }],
   ['study_get_supplier_quotes', { kind: 'read', independent: true, fields: ['supplierId', 'serviceId'] }],
   ['study_rag_query', { kind: 'read', independent: true, fields: ['query'] }],
   ['study_get_project', { kind: 'read', fields: ['projectId'] }],
+  // 物料设计师核对印刷文案、尺寸和批准范围所需的只读视图。清单正文与预览提示词
+  // 不授予写入清单、批准、派单、登记素材或直接生图的权限。
+  ['study_sheet_get', { kind: 'read', fields: ['projectId'] }],
+  ['study_list_materials', { kind: 'read', independent: true, fields: ['materialId'] }],
+  ['study_sheet_prompt', { kind: 'read', fields: ['projectId', 'rowId', 'model'] }],
   ['study_planning_get', { kind: 'read', fields: ['projectId', 'includeProposal'] }],
   ['study_planning_get_handbook', { kind: 'read', fields: ['projectId', 'audience'] }],
   ['study_planning_update', { kind: 'write', fields: [...versioned, 'itinerary', 'proposalSections', 'requestUnlock', 'courseReason'] }],
@@ -100,6 +108,11 @@ export function authorizeTool({ name, kind, args }: ToolRequest, projectId: stri
   if (!policy || policy.kind !== kind) return '专家没有执行这项操作的权限。'
   if (!record(args)) return '工具参数无效。'
   if (Object.keys(args).some(key => !policy.fields.includes(key))) return '工具参数超出专家权限。'
+  if (name === 'study_list_materials' && args.materialId !== undefined &&
+      (typeof args.materialId !== 'string' || !/^[a-z][a-z0-9-]{0,39}$/.test(args.materialId))) return '请使用物料目录中的物料编号。'
+  if (name === 'study_get_reference_plan' && (!Array.isArray(args.chunkIds) || !args.chunkIds.length ||
+      args.chunkIds.length > 12 || !args.chunkIds.every(id => typeof id === 'string' && id.trim())))
+    return '请提供已检索到的参考方案段落编号，每次最多 12 段。'
   if (policy.independent) return true
   if (!projectId) return '请先在工作台将当前对话关联到一个项目，未关联时仍可咨询。'
   // 通用公文没有 projectId。只能在已关联会话排版内联正文，绝不能按 fromTrip 读取其他团单。
@@ -107,6 +120,10 @@ export function authorizeTool({ name, kind, args }: ToolRequest, projectId: stri
   if (args.projectId !== projectId) return '只能操作当前对话已关联的项目。'
   if (policy.fields.includes('expectedRevision') &&
       !validVersion(args.expectedRevision)) return '请先读取当前策划版本。'
+  if (name === 'study_sheet_prompt' && (typeof args.rowId !== 'string' || !/^pm_[A-Za-z0-9]+$/.test(args.rowId) ||
+      (args.model !== undefined && (typeof args.model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/.test(args.model))))) {
+    return '请使用物料清单中的行编号和有效的模型编号。'
+  }
   // 这里只允许进入原派单流程，由 executeApproved 校验真实批准、行状态和执行工具。
   if (name === 'study_generate_approved_image' &&
       (typeof args.rowId !== 'string' || !/^pm_[A-Za-z0-9]+$/.test(args.rowId))) return '请使用物料清单中的行编号。'

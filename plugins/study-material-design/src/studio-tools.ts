@@ -119,7 +119,21 @@ export function describeSheet(sheet: StudioSheet): string {
   ].join('\n')
 }
 
-export function studioTools(api: StudioToolApi) {
+// 专家仅获得印前核对所需信息，不交付原始批次、素材标识、派发参数或普通助手的操作指引。
+function expertSheet(sheet: StudioSheet, projectId: string) {
+  if (sheet.projectId !== projectId) throw new Error('物料清单与当前项目不一致。')
+  const rows = sheet.items.map(item => ({
+    rowId: item.rowId, name: item.name, materialId: item.materialId ?? item.projectMaterialId,
+    revision: item.revision, quantity: item.quantity, size: item.size?.text,
+    values: item.values, sources: item.sources, missing: item.missing?.map(field => field.label),
+    state: item.stateLabel, supported: item.supported, archived: Boolean(item.assetId),
+    changedAfterArchive: item.changedAfterArchive, accepted: Boolean(item.acceptance),
+    approval: item.run && {valid: item.run.valid, claimed: item.run.claimed, progress: item.run.background?.state},
+  }))
+  return {expertText: '物料清单（只读，空清单不代表未派发或未扣费）' + JSON.stringify(rows)}
+}
+
+export function studioTools(api: StudioToolApi, isMaterialExpert: (agent: object) => boolean = () => false) {
   const PROJECT_ID = { type: 'string', required: true, description: '研学项目编号（p_ 开头）' } as const
   const CUSTOM_SIZE = {
     type: 'object', additionalProperties: false, description: '自定义成品尺寸；填了就不用 sizeIndex',
@@ -132,10 +146,11 @@ export function studioTools(api: StudioToolApi) {
       parameters: { projectId: PROJECT_ID },
       output: {
         schema: { type: 'object', additionalProperties: true },
-        render: (_args, value: any) => [{ type: 'text', text: describeSheet(value as StudioSheet) }],
+        render: (_args, value: any) => [{ type: 'text', text: value.expertText ?? describeSheet(value as StudioSheet) }],
       },
       async execute(args, exec) {
-        return await api.sheet(args.projectId, exec.signal) as any
+        const sheet = await api.sheet(args.projectId, exec.signal)
+        return exec.agent && isMaterialExpert(exec.agent) ? expertSheet(sheet, args.projectId) : sheet as any
       },
     }),
     defineTool({
@@ -204,10 +219,18 @@ export function studioTools(api: StudioToolApi) {
       },
       output: {
         schema: { type: 'object', additionalProperties: true },
-        render: (_args, value: any) => [{ type: 'text', text: `${value.alreadyRequested ? '注意：这一行在本批次里已经发起过生成。如果上一次已经把参数交给了 generate_image，不要再生成第二次（会重复扣费）；只有确认上一次没有提交成功时才用下面的参数。\n' : ''}${describePrompt(value as StudioPromptResult)}\n入库时 study_register_asset 带 projectId 和 materialRowId ${value.rowId}。` }],
+        render: (_args, value: any) => [{ type: 'text', text: value.expertText ?? `${value.alreadyRequested ? '注意：这一行在本批次里已经发起过生成。如果上一次已经把参数交给了 generate_image，不要再生成第二次（会重复扣费）；只有确认上一次没有提交成功时才用下面的参数。\n' : ''}${describePrompt(value as StudioPromptResult)}\n入库时 study_register_asset 带 projectId 和 materialRowId ${value.rowId}。` }],
       },
       async execute(args, exec) {
-        return await api.sheetPrompt(args.projectId, args.rowId, args.model ? { model: args.model } : {}, exec.signal) as any
+        const result = await api.sheetPrompt(args.projectId, args.rowId, args.model ? { model: args.model } : {}, exec.signal)
+        if (!exec.agent || !isMaterialExpert(exec.agent)) return result as any
+        if (result.rowId !== args.rowId || result.item.rowId !== args.rowId || !result.item.run?.valid)
+          throw new Error('无法核对该行的有效批准，已停止预览。')
+        return {expertText: '已批准行的只读预览，未派单。' + JSON.stringify({
+          rowId: result.rowId, size: result.size.text, aspectRatio: result.aspectRatio,
+          exactRatio: result.exactRatio, drawn: result.drawn, reserved: result.reserved, notes: result.notes,
+          prompt: result.prompt,
+        })}
       },
     }),
     defineTool({
@@ -218,10 +241,15 @@ export function studioTools(api: StudioToolApi) {
       },
       output: {
         schema: { type: 'object', additionalProperties: true },
-        render: (args, value: any) => [{ type: 'text', text: describeMaterials(value as MaterialTable, args.materialId) }],
+        render: (args, value: any) => [{ type: 'text', text: value.expertText ?? describeMaterials(value as MaterialTable, args.materialId) }],
       },
-      async execute(_args, exec) {
+      async execute(args, exec) {
         const [all, catalog] = await Promise.all([api.materials(exec.signal), api.studioMaterials(exec.signal)])
+        if (exec.agent && isMaterialExpert(exec.agent)) {
+          if (args.materialId && !catalog.materials.some(m => m.id === args.materialId))
+            return {expertText: '物料目录没有该规格，请向用户核实，不能替换物料。'}
+          return {expertText: describeMaterials({all, catalog}, args.materialId)}
+        }
         return { all, catalog } as any
       },
     }),

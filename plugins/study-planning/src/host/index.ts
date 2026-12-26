@@ -337,6 +337,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       '你写入的需求都是「待确认」，档期只能写 unknown/pending，价格来源只能写 reference/estimate/quote——确认是用户在工作台里做的事。',
       '返回里如果说某些阶段或成果因此过期，要告诉用户。',
       '一次只做当前阶段：前一个阶段（需求采集→课程规划→资源计调→方案生成→手册）没有经用户在策划工作台里确认时，不能写后面阶段的内容，后端会拒绝。用户说「确认需求」「进入下一步」时，你的事是提醒用户去工作台点确认并停下来等，不是替他往下做。用户明确要你不等确认、连着往下做时，请用户在策划工作台顶部打开「允许助手连续做到…」并选好做到哪个阶段；这个开关只有用户能开，你不能代开，也不要超出用户选的范围。',
+      '课程研发师写已有课程：先用 study_planning_get 读取并检查每门课程的 fieldSources；仅原由助手起草（agent）的 activity、assessment、objective，或原来源为空且当前值也为空（empty）的这三项可以直接写入草稿。其余字段受保护，所需资源、风险提示等要用户确认；不要把它们与可直写教学字段放在同一 upsert 批次，否则正式策划整批不保存。可将用户希望补充的受保护字段另行提交为待确认建议，由后端保存到工作台供用户决定；不要把该工具返回的整批未保存误报为项目毫无草稿。',
     ].join(''),
     parameters: {
       projectId: PROJECT_ID,
@@ -357,7 +358,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         },
       },
       itinerary: {
-        type: 'object', additionalProperties: false, description: '课程行程的修改',
+        type: 'object', additionalProperties: false, description: '课程行程的修改。课程研发师对已有课程只能直写来源允许的教学活动、学习评价、学习目标；资源、风险及时间地点等受保护字段须用户确认，勿捆绑进可写批次。',
         properties: {
           upsert: {
             type: 'array', description: '新增或修改的行程。带 itemId 是修改，不带是新增。',
@@ -371,11 +372,11 @@ export function apply(ctx: Context, config: Config = {}): void {
                 kind: { type: 'string', enum: ['course', 'transfer', 'meal', 'rest', 'other'], description: 'course 课程 / transfer 交通 / meal 用餐 / rest 休息 / other 其他' },
                 title: str('名称'),
                 location: str('地点'),
-                objective: str('学习目标'),
-                activity: str('教学活动'),
-                assessment: str('学习评价'),
-                resourceNeeds: str('所需资源'),
-                risk: str('风险提示'),
+                objective: str('学习目标。课程研发师修改已有课程时，仅 fieldSources 为 agent，或 empty 且原值为空的可直写。'),
+                activity: str('教学活动。课程研发师修改已有课程时，fieldSources 为 agent 或 empty 且原值为空的可直接写入草稿。'),
+                assessment: str('学习评价。课程研发师修改已有课程时，fieldSources 为 agent 或 empty 且原值为空的可直接写入草稿。'),
+                resourceNeeds: str('所需资源。已有课程的该字段受保护，课程研发师不可直接改写；如用户希望补充，仅单独提交为待确认建议，不要与可直写字段同批。'),
+                risk: str('风险提示。已有课程的该字段受保护，课程研发师不可直接改写；如用户希望补充，仅单独提交为待确认建议，不要与可直写字段同批。'),
               },
             },
           },
