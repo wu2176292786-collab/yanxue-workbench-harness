@@ -76,9 +76,11 @@ export function checklist(doc:DeskDoc,plan:Plan) {
     separate.push({id,rowId,text:[reason,material?.name ?? id,quantity+' 份',spec].join(' · ')})
   }
   for (const id of Object.keys(formatNames)) {
-    if (!sources.some(r=>r.materialId===id) && !existing.some(i=>i.materialId===id) &&
-      (doc.state.briefChoices as Record<string,{include:boolean}> | undefined)?.[id]?.include!==false)
-      append(id,id)
+    // 用户把学生胸牌留到下批时，刚保存的教师胸牌不应吞掉该选择。
+    const waiting=plan.edits[id]?.picked===true
+    const suggested=!sources.some(r=>r.materialId===id) && !existing.some(i=>i.materialId===id) &&
+      (doc.state.briefChoices as Record<string,{include:boolean}> | undefined)?.[id]?.include!==false
+    if (waiting || suggested) append(id,id)
   }
   const certificate=doc.brief?.items.find(i=>i.id==='certificate')
   if (certificate && !sources.some(r=>r.materialId==='certificate')) separate.push({id:'certificate',

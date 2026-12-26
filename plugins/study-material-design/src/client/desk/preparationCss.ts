@@ -7,10 +7,10 @@ export const preparationCss = `
 .md-prep-row input[type=checkbox]{margin:0 4px 0 0;accent-color:var(--md-accent)}
 .md-compare{background:var(--md-paper);color:inherit;border:1px solid var(--md-line);border-radius:14px;padding:10px 20px 16px;width:min(1110px,94vw);overflow:auto}
 .md-compare::backdrop{background:#0b224970}
-.md-comparisons{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:10px}
-.md-comparisons button{display:flex;flex-direction:column;align-items:center;justify-content:end;gap:3px;min-width:0}
+.md-comparisons{display:flex;flex-wrap:wrap;gap:10px}
+.md-comparisons button{flex:1 1 200px;display:flex;flex-direction:column;align-items:center;justify-content:end;gap:3px;min-width:0}
 .md-comparisons button>span{margin:auto}
-.md-comparisons button[data-banner=true]{grid-column:1/-1;order:1}
+.md-comparisons button[data-banner=true]{flex-basis:100%;order:1}
 .md-enlarge{overflow:auto;max-height:66dvh}
 .md-enlarge>div{margin:auto}
 @container(max-width:860px){

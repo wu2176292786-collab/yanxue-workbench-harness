@@ -36,7 +36,7 @@ export function SetPreview({items,themeName,excluded,close,save,blocked}:Props) 
       </>}
       <button type="button" onClick={()=>dialog.current?.close()}>返回清单</button>
     </div>
-    {blocked && <p role="alert">{blocked}</p>}
+    {blocked && <p role="alert" tabIndex={0}>{blocked}</p>}
     {large ? <>
       <Details item={large}/>
       <div className="md-enlarge" tabIndex={0}>
@@ -48,7 +48,7 @@ export function SetPreview({items,themeName,excluded,close,save,blocked}:Props) 
       <div className="md-comparisons">
         {items.map(i=><button type="button" key={i.id} aria-label={'放大'+i.name}
           data-banner={i.materialId==='banner'} onClick={()=>{show(i);setZoom(120)}}>
-          <span style={{width:'min(100%, '+(itemSize(i).w/itemSize(i).h*32)+'dvh)'}}>
+          <span style={{width:'min(100%, '+(itemSize(i).w/itemSize(i).h*(items.length===1?48:32))+'dvh)'}}>
             <DesignPreview item={i}/>
           </span>
           <Details item={i}/>
