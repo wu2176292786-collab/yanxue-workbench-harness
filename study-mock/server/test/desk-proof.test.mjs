@@ -26,7 +26,7 @@ test('空标题、日期不符及越界可存稿，校稿定位到层。改正�
   assert.deepEqual(checked.issues.map(i=>[i.code,i.level]),[['fact-theme','unknown'],['spelling','unknown'],['font','unknown']]);
 });
 
-test('简报缺日期不可定稿，但能提交审稿', async t => {
+test('活动资料缺日期不可定稿，但能提交审稿', async t => {
   const {post} = await freshDesk(t);
   const itemId = (await ok(post(0,'createItem',{}))).state.items[0].id;
   await ok(post(1,'saveDraft',{itemId,version:0,design}));
@@ -75,7 +75,7 @@ test('底图按物料实际尺寸计算像素密度，图中文字只列待人�
   assert.match(issues.find(i=>i.code==='resolution').message,/25 PPI/);
 });
 
-test('活动名中的校名按负责人核准的简报核对，保留创意标题，标明本版日期来源',async t=>{
+test('活动名中的校名按负责人确认的活动资料核对，保留创意标题，标明本版日期来源',async t=>{
   const {get,post}=await freshDesk(t,{owner:true,project});
   const {brief}=await ok(get());
   await ok(post(0,'saveBrief',{version:brief.version,edits:{school:'海河小学'},confirm:true}));
@@ -84,7 +84,7 @@ test('活动名中的校名按负责人核准的简报核对，保留创意标�
     design:{...design,activity:'阳光小学 · 湿地探索营',date:'2027-04-06'}}));
   const errors=proofs[itemId].issues.filter(i=>i.level==='error');
   assert.deepEqual(errors.map(i=>i.layer).sort(),['activity','date']);
-  for(const issue of errors) assert.match(issue.message,/简报 · 负责人核准/);
+  for(const issue of errors) assert.match(issue.message,/活动资料 · 负责人确认/);
   assert.match(errors.find(i=>i.layer==='activity').message,/海河小学/);
 });
 
@@ -145,7 +145,7 @@ test('副标题、正文等层的个人信息和内部资料逐层标记，禁�
   }
 });
 
-test('缺依据和未识别的字词交人工，缺必要简报仍不能定稿，暂存主题不作已核准事实',async t=>{
+test('缺依据和未识别的字词交人工，缺必要活动资料仍不能定稿，暂存主题不作已确认事实',async t=>{
   const {post,get}=await freshDesk(t,{owner:true,project:{school:null,headcount:null}});
   const {brief}=await ok(get());
   await ok(post(0,'saveBrief',{version:brief.version,edits:{theme:'海洋环境'},confirm:false}));
@@ -154,7 +154,7 @@ test('缺依据和未识别的字词交人工，缺必要简报仍不能定稿�
   assert.equal(result.blocked,true);
   assert.equal(result.issues.some(i=>i.level==='error'),false);
   const unknown=result.issues.filter(i=>i.level==='unknown').map(i=>i.message).join(' ');
-  for(const label of ['学校','活动日期','主题','简报 · 人工修改','学生人数','错别字']) assert.ok(unknown.includes(label),label);
+  for(const label of ['学校','活动日期','主题','活动资料 · 人工修改','学生人数','错别字']) assert.ok(unknown.includes(label),label);
 });
 
 test('疑似重复词只作可说明的校对建议，发现明确校名冲突时说明不能代替更正',async t=>{

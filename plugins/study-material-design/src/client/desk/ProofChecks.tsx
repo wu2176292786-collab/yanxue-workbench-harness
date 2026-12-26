@@ -7,7 +7,7 @@ import { layerNames, type Layer } from './layout.ts'
 import { current, type DeskItem } from './items.ts'
 
 type Target = Layer|'spec'|'brief'
-const names = {...layerNames,spec:'成品规格',brief:'项目简报'}
+const names = {...layerNames,spec:'成品规格',brief:'活动资料'}
 const labels = {error:'必改',advice:'建议',unknown:'人工核对'}
 interface Issue {level:keyof typeof labels; code:string; layer:Target; message:string}
 export interface ProofResult {

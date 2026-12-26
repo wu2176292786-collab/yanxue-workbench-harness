@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { freshDesk } from './desk-fixture.mjs';
 
-test('天津简报留空缺失校名，按学生计算分组与结营建议，不自动建物料', async t => {
+test('天津活动资料留空缺失校名，按学生计算分组与结营建议，不自动建物料', async t => {
   const {get, B} = await freshDesk(t, {project:{
     school:null, name:'天津研学', courses:['海河分组观察','结营仪式'], audience:'五年级',
     extra:{adults:84, recommendation:'必须制作 8 面队旗'},
@@ -37,7 +37,7 @@ test('策划与项目日期冲突时并列来源，教师人数独立，排除�
   assert.doesNotMatch(JSON.stringify(brief),/隐私字段/);
 });
 
-test('手改暂存不写回项目，核准仅在当前事实版本有效，改期后刷新并提示', async t => {
+test('手改暂存不写回项目，确认仅在当前事实版本有效，改期后刷新并提示', async t => {
   const {get,post,app,projectId,A,B} = await freshDesk(t, {owner:true,memberRole:'editor',project:{activityDate:'2027-05-15'}});
   const {brief:{version}} = (await get()).json();
   const draft = await post(0,'saveBrief',{version,edits:{school:'南开实验',activityDate:'2027-05-17'},confirm:false});

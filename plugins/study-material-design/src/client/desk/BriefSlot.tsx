@@ -31,7 +31,7 @@ export function BriefSlot() {
   const [error, setError] = useState('')
   const brief = doc.brief
   if (intent !== 'brief') return null
-  if (!brief) return <p role="alert">未能读取设计简报，请刷新项目。</p>
+  if (!brief) return <p role="alert">未能读取活动资料，请刷新项目。</p>
   const write = doc.access.canWrite
   const canConfirm = ['owner','admin'].includes(doc.access.role)
   const stale = draft && (draft.revision !== doc.revision || draft.version !== brief.version)
@@ -58,26 +58,26 @@ export function BriefSlot() {
   }
   const submit = (confirm: boolean) => save('saveBrief', {
     edits: draft?.edits ?? {}, version: draft?.version ?? brief.version, confirm,
-  }, confirm ? '简报已核准' : '简报已暂存')
+  }, confirm ? '活动资料已确认' : '活动资料已暂存')
   const changeItem = (id: string, include: boolean, quantity?: number) =>
     save('setBriefItem', { id, include, quantity }, include ? '已添加建议' : '已移除建议')
   return <>
     <Preparation disabled={busy || !!draft}/>
-    <div className="md-brief">
+    <div className="md-brief" id="md-brief">
     <style>{briefCss}</style>
     <section>
-      <h3>核实设计简报</h3>
-      <p>修改仅影响设计简报与后续试排，不会改写项目、策划文档或已有稿件。核准前请比对下方来源，空白项仍待确认。</p>
+      <h3>核对活动资料</h3>
+      <p>修改仅影响活动资料与后续预览，不会改写项目、策划文档或已有稿件。确认前请比对下方来源，空白项仍待确认。</p>
       <div className="md-brief-grid">
         {Object.entries(brief.fields).map(([key,f]) => {
           const pending = draft?.edits[key] !== undefined
           return <div key={key}>
-            <label>{f.label} <span>{pending ? '未保存' : f.confirmed ? (f.conflict ? '已核准差异' : '') : f.conflict ? '来源冲突' : '待确认'}</span>
+            <label>{f.label} <span>{pending ? '未保存' : f.confirmed ? (f.conflict ? '已确认差异' : '') : f.conflict ? '来源冲突' : '待确认'}</span>
               <input aria-label={f.label} disabled={!write || busy} maxLength={2000}
                 value={draft?.edits[key] ?? f.value} placeholder={key === 'scene' ? '是否分组或安排结营？' : '待确认'}
                 onChange={e => edit(key, e.currentTarget.value)}/>
             </label>
-            {stale && pending && <small>当前简报　{f.value || '空白'}</small>}
+            {stale && pending && <small>当前活动资料　{f.value || '空白'}</small>}
             {f.sources.map((s,i) => <small key={i}>
               {s.source} · {date(s.updatedAt)}{!s.confirmed && ' · 待确认'}
               {(f.conflict || pending || s.value !== f.value) && <div>{s.value || '已清空'}</div>}
@@ -90,17 +90,17 @@ export function BriefSlot() {
       </p>}
       {write ? <div className="md-brief-actions">
         <button type="button" disabled={!draft || busy || stale} onClick={() => submit(false)}>暂存修改</button>
-        {canConfirm ? <button type="button" disabled={busy || stale} className="primary" onClick={() => submit(true)}>核准简报</button>
-          : <small>请由项目负责人核准</small>}
+        {canConfirm ? <button type="button" disabled={busy || stale} className="primary" onClick={() => submit(true)}>确认活动资料</button>
+          : <><button type="button" disabled>确认活动资料</button><small>当前账号不是项目负责人，请项目负责人登录后确认。</small></>}
         {draft && <button type="button" disabled={busy} onClick={() => setDraft(undefined)}>放弃本次输入</button>}
       </div> : <p>当前仅可查看</p>}
       {error && <p role="alert">{error}</p>}
       {status && <p role="status">{status}</p>}
     </section>
     <section>
-      <h3>简报建议</h3>
+      <h3>物料建议</h3>
       <p>供核对用途和印量。增删建议不会生成设计稿或修改原清单。</p>
-      {draft && <p>先保存简报，再更新建议。</p>}
+      {draft && <p>先保存活动资料，再更新建议。</p>}
       {!brief.items.length && <p>活动会分组或举行结营仪式吗？请补充使用场景。</p>}
       {brief.items.map(item => <article key={item.id}>
         <div className="md-brief-actions">

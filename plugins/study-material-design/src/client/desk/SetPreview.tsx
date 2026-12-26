@@ -22,8 +22,8 @@ function Details({item}:{item:DeskItem}) {
   </>
 }
 
-type Props = {glyphs?:Glyphs;items:DeskItem[];themeName:string;excluded:string;close():void;save():void;blocked:string}
-export function SetPreview({glyphs,items,themeName,excluded,close,save,blocked}:Props) {
+type Props = {glyphs?:Glyphs;items:DeskItem[];themeName:string;excluded:string;close():void;save():void;blocked:string;resolve?():void}
+export function SetPreview({glyphs,items,themeName,excluded,close,save,blocked,resolve}:Props) {
   const dialog=useRef<HTMLDialogElement>(null)
   const [large,show]=useState<DeskItem>()
   const [zoom,setZoom]=useState(100)
@@ -32,15 +32,16 @@ export function SetPreview({glyphs,items,themeName,excluded,close,save,blocked}:
   const width=large ? itemSize(large).w/itemSize(large).h : 1
   return <dialog ref={dialog} className="md-compare" aria-label="本批预览" onClose={close}>
     <div className="md-tools">
-      <strong>{themeName} · 免费试排</strong>
+      <strong>{themeName} · 免费预览</strong>
       {!large && <button type="button" className="md-primary" onClick={save} disabled={!!blocked}>确认保存 {items.length} 件</button>}
       {large && <>
-        <Zoom name="试排" zoom={zoom} setZoom={setZoom}/>
+        <Zoom name="预览" zoom={zoom} setZoom={setZoom}/>
         <button type="button" onClick={()=>show(undefined)}>返回比较</button>
       </>}
       <button type="button" onClick={()=>dialog.current?.close()}>返回清单</button>
     </div>
-    {blocked && <p role="alert" tabIndex={0}>{blocked}</p>}
+    {blocked && <div className="md-tools"><p role="alert" tabIndex={0}>{blocked}{resolve && '未确认的内容在稿上暂时留空，确认后即可显示。'}</p>
+      {resolve && <button type="button" className="md-primary" onClick={resolve}>去确认资料</button>}</div>}
     {large ? <>
       <Details item={large}/>
       <div className="md-enlarge" tabIndex={0}>

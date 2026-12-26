@@ -89,13 +89,14 @@ export const SHELL_CSS = `
 .st-side .st-nav[aria-current="page"] svg { color:inherit; stroke-width:1.9 }
 .st-side .st-side-footer { margin:0 14px; padding:11px 0 max(14px,env(safe-area-inset-bottom)); border-top:1px solid var(--nav-line); flex:none }
 .st-side[data-rail] .st-brand { padding:17px 0; justify-content:center }
-.st-side[data-rail] .st-brand-mark, .st-side[data-rail] .st-brand-text, .st-side[data-rail] .st-nav span { display:none }
+.st-side[data-rail] .st-brand-mark, .st-side[data-rail] .st-brand-text { display:none }
+.st-side[data-rail] .st-nav span { font-size:10.5px; line-height:14px; max-width:100% }
 .st-side[data-rail] .st-side-toggle { margin:0; width:40px; height:40px }
-.st-side[data-rail] .st-side-list { padding:0 6px 6px; scrollbar-width:none }
+.st-side[data-rail] .st-side-list { padding:0 3px 6px; scrollbar-width:none }
 .st-side[data-rail] .st-side-heading { padding:0; height:1px; margin:13px 8px; overflow:hidden; background:var(--nav-line); font-size:0 }
 .st-side[data-rail] .st-side-entry:first-child .st-side-heading { display:none }
-.st-side[data-rail] .st-nav { justify-content:center; padding:0; height:42px }
-.st-side[data-rail] .st-side-footer { margin:0 6px }
+.st-side[data-rail] .st-nav { flex-direction:column; justify-content:center; gap:2px; padding:0; height:48px }
+.st-side[data-rail] .st-side-footer { margin:0 3px }
 @media (hover:hover) {
   .st-side .st-side-toggle:hover, .st-side .st-nav:not([aria-current]):hover { background:#edf1f7; color:#162944 }
   .st-side .st-nav:not([aria-current]):hover svg { color:#354965 }
@@ -574,6 +575,8 @@ export const EXECUTION_CANVAS_CSS = `
  *  选择器用 aria-label 语义钩子（比哈希类名抗框架升级），中英文 locale 都列出；
  *  第二组规则用 :has() 把按钮所在的整行容器一并收掉，避免留下空白条。 */
 export const FRAMEWORK_LEAK_CSS = `
+span:has([data-study-hero]) { width:auto; height:auto }
+span:has([data-study-hero]) + span { display:none }
 button[aria-label="选择工作区"],
 button[aria-label="Select workspace"],
 button[aria-label="Choose workspace"] { display:none !important }

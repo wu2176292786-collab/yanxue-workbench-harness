@@ -1,16 +1,23 @@
 import {resumePreparation} from './usePreparation.ts'
 import { VisualSlot } from './VisualSlot.tsx'
 import { useState } from 'react'
+import { deskView } from './entry.ts'
 import { Layers, Image, History, LayoutGrid } from 'lucide-react'
 import { DeskContext, type DeskIntent, type DeskContextValue } from './context.tsx'
 import { BriefSlot } from './BriefSlot.tsx'
 import { DesignSlot, hasRecent } from './DesignSlot.tsx'
 import { items } from './items.ts'
 
+function remembered(doc:DeskContextValue['doc']):DeskIntent {
+  const view=deskView()
+  if (view?.projectId!==doc.projectId) return 'overview'
+  return view.intent==='brief' || (view.intent==='single' && items(doc).some(i=>i.id===view.itemId)) ? view.intent : 'overview'
+}
+
 export function ProjectDesk(props: Omit<DeskContextValue, 'intent' | 'setIntent'>) {
   const { doc } = props
   const fields = doc.brief?.fields
-  const [intent, setIntent] = useState<DeskIntent>(props.proposalRowId ? 'brief' : resumePreparation(doc) ?? 'overview')
+  const [intent, setIntent] = useState<DeskIntent>(props.proposalRowId ? 'brief' : resumePreparation(doc) ?? remembered(doc))
   const empty = !items(doc).length
   const intro = empty && intent==='overview'
   const summary = <>

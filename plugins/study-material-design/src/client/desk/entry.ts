@@ -1,4 +1,17 @@
 export const OPEN_DESK = 'study:open-material-desk'
+// 只记本标签页停留的位置，刷新后回到原处。读取失败时按首次进入处理。
+const VIEW='desk.view.v1'
+export type DeskView={projectId?:string;intent?:string;itemId?:string}
+export function deskView():DeskView|undefined {
+  try {return JSON.parse(sessionStorage.getItem(VIEW) ?? 'null') ?? undefined} catch {return undefined}
+}
+export function rememberView(view:DeskView|undefined) {
+  try {
+    if (view) sessionStorage.setItem(VIEW,JSON.stringify(view))
+    else sessionStorage.removeItem(VIEW)
+  } catch { /* 存储不可用时不恢复位置 */ }
+}
+
 export function openDesk(projectId: string | null, rowId?: string) {
   window.dispatchEvent(new CustomEvent(OPEN_DESK, { detail: { projectId, rowId } }))
 }

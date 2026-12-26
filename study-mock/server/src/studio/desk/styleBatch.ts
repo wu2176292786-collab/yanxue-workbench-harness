@@ -3,10 +3,13 @@ import { HttpError } from '../../errors.ts';
 import { appendVersion, assertAssets, assertEditable, current, getItem, items, visible } from './items.ts';
 import { transfer, fields, type Field } from './transfer.ts';
 import type { DeskCommands } from './types.ts';
+import { illustrationOf } from './scenes.ts';
 import { requireVisual } from './visual.ts';
 
 type Target = {itemId:string; version:number};
 type Batch = {id:string; authorId:string; targets:Target[]; changed:string[]; undoneAt?:number; restored?:string[]};
+
+const visualSource = (visual:ReturnType<typeof requireVisual>) => ({...visual,illustration:illustrationOf(visual.sceneType),background:null});
 
 function invalid(): never {
   throw new HttpError(400,'invalid_style_batch','请核对来源、选中范围和同步字段');
@@ -21,7 +24,7 @@ export const styleBatchCommands: DeskCommands = {
     const {itemId,version} = source;
     const poster = itemId === undefined ? null : getItem(ctx,itemId,version);
     if (poster && (!version || poster.materialId !== 'poster')) invalid();
-    const from = poster ? current(poster).design : {...requireVisual(ctx,version),background:null};
+    const from = poster ? current(poster).design : visualSource(requireVisual(ctx,version));
     assertAssets(ctx,from);
     const batch = {id:randomUUID(),authorId:ctx.access.actorId,createdAt:ctx.now,
       source:{itemId,version}, fields:chosen as Field[], targets:[] as Target[], changed:[] as string[]};

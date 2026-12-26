@@ -183,7 +183,7 @@ export function StudySidebar({ collapsed, drawer, width, toggleSidebar, usePanel
         return <div key={item.label} className="st-side-entry">
           {heading && <div className="st-side-heading">{heading}</div>}
           <button type="button" className="st-nav" aria-label={item.label} title={collapsed ? item.label : undefined} aria-current={navActive(item, active, plugins) ? 'page' : undefined} onClick={() => select(navTarget(item, plugins))}>
-            {Icon[item.icon]}<span>{item.label}</span>
+            {Icon[item.icon]}<span>{collapsed && 'short' in item ? item.short : item.label}</span>
           </button>
         </div>
       })}

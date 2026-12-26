@@ -4,7 +4,7 @@ import type {DeskDoc} from './api.ts'
 import {current, designAvailable, itemSize, type DeskItem, type Design} from './items.ts'
 import {artwork, type Graphic} from './artwork.ts'
 
-function node(graphic:Graphic|string):ReactNode {
+export function node(graphic:Graphic|string):ReactNode {
   return typeof graphic==='string' ? graphic : createElement(graphic.tag, graphic.attrs, ...graphic.children.map(node))
 }
 

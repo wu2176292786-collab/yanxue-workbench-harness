@@ -3,7 +3,7 @@ import { ArrowLeft, Maximize, Minimize, Moon, Send, Sun } from 'lucide-react'
 import { useLayoutEffect, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError } from '../pages/api.ts'
 import { deskEnabled, focusDesk, loadDesk, saveDesk, type DeskDoc } from './api.ts'
-import { OPEN_DESK, takeDeskTarget } from './entry.ts'
+import { OPEN_DESK, deskView, rememberView, takeDeskTarget } from './entry.ts'
 import { ProjectDesk } from './ProjectDesk.tsx'
 import { deskCss } from './style.ts'
 
@@ -65,7 +65,7 @@ export function DeskEntry({ select, children }: Props) {
       const enabled = await deskEnabled(signal)
       if (signal.aborted) return
       if (!enabled) { setMode('legacy'); return }
-      const next = await loadDesk(target, signal)
+      const next = await loadDesk(target, signal, deskView()?.projectId)
       if (signal.aborted) return
       if (rowId !== undefined && !next.doc?.sheetRows?.some(r => r.id === rowId && r.proposed)) {
         fail()
@@ -99,6 +99,8 @@ export function DeskEntry({ select, children }: Props) {
     return () => {
       live = false
       window.removeEventListener(OPEN_DESK, jump)
+      // 主动离开时清除。刷新页面不会执行到这里，位置得以保留。
+      rememberView(undefined)
       session.current?.abort()
     }
   }, [])
@@ -146,10 +148,11 @@ export function DeskEntry({ select, children }: Props) {
     setMode('studio')
   }
   if (mode === 'legacy') return children
-  if (mode === 'loading') return <p role="status">正在读取工作台…</p>
+  if (mode === 'loading') return <p role="status">正在读取工作台…首次打开新项目会按活动资料生成设计方向，可能需要半分钟。</p>
   if (mode === 'failed' || !data || !signal) return <section className="st-desk-unavailable" role="alert">
     <p>项目暂不可用，请检查网络或访问权限。登录过期请重新登录并选择原项目，未同步修改仅能在本机恢复。</p>
-    <button type="button" onClick={() => void enter()}>重新选择项目</button>
+    {selected.current && <button type="button" onClick={() => void enter(selected.current)}>重试原项目</button>}
+    <button type="button" onClick={() => { rememberView(undefined); void enter() }}>打开其他项目</button>
     <button type="button" onClick={() => select(null)}>返回对话</button>
   </section>
   const run = async (command: string, payload: Record<string, unknown>, revision?: number): Promise<DeskDoc> => {

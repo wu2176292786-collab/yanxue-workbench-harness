@@ -14,6 +14,7 @@ interface Props {
 }
 
 const time = (n:number) => new Date(n).toLocaleString('zh-CN')
+const local = (n:number) => new Date(n-new Date(n).getTimezoneOffset()*60000).toISOString().slice(0,16)
 const by = (r:Stamp) => memberLabel(r)+' · '+time(r.createdAt)
 
 export function FinalPanel({item,version,blocking,disabled,act}:Props) {
@@ -82,7 +83,7 @@ export function FinalPanel({item,version,blocking,disabled,act}:Props) {
           const issues:Record<string,string>={}
           if (!confirmer) issues.confirmer='请填写校方确认人'
           if (!Number.isFinite(confirmedAt) || confirmedAt<Math.floor(latest.createdAt/60000)*60000 || confirmedAt>Date.now())
-            issues.confirmedAt='确认时间应在本版保存后至当前时间之间'
+            issues.confirmedAt='请填写 '+time(latest.createdAt)+' 至现在之间的时间。更早的签字确认的是旧版，请让校方重新确认本版。'
           if (!evidence) issues.evidence='请填写线下凭据'
           setErrors(issues)
           const first=Object.keys(issues)[0]
@@ -95,7 +96,9 @@ export function FinalPanel({item,version,blocking,disabled,act}:Props) {
         }}>
           <label>校方确认人（必填）<input {...field('confirmer')} maxLength={80} placeholder="填写实际确认人"/></label>
           {hint('confirmer')}
-          <label>确认时间（必填）<input {...field('confirmedAt')} type="datetime-local"/></label>
+          <label>确认时间（必填）<input {...field('confirmedAt')} type="datetime-local"
+            defaultValue={local(Date.now())} min={local(latest.createdAt)}/></label>
+          <small>已填入当前时间，可改为校方实际确认的时间。本版保存于 {time(latest.createdAt)}，确认须在此之后。</small>
           {hint('confirmedAt')}
           <label>线下凭据（必填）<textarea rows={2} {...field('evidence')} maxLength={500}/></label>
           <small>例如：校方签字回执第 120 号，确认{label}。</small>

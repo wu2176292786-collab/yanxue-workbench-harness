@@ -11,6 +11,8 @@ import type {Draft} from './useDraft.ts'
 import type {Editor} from './useDesignEditor.ts'
 import {alignLayer, changeStyle, layerNames, styleOf, type Layer} from './layout.ts'
 import {Artboard} from './Artboard.tsx'
+import {paletteOf} from './palette.ts'
+import {visuals} from './visual.ts'
 
 function AssetPicker({source,design,editor,disabled,item}:{item:DeskItem;source:'background'|'logo';design:Design;editor:Editor;disabled:boolean}) {
   const {doc} = useDesk()
@@ -85,6 +87,29 @@ function Properties({item,design,editor,disabled}:{item:DeskItem;design:Design;e
   </fieldset>
 }
 
+const roles=['文字','强调','纸色']
+function PaletteEditor({design,editor,disabled}:{design:Design;editor:Editor;disabled:boolean}) {
+  const {doc}=useDesk()
+  if (design.coast!==undefined) return <small>固定插画自带配色。换用左侧模板后可单独调整。</small>
+  const colors=paletteOf(design)
+  const project=visuals(doc).at(-1)?.palette
+  // 沿用原配色的文字一起换，单独改过颜色的图层保持不变。
+  const recolor=(next:[string,string,string])=>editor.update({...design,palette:next,
+    styles:design.styles && Object.fromEntries(Object.entries(design.styles).map(([key,style])=>{
+      const index=colors.indexOf(style.color)
+      return [key,index<0 ? style : {...style,color:next[index]!}]
+    }))})
+  const adjusted=project && colors.some((color,i)=>color!==project[i])
+  return <fieldset className="md-properties" disabled={disabled}>
+    <legend>整件配色</legend>
+    <div className="md-line">{colors.map((color,i)=><label key={i}>{roles[i]}
+      <input type="color" aria-label={'整件'+roles[i]+'颜色'} value={color}
+        onChange={e=>recolor(colors.map((c,n)=>n===i ? e.target.value : c) as [string,string,string])}/></label>)}</div>
+    {adjusted && <div className="md-line"><small>本件配色已单独调整，不影响其他物料</small>
+      <button type="button" onClick={()=>recolor([...project])}>恢复项目配色</button></div>}
+  </fieldset>
+}
+
 export function DesignEditor({item,draft,editor,remove}:{item:DeskItem;draft:Draft;editor:Editor;remove():void}) {
   const {doc} = useDesk()
   const {design,disabled,saving,error,dirty,save} = draft
@@ -98,6 +123,7 @@ export function DesignEditor({item,draft,editor,remove}:{item:DeskItem;draft:Dra
     {editor.right && <section className="md-inspector">
       <div><strong>{itemLabel(item)}</strong><small>{dimensions(item)} · {statuses[item.status]}</small></div>
       {item.materialId==='badge' && <small>仅制作胸牌母版，姓名、编号与分组为占位内容。请勿填写实名信息。</small>}
+      {item.materialId==='certificate' && <small>仅制作证书版面，姓名为占位内容。请勿填写实名信息。</small>}
       {item.materialId==='handbook' && <small>仅设计手册封面，活动名可填写项目名称。</small>}
       <div className="md-line">
         <button type="button" aria-pressed={!chat.open} onClick={()=>show(false)}>编辑属性</button>
@@ -115,6 +141,7 @@ export function DesignEditor({item,draft,editor,remove}:{item:DeskItem;draft:Dra
               placeholder={'填写'+layerNames[layer]}/>
           </label>)}
         <Properties item={item} design={design} editor={editor} disabled={disabled}/>
+        <PaletteEditor design={design} editor={editor} disabled={disabled}/>
         <AssetPicker item={item} source="logo" design={design} editor={editor} disabled={disabled}/>
         <AssetPicker item={item} source="background" design={design} editor={editor} disabled={disabled}/>
         <FitOptions item={item} design={design} editor={editor} disabled={disabled}/>

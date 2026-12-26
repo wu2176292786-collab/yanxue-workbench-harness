@@ -142,6 +142,7 @@ function DeliveryDialog({filter,dirty,close}:{filter:string;dirty:Draft['changes
             </span>
             <span><small>{reason(i) || sampleName(i)}</small>
               {i.materialId==='badge' && <small>胸牌计划印 {i.quantity} 份，本次提供 1 款母版。分人制作另做。</small>}
+              {i.materialId==='certificate' && <small>证书计划印 {i.quantity} 份，本次提供 1 款版面。逐人填写另做。</small>}
               {i.materialId==='handbook' && <small>仅含手册封面，内页另做。</small>}
               <small>{pressLimit(snapshot,i) || (state!=='locked' && '尚无有效终稿，不能制版')}</small>
             </span>

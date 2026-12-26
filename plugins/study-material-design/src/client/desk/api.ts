@@ -67,11 +67,12 @@ async function readDoc(id: string, init: RequestInit) {
   return doc
 }
 
-export async function loadDesk(target?: string, signal?: AbortSignal) {
+// preferred 只是本标签页上次停留的项目，已移除时照常打开当前项目。
+export async function loadDesk(target?: string, signal?: AbortSignal, preferred?: string) {
   const { projects } = await request<{ projects: DeskChoice[] }>('/api/studio/desk/projects', read(signal))
   if (target !== undefined && !projects.some(p => p.projectId === target)) throw new ApiError(404, 'project_not_found', '项目已移除或无权访问')
   if (!projects.length) return { projects, doc: null }
-  const current = target ?? (await request<{ projectId: string | null }>('/api/workspace', read(signal))).projectId
+  const current = target ?? projects.find(p => p.projectId === preferred)?.projectId ?? (await request<{ projectId: string | null }>('/api/workspace', read(signal))).projectId
   const id = projects.find(p => p.projectId === current)?.projectId ?? projects[0]!.projectId
   return { projects, doc: await readDoc(id, read(signal)) }
 }
@@ -80,8 +81,16 @@ const post = (body: unknown, signal?: AbortSignal): RequestInit => ({
   ...read(signal), method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
 })
 
-export function focusDesk(projectId: string, signal?: AbortSignal) {
-  return request<{ ok: boolean }>('/api/workspace-focus', post({ projectId }, signal))
+// 另一个标签页同时切换项目时，本次登记会被取代。重报一次，仍被取代也不影响在设计台继续编辑。
+export async function focusDesk(projectId: string, signal?: AbortSignal) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await request<{ ok: boolean }>('/api/workspace-focus', post({ projectId }, signal))
+      return
+    } catch (err) {
+      if (!(err instanceof ApiError && err.code === 'focus_superseded')) throw err
+    }
+  }
 }
 export function saveDesk(id: string, revision: number, command: string, payload: Record<string, unknown>, signal?: AbortSignal) {
   return readDoc(id, post({ revision, command, payload }, signal))

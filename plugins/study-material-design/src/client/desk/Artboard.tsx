@@ -36,8 +36,8 @@ export function Artboard({item,design,editor,disabled}:{item:DeskItem;design:Des
   return <div className="md-artboard">
     <div className="md-art-tools">
       <button type="button" aria-label={left?'收起左栏':'展开左栏'} title="物料与模板" onClick={()=>setLeft(!left)}><PanelLeft size={16}/></button>
-      <button type="button" disabled={!undo} onClick={undo} title="撤销修改" aria-label="撤销修改"><Undo2 size={16}/></button>
-      <button type="button" disabled={!redo} onClick={redo} title="重做修改" aria-label="重做修改"><Redo2 size={16}/></button>
+      <button type="button" disabled={!undo} onClick={undo} title="撤销修改" aria-label="撤销修改"><Undo2 size={16}/>撤销</button>
+      <button type="button" disabled={!redo} onClick={redo} title="重做修改" aria-label="重做修改"><Redo2 size={16}/>重做</button>
       <button type="button" onClick={()=>setSafe(!safe)} aria-pressed={safe}><Scan size={15}/>安全线</button>
       <Zoom name="画布" zoom={zoom} setZoom={setZoom}/>
       <button type="button" aria-label={right?'收起右栏':'展开右栏'} title="属性" onClick={()=>setRight(!right)}><PanelRight size={16}/></button>

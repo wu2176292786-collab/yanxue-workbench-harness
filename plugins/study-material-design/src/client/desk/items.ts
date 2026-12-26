@@ -17,6 +17,8 @@ export interface Design {
   coast?: 0|1|2;
   /** ADR 0014：动态方向只继承排版几何。为 true 且没有底图时不画模板配套的场景插画。 */
   sceneless?: true;
+  /** 按场景类型组合的插图，随方向配色上色。与 coast、sceneless 互斥，换底图后不绘制。 */
+  illustration?: import('./scenes.ts').Illustration;
   fit?: import('./framing.ts').Fit;
   palette?: [string,string,string];
   subtitle?: string;
@@ -39,6 +41,8 @@ export interface DesignVersion {
   blocked?: boolean;
 }
 export interface DeskItem {
+  /** 新件的胸牌不印制作术语。 */
+  plainBadge?:true;
   fixedFonts?:true;
   id: string;
   number: number;

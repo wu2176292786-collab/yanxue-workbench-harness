@@ -24,7 +24,8 @@ test('缺人数、助手提议及证书保留待核对和另做入口，不替�
   await button('整套设计').click()
   const prep=page.getByRole('region',{name:'准备物料'})
   await prep.getByText(/助手提议.*条幅.*3 份/).waitFor()
-  await prep.getByRole('button',{name:'去原工作台制作证书'}).waitFor()
+  await prep.getByRole('checkbox',{name:'选择研学证书'}).waitFor()
+  assert.equal(await prep.getByLabel('研学证书印量').inputValue(),'')
   assert.equal(await prep.getByLabel('学生胸牌母版印量').inputValue(),'')
   assert.equal(await prep.getByRole('checkbox',{name:'选择欢迎条幅'}).count(),0)
   assert.equal((await read()).sheetRows[0].proposed,true)
@@ -68,7 +69,7 @@ test('五件手选首批，丢失成功响应后刷新核实回执，第二批�
   await button('添加一件').click()
   await page.getByLabel('学生胸牌母版用途').last().selectOption('教师')
   await page.getByLabel('教师胸牌母版印量').fill('8')
-  assert.equal(await button('免费预览 5 件').isDisabled(),true)
+  assert.equal(await button('免费预览 5 件').isDisabled(),false)
   await page.getByLabel('教师胸牌母版留到下批').check()
   await button('免费预览 4 件').click()
   await button('确认保存 4 件').dblclick()
@@ -112,7 +113,7 @@ test('单件直达海报，沿用已确认方向和活动标题，保存后进�
   assert.equal(item.visualVersion,1)
   assert.deepEqual(item.versions.at(-1).design.palette,visual.palette)
   assert.equal(item.versions.at(-1).design.title,'沿着海河读天津')
-  assert.equal(item.versions.at(-1).design.sceneless,true)
+  assert.equal(item.versions.at(-1).design.illustration,'通用')
   await button('返回整套总览').click()
   await button('补做一件').click()
   await button('免费预览 1 件').click()
@@ -183,7 +184,7 @@ test('T04 胸牌活动行合并校名后超限，指明出错行且整批不写�
   assert.deepEqual((await read()).state,before.state)
 })
 
-test('T04 缺少字形时提示调整文字重新预览，不显示可保存试排',async t=>{
+test('T04 缺少字形时提示调整文字重新预览，不显示可保存预览',async t=>{
   const {page,go,f,button,read}=await deskBrowser(t)
   await f.store.patchProject(f.projectId,{school:'阳光🪐小学'})
   await go()

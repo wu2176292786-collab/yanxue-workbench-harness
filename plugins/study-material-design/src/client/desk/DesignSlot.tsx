@@ -5,12 +5,13 @@ import { FactReview } from './FactReview.tsx'
 import { StyleBatch } from './StyleBatch.tsx'
 import type { QuotePreset } from "./quotes.ts"
 import { QuotePanel } from "./QuotePanel.tsx"
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ReviewPanel } from './ReviewPanel.tsx'
 import { DraftNotice } from './DraftNotice.tsx'
 import { Plus } from 'lucide-react'
 import type { DeskDoc } from './api.ts'
 import { useDesk } from './context.tsx'
+import { deskView, rememberView } from './entry.ts'
 import { Preparation } from './Preparation.tsx'
 import { current, dimensions, itemLabel, items, recent, statuses, type DeskItem } from './items.ts'
 import { DesignPreview } from './DesignPreview.tsx'
@@ -31,7 +32,10 @@ export function DesignSlot() {
   const [delivery,setDelivery]=useState(false)
   const [review,setReview]=useState('')
   const summaryRef=useRef<HTMLElement>(null)
-  const [selected, setSelected] = useState('')
+  const [selected, setSelected] = useState(()=>{
+    const view=deskView()
+    return view?.projectId===doc.projectId ? view.itemId ?? '' : ''
+  })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const active = intent === 'recent' ? recent(doc) : all.find(i=>i.id===selected) ?? all[0]
@@ -42,6 +46,14 @@ export function DesignSlot() {
       setIntent('single')
     }
   },[intent,active,setIntent])
+  useLayoutEffect(()=>{
+    if (intent==='delivery') {
+      setDelivery(true)
+      setIntent('overview')
+    }
+  },[intent,setIntent])
+  const activeId=active?.id
+  useEffect(()=>rememberView({projectId:doc.projectId,intent,itemId:activeId}),[doc.projectId,intent,activeId])
   const openQuote = (selection:QuotePreset)=>{setIntent('overview');setPreset(selection)}
   const editor = useDesignEditor(active,draft,openQuote)
   const [zoom,setZoom] = useState(100)

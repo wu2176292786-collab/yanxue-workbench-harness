@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { freshDesk } from './desk-fixture.mjs';
 
-test('同一份简报免费展示三个方向，构图、元素和字体层级可辨', async t => {
+test('同一份活动资料免费展示三个方向，构图、元素和字体层级可辨', async t => {
   const { get } = await freshDesk(t, { project: { name: '海河探索营', location: '天津' } });
   const { directions, revision } = (await get()).json();
   assert.equal(revision, 0);

@@ -70,7 +70,7 @@ function recommendations(fields: Record<Field, Fact>, choices?: Choices) {
     if (choice ? !choice.include : !field) return [];
     const count = fields.headcount;
     const quantity = choice?.quantity ?? (match && count.confirmed ? Number(count.value) || null : null);
-    const basis = choice?.quantity ? '人工指定' : match ? quantity ? '每名学生 1 份，成人另计' : '请核准学生人数' : '请填写份数';
+    const basis = choice?.quantity ? '人工指定' : match ? quantity ? '每名学生 1 份，成人另计' : '请确认学生人数' : '请填写份数';
     return [{
       id, name: materialNames[id], quantity, basis,
       reason: field ? field.label + '含「' + match + '」 · 设计台规格 Q7 建议' : '人工添加 · 请核实用途',
@@ -94,7 +94,7 @@ export function briefView(project: ProjectRecord, plan: PlanningDoc | null | und
     const stale = !!review && basis !== review.basis;
     const chosen = review && !stale ? review.value : sources[0]?.value ?? '';
     if (review) sources.push({
-      source: stale ? '旧简报 · 待复核' : review.confirmed ? '简报 · 负责人核准' : '简报 · 人工修改',
+      source: stale ? '旧活动资料 · 待复核' : review.confirmed ? '活动资料 · 负责人确认' : '活动资料 · 人工修改',
       value: review.value, updatedAt: review.updatedAt, confirmed: !stale && review.confirmed,
     });
     const conflict = stale || new Set(sources.map(s => s.value)).size > 1;
@@ -110,7 +110,7 @@ export function briefView(project: ProjectRecord, plan: PlanningDoc | null | und
 export type Brief = ReturnType<typeof briefView>;
 
 function invalid(): never {
-  throw new HttpError(400, 'invalid_brief', '请检查简报字段和人数');
+  throw new HttpError(400, 'invalid_brief', '请检查活动资料字段和人数');
 }
 
 export const briefCommands: DeskCommands = {
@@ -126,7 +126,7 @@ export const briefCommands: DeskCommands = {
     if (version !== brief.version) throw new HttpError(409, 'brief_changed', '项目资料已变化，请重读核对');
     if (!edits || typeof edits !== 'object' || Array.isArray(edits) || typeof confirm !== 'boolean') invalid();
     if (confirm && access.role !== 'owner' && access.role !== 'admin') {
-      throw new HttpError(403, 'brief_owner_only', '请由项目负责人核准简报');
+      throw new HttpError(403, 'brief_owner_only', '请由项目负责人确认活动资料');
     }
     if (onlyDate!==undefined && (onlyDate!==true || !confirm || Object.keys(edits).join()!=='activityDate' ||
         typeof (edits as Record<string,unknown>).activityDate!=='string' || !(edits as {activityDate:string}).activityDate.trim())) invalid();

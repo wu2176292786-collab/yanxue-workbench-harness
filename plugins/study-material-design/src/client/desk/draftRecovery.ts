@@ -9,6 +9,12 @@ export interface Change {
   failure?:string
 }
 
+// 服务端按白名单重建属性，JSON 字段顺序可能变化。
+export function canonical(design?:Design) {
+  return JSON.stringify(design,(_,v)=>v && typeof v==='object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])) : v)
+}
+
 const memory = new Map<string,Change>()
 const key = (doc:DeskDoc,id:string) => 'desk.draft.v1.'+JSON.stringify([doc.access.actorId,doc.projectId,id])
 
@@ -27,7 +33,9 @@ export function recover(doc:DeskDoc) {
     try {
       const entry:Change = memory.get(id) ?? JSON.parse(localStorage.getItem(id) ?? 'null')
       if (typeof entry?.design?.title !== 'string' || !readable(doc,item,entry)) continue
-      result[item.id] = {version:entry.version,design:entry.design,stored:!memory.has(id)}
+      result[item.id] = {version:entry.version,design:entry.design,stored:!memory.has(id),
+        // 刷新前没来得及同步的输入，基准仍是当前版本时自动续存。有新版本时留给用户核对。
+        due:entry.version===current(item).version ? Date.now()+1300 : undefined}
     } catch { /* 禁止本机存储或数据损坏时，不影响打开已同步版本。 */ }
   }
   return result

@@ -13,7 +13,7 @@ const actions = {
   returned:['退回修改','查看退回意见','editor'],
   proof:['校稿必改','查看校稿','editor'],
   blocking:['阻断意见','处理意见','admin'],
-  brief:['简报待核准','核准资料','admin'],
+  brief:['活动资料待确认','确认资料','admin'],
   review:['待审稿','核对校方确认','admin'],
   submit:['待送审','核对并送审','editor'],
   edit:['尚未保存','继续编辑','editor'],

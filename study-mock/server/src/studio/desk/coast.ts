@@ -15,7 +15,7 @@ export function withCoast(design:Design,theme:Coast):Design {
     if(style)styles[key]={...style,color:key==='activity'?accent:ink}
   }
   // 手动选配色主题就是明确要画面：撤掉动态方向稿的无插画标记。
-  const {sceneless,...rest}=design
+  const {sceneless,illustration,...rest}=design
   return {...rest,coast:theme,template:'ridge',palette:[ink,accent,paper],styles}
 }
 function node(tag:string,attrs:Graphic['attrs']|null,...children:(Graphic|Graphic[]|false)[]):Graphic {

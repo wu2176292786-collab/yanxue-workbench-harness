@@ -5,6 +5,7 @@ import {useDesk} from './context.tsx'
 import {current, designAvailable, type Design, type DeskItem} from './items.ts'
 import type {Layer} from './layout.ts'
 import type {Draft} from './useDraft.ts'
+import {canonical} from './draftRecovery.ts'
 
 export type Conversation = {open:boolean; input:string; turns:{request:string; reply:string; intent?:AssistantIntent}[]}
 const blank:Conversation = {open:false,input:'',turns:[]}
@@ -14,12 +15,6 @@ type Session = {
   layer: Layer; zoom:number; before:Design[]; after:Design[]; last?:Design; version?:number
 }
 const initial:Session = {layer:'title',zoom:100,before:[],after:[]}
-
-// 服务端按白名单重建属性，JSON 字段顺序可能变化。
-function canonical(design?:Design) {
-  return JSON.stringify(design,(_,v)=>v && typeof v==='object' && !Array.isArray(v)
-    ? Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])) : v)
-}
 
 // 每件独立记录会话。项目切换时由 ProjectDesk 重挂载，外部版本替换后不沿用旧撤销栈。
 export function useDesignEditor(item:DeskItem|undefined,draft:Draft,openQuote:(preset:QuotePreset)=>void) {
@@ -33,7 +28,7 @@ export function useDesignEditor(item:DeskItem|undefined,draft:Draft,openQuote:(p
   const design = draft.design
   const version = item && current(item).version
   const matching = session.last===design ||
-    (session.version!==undefined && version===session.version+1 && !draft.dirty &&
+    (session.version!==undefined && (version===session.version || version===session.version+1) && !draft.dirty &&
       canonical(session.last)===canonical(design))
   const {before,after} = matching ? session : initial
   const set = (patch:Partial<Session>) => setSessions(prev=>({...prev,[id]:{...(prev[id]??initial),...patch}}))

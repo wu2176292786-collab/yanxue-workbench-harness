@@ -3,6 +3,7 @@ import { useDesk } from './context.tsx'
 import { findAsset, itemLabel, items, statuses, type AssetRef } from './items.ts'
 import { visuals, type Direction, type VisualVersion } from './visual.ts'
 import { VisualArt } from './VisualArt.tsx'
+import { illustrationOf } from './scenes.ts'
 import { visualCss } from './visualCss.ts'
 
 function Palette({direction:d}:{direction:Direction}) {
@@ -63,8 +64,9 @@ function Compare({last,done}:{last?:VisualVersion; done:()=>void}) {
         aria-pressed={template===d.template} onClick={()=>choose(d.template)}>
         <VisualArt direction={d}/>
         <span className="mv-row"><strong>{'ABC'[i]} · {d.name}</strong><Palette direction={d}/></span>
-        <small>{d.composition} · {d.motif} · {d.hierarchy}</small>
+        <small>{d.composition} · {illustrationOf(d.sceneType)}插图 · {d.hierarchy}</small>
         <span>{d.reason}</span>
+        <small>创意参考 · {d.motif}</small>
       </button>)}
     </div>
     <div className="mv-row">{picker('参考图',reference,setRef)}{picker('标识',logo,setLogo)}
@@ -74,9 +76,9 @@ function Compare({last,done}:{last?:VisualVersion; done:()=>void}) {
       {affected.map(i=>itemLabel(i)+'（'+statuses[i.status]+'）').join('、')}</p>}
     <div className="mv-row">
       {owner ? <button className="mv-primary" type="button" disabled={busy} onClick={()=>void confirm()}>
-        {last?'确认新版本':'确认主视觉'}</button> : <span>请由项目负责人确认</span>}
+        {last?'确认新版本':'确认主视觉'}</button> : <><button type="button" disabled>确认主视觉</button><span>当前账号不是项目负责人，请项目负责人登录后确认。</span></>}
       <button type="button" disabled={busy} onClick={done}>取消</button>
-      <small>依据已保存简报 · 免费比较和确认，不派单、不扣费</small>
+      <small>依据已保存活动资料 · 免费比较和确认，不派单、不扣费</small>
     </div>
     {error && <p role="alert">{error}</p>}
   </>
@@ -118,8 +120,8 @@ export function VisualSlot() {
       {last && <button type="button" aria-expanded={showHistory} onClick={()=>toggle(!showHistory)}>确认历史（{history.length}）</button>}
       <Regenerate/>
     </div>
-    {meta?.stale && <p role="note" className="mv-stale">简报在这组方向生成之后有修改，卡片仍按此前的简报内容，可继续使用或重新生成。</p>}
-    {!meta?.stale && meta?.sparse && <p role="note" className="mv-stale">简报的场景信息还很少，方向偏通用；完善简报后可重新生成。</p>}
+    {meta?.stale && <p role="note" className="mv-stale">活动资料在这组方向生成之后有修改，卡片仍按此前的活动资料内容，可继续使用或重新生成。</p>}
+    {!meta?.stale && meta?.sparse && <p role="note" className="mv-stale">活动资料的场景信息还很少，方向偏通用；完善活动资料后可重新生成。</p>}
     {last && !showHistory && <RecordLine version={last}/>}
     {showHistory && [...history].reverse().map(v=><RecordLine key={v.version} version={v}/>)}
     {open && <Compare key={last?.version ?? 0} last={last} done={()=>setExpanded(false)}/>}
