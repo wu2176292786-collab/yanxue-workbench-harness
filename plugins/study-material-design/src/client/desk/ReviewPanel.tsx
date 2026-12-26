@@ -1,3 +1,4 @@
+import { memberLabel } from './member.ts'
 import { PressNotice, pressLimit } from './PressNotice.tsx'
 import { SampleDownload } from './SampleDownload.tsx'
 import { BannerPress } from './BannerPress.tsx'
@@ -23,7 +24,7 @@ export const reviewFor = (doc:DeskDoc, itemId:string, version:number) =>
   ((doc.state.reviews ?? []) as Review[]).find(r=>r.itemId===itemId && r.version===version)
 
 function by(stamp:Stamp) {
-  return stamp.authorId+' · '+new Date(stamp.createdAt).toLocaleString('zh-CN')
+  return memberLabel(stamp)+' · '+new Date(stamp.createdAt).toLocaleString('zh-CN')
 }
 
 function differences(before:Design, after:Design) {
@@ -110,8 +111,7 @@ function ReviewBody({item, dirty, onCopy, locate}:{item:DeskItem; locate(layer:L
     try {
       const next = await run(command,{itemId:item.id,version,...payload})
       form?.reset()
-      if (command==='reopenFinal') select(version+1)
-      if (command==='restoreCopy') onCopy(items(next).at(-1)!)
+      if (command==='reopenFinal' || command==='restoreCopy') onCopy(items(next).at(-1)!)
     } catch (err) {
       setError(err instanceof Error ? err.message : '操作失败，请重试')
     } finally {
@@ -139,7 +139,8 @@ function ReviewBody({item, dirty, onCopy, locate}:{item:DeskItem; locate(layer:L
         {other && !other.blocked && !v.blocked && <p>第 {other.version} 版与第 {version} 版 · {differences(other.design,v.design)}</p>}
         {latest && !item.removedAt && (!dirty && !busy && !pressLimit(doc,item) &&
           doc.access.role==='owner' && doc.access.canWrite && doc.effectiveFinalIds?.includes(item.id)
-          ? <BannerPress item={item}/> : <PressNotice doc={doc} {...item}/>)}
+          ? <BannerPress item={item}/> : <div className="md-final"><b>缺少制作条件</b>
+            <PressNotice doc={doc} {...item}/></div>)}
       </section>
       <section key={version} className="md-comments">
         {latest && !v.blocked && !item.removedAt && <ProofChecks item={item} locate={locate}
