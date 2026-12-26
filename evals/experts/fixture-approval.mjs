@@ -4,7 +4,7 @@ import { loadImageCapabilities } from '../../study-mock/server/src/templates/ima
 import { buildStudioPrompt } from '../../study-mock/server/src/studio/service.ts'
 import { approveRun, dispatchInput, generationKey, withGenerationKey } from '../../study-mock/server/src/studio/sheet.ts'
 
-export function fixtureApproval(row) {
+export function fixtureApproval(row, {background = true} = {}) {
   const model = 'offline'
   const ratios = ['3:4']
   const { materialId, values, style, extra, size, rev } = row.specs.studio
@@ -14,7 +14,7 @@ export function fixtureApproval(row) {
   const { aspectRatio, exactRatio, visualSpecRevision, prompt } = built
   const at = Date.now()
   const [approval] = approveRun([row], {
-    rows: [{ rowId: row.id, expectedRevision: rev }], model, ratios, useHero: false, background: true, unitPrice: 0,
+    rows: [{ rowId: row.id, expectedRevision: rev }], model, ratios, useHero: false, background, unitPrice: 0,
   }, 'user', randomUUID(), at)
   const key = generationKey({ materialId, prompt, aspectRatio, exactRatio, model,
     visualSpecRevision, heroAssetId: null, unitPrice: 0 })

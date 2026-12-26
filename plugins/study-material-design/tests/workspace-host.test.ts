@@ -364,3 +364,14 @@ test('物料专家的项目回执只列文案所需事实和清单行，普通�
   assert.deepEqual(ordinary, full)
   assert.equal(tool.output.render(args, ordinary)[0].text, '湿地调查：banner×2')
 })
+
+test('课程草稿分别报告空修改、数组、空 upsert、非课程段、day 类型和非法章节', t => {
+  const {authorize} = setup(t,a,()=>error(500))
+  const update = (patch:object) => authorize('session-a','study_planning_update','write',{projectId:a,expectedRevision:4,...patch})
+  assert.match(update({}), /没有修改/)
+  assert.match(update({itinerary:[]}), /对象/)
+  assert.match(update({itinerary:{upsert:[]}}), /upsert/)
+  assert.match(update({itinerary:{upsert:[{kind:'meal'}]}}), /course/)
+  assert.match(update({itinerary:{upsert:[{day:"1"}]}}), /day/)
+  assert.match(update({proposalSections:[{key:'m01',content:'a'}]}), /m05/)
+})

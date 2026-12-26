@@ -195,6 +195,7 @@ test('页数上限在真实工具入口执行，超页和页数未知时清理�
   let pageCount: number | undefined = 3
   t.mock.method(OfficeRuntime.prototype, 'convertToPdf', async () => ({ok:true, relativePath:'简报.pdf', absolutePath:'简报.pdf', pageCount}))
   t.mock.method(OfficeRuntime.prototype, 'inspectPdfFonts', async () => ({ok:true, usable:true}))
+  await assert.rejects(execute({document:{document}}), /多嵌套了一层/)
   await assert.rejects(execute({document,maxPages:1.5}), /must be an integer/)
   for (const maxPages of [-1, 0]) await assert.rejects(execute({document,maxPages}), /正整数/)
   assert.equal(create.mock.callCount(), 0)

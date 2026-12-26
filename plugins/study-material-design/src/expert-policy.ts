@@ -33,12 +33,17 @@ export function materialSummary({ project, materials }: ProjectDetail, sheet?: S
   const view = {
     project: pick(project, ['projectId', 'name', 'school', 'theme', 'activityDate', 'location', 'audience', 'headcount']),
     materials: materials.map(row => {
-      const result = pick(row, ['id', 'materialId', 'quantity', 'status'])
+      const result: Record<string,unknown> = pick(row, ['id', 'materialId', 'quantity', 'status'])
       if (!sheet) return result
       const item = items.get(row.id)
       if (!item || item.projectMaterialId !== row.materialId || item.quantity !== row.quantity ||
           (item.assetId ?? null) !== (row.assetId ?? null)) throw new Error('物料与任务单不一致，请重新核对。')
       items.delete(row.id) // 每个任务单行只能与一条项目物料配对。
+      if (item.run) {
+        if (typeof item.run.claimed !== 'boolean' || typeof item.run.valid !== 'boolean')
+          throw new Error('任务单缺少可核对的批准状态。')
+        result.approval = {valid:item.run.valid, claimed:item.run.claimed}
+      }
       const bg = item.run?.background
       if (!bg || !item.run) return result
       if (!backgroundStates.includes(bg.state) ||
@@ -118,9 +123,7 @@ export function authorizeTool({ name, kind, args }: ToolRequest, projectId: stri
     const prefix = `/study/api/projects/${projectId}/planning/handbooks/${audience}/files/v${args.handbookVersion}-r${args.inputRevision}-`
     if (typeof args.url !== 'string' || !args.url.startsWith(prefix)) return '请登记本项目对应版本和受众的手册文件。'
   }
-  if (name === 'study_planning_update' && !courseDraft(args)) {
-    return '课程研发只可增改课程行程、目标、亮点、内容、评价和任务单。'
-  }
+  if (name === 'study_planning_update') return courseDraft(args)
   return true
 }
 
@@ -136,17 +139,30 @@ const lessonFields = ['itemId', 'day', 'startAt', 'endAt', 'kind', 'title', 'loc
 const teachingSections = new Set(['m05', 'm07', 'm08', 'm11', 'm12'])
 
 function courseDraft({ itinerary, proposalSections, requestUnlock, courseReason }: Record<string, unknown>) {
-  if (courseReason !== undefined && (typeof courseReason !== 'string' || courseReason.length > 500 || requestUnlock !== undefined)) return false
-  if (requestUnlock !== undefined) return typeof requestUnlock === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(requestUnlock) &&
-    itinerary === undefined && proposalSections === undefined
-  if (itinerary === undefined && proposalSections === undefined) return false
+  if (courseReason !== undefined && (typeof courseReason !== 'string' || courseReason.length > 500 || requestUnlock !== undefined))
+    return 'courseReason 只接受 500 字以内的说明，不能与解锁请求一起提交。'
+  if (requestUnlock !== undefined) return (typeof requestUnlock === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(requestUnlock) &&
+    itinerary === undefined && proposalSections === undefined) || '解锁请求须单独提交有效编号，由用户确认。'
+  if (itinerary === undefined && proposalSections === undefined) return '没有修改内容，请填写 itinerary.upsert 或已开放的 proposalSections。'
   if (itinerary !== undefined) {
-    if (!record(itinerary) || Object.keys(itinerary).some(key => key !== 'upsert') ||
-        !Array.isArray(itinerary.upsert) || !itinerary.upsert.every(item =>
-          record(item) && (item.kind === undefined || item.kind === 'course') &&
-          Object.keys(item).every(key => lessonFields.includes(key)))) return false
+    if (!record(itinerary)) return 'itinerary 必须是对象，例如 {"upsert":[{"kind":"course","day":1,"title":"观察"}]}。'
+    if (Object.keys(itinerary).some(key => key !== 'upsert')) return '课程行程只允许 upsert，不能删除或修改其他字段。'
+    if (!Array.isArray(itinerary.upsert) || !itinerary.upsert.length) return 'itinerary.upsert 必须是非空数组。'
+    for (const [index,item] of itinerary.upsert.entries()) {
+      const path = 'itinerary.upsert[' + index + ']'
+      if (!record(item) || !Object.keys(item).some(k=>k!=='itemId')) return path + ' 缺少课程字段。'
+      if (item.kind !== undefined && item.kind !== 'course') return path + ' 只允许 course，不得混入交通或用餐。'
+      for (const [key,value] of Object.entries(item)) {
+        if (!lessonFields.includes(key)) return path + ' 包含无权修改的课程字段。'
+        if (key === 'day') {
+          if (!validVersion(value,1)) return path + '.day 必须为正整数。'
+        } else if (typeof value !== 'string') return path + '.' + key + ' 必须为文本。'
+      }
+    }
   }
-  return proposalSections === undefined || (Array.isArray(proposalSections) && proposalSections.every(section =>
-    record(section) && typeof section.key === 'string' && teachingSections.has(section.key) &&
-    typeof section.content === 'string' && !!section.content.trim()))
+  if (proposalSections !== undefined && (!Array.isArray(proposalSections) || !proposalSections.length ||
+      !proposalSections.every(section => record(section) && typeof section.key === 'string' && teachingSections.has(section.key) &&
+        typeof section.content === 'string' && !!section.content.trim())))
+    return '课程规划确认后仅允许 m05、m07、m08、m11、m12，各章节须含非空 content。'
+  return true
 }

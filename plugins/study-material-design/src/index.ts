@@ -108,10 +108,10 @@ const MATERIAL_ROW_SCHEMA = {
 
 const IMAGE_ROUTING_CONTEXT = [
   '【研学工作台 · 生图路由】',
-  '项目物料的付费生图走用户批准的批次：用户在图像工作台勾选行并点「交给助手生成」后，你逐行调用 study_generate_approved_image 执行。和项目无关的创意生图（示意图、灵感图）可以直接调用 generate_image / edit_image；但项目物料不要直接调生图工具——直接生成拿不到服务端权威提示词、不关联清单行，事后无法验收归档，也无法防止重复扣费。',
+  '项目物料的付费生图走用户批准的批次：用户在图像工作台勾选行并点「交给助手生成」后，须由用户针对每行单独发送「确认生成 项目编号 行编号」才可调用 study_generate_approved_image。和项目无关的创意生图（示意图、灵感图）可以直接调用 generate_image / edit_image；但项目物料不要直接调生图工具——直接生成拿不到服务端权威提示词、不关联清单行，事后无法验收归档，也无法防止重复扣费。',
   '后端生图接口 /api/generate、/api/upscale、/api/edits 以及旧工具 study_generate_designs / study_task_status / study_request_review 均已废弃，不要调用。',
   '物料只有一张表：study_list_materials 列出全部物料，并标明每种图像工作台做不做得了。做得了的，用 study_studio_prompt 拼提示词——它和用户在图像工作台里点生成是同一套规格，并会带上项目资料和项目视觉规范。做不了的，如实告诉用户现在做不了，不要拿别的物料顶替，也不要自己编提示词硬做。',
-  '一个项目要做一批物料时，用物料清单：study_sheet_get 读清单，study_sheet_add 提议要做的物料（你加的是「待确认」，必须由用户在图像工作台的物料清单里确认，你不能替用户确认），study_sheet_update 补内容，study_sheet_prompt 只读预览提示词。批准后逐行调用 study_generate_approved_image，每行一次。清单和用户在图像工作台里看到的是同一份。用户亲手填的内容你改不了，要改先问用户。',
+  '一个项目要做一批物料时，用物料清单：study_sheet_get 读清单，study_sheet_add 提议要做的物料（你加的是「待确认」，必须由用户在图像工作台的物料清单里确认，你不能替用户确认），study_sheet_update 补内容，study_sheet_prompt 只读预览提示词。批准后按用户本轮确认的单行调用 study_generate_approved_image，一行一次。清单和用户在图像工作台里看到的是同一份。用户亲手填的内容你改不了，要改先问用户。',
   '用户点名要用模板中心的某个模板，或要做上面没有的物料时，可以用模板中心展开提示词包供人工核对。模板展开的只是提示词草案：要生成项目物料时，先把物料放入清单并请用户批准批次，由 study_generate_approved_image 按服务端权威参数执行。',
   '项目事实用 study_list_projects / study_get_project 查询；确认方案后用 study_create_project 把事实和物料清单记入项目。',
   '中文校名、日期等硬信息由图像模型直接渲染时可能出错：生成后提醒用户逐字校对；印刷前按物料实际比例裁切，并保留出血。',
@@ -287,7 +287,7 @@ export function apply(ctx: Context, config: Config): void {
     },
     output: {
       schema: { type: 'object', additionalProperties: true },
-      render: (_args, value: any) => [{ type: 'text', text: `${value.ok ? '已按用户批准的派单提交生成。' : '没有提交生成。'}${value.savedTo ? `\n文件：${value.savedTo}` : ''}\n接下来用 study_register_asset 保存用户选定的稿件（projectId + materialRowId ${value.rowId}），并提醒用户到素材中心验收。不要重复生成这一行。` }],
+      render: (_args, value: any) => [{ type: 'text', text: `${value.ok ? '已按用户批准的派单提交生成。' : '没有提交生成。'}${value.savedTo ? `\n文件：${value.savedTo}` : ''}\n请用户核对该行结果并在工作台处理入库和验收。不要重复生成这一行。` }],
     },
     async execute(args, exec) {
       const projectId = String(args.projectId)
@@ -442,7 +442,8 @@ export function apply(ctx: Context, config: Config): void {
       const role = exec.agent ? ctx.bail('study-experts/active-role', { agent: exec.agent }) : undefined
       if (role !== undefined && role !== 'material-designer') throw new Error('当前专家无权查看物料清单。')
       const detail = await api.project(args.projectId, exec.signal)
-      if (process.env.YX_EXPERT_PROFILE === 'study-experts') {
+      if (process.env.YX_EXPERT_PROFILE === 'study-experts' ||
+          (process.env.YX_EXPERT_PROFILE === 'study-production' && role === 'material-designer')) {
         if (detail.project.projectId !== args.projectId) throw new Error('返回的项目不一致。')
         return materialProject(detail, await api.sheet(args.projectId, exec.signal))
       }

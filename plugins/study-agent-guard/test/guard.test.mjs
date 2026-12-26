@@ -153,3 +153,20 @@ test('document argument failures add corrective context only to the same-step re
   assert.match(appended[0][1].content[0].text, /参数被截断或不是合法 JSON，这次调用没有执行。.*精简.*重新提交一次完整的工具调用.*不要拆成多次调用，每次调用都会生成一份独立文件/)
   assert.deepEqual(appended[0][2], {surfaceOp:'append'})
 })
+
+test('物料同一步串行重复只执行一次，跨步最多读取两次，新用户任务重置',async()=>{
+  const f=fixture()
+  f.ctx.on('study-experts/active-role',()=> 'material-designer')
+  const read=()=>f.call('study_get_project',{projectId:'p_a'})
+  ok(await read());denied(await read());await f.step()
+  ok(await read());await f.step();denied(await read())
+  await f.step(true);ok(await read())
+  assert.equal(f.executions.length,3)
+})
+test('同轮重排不允许丢弃或放宽页数上限',async()=>{
+  const f=fixture()
+  f.ctx.on('study-experts/active-role',()=> 'cost-estimator')
+  const make=(maxPages)=>f.call('study_generate_document',maxPages===undefined ? {} : {maxPages})
+  ok(await make(4));await f.step();denied(await make());denied(await make(8))
+  ok(await make(3));await f.step(true);ok(await make())
+})

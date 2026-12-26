@@ -1,3 +1,4 @@
+import { expertTool, type ModelTool } from './tool-view.ts'
 import { pilotKind, pilotTask, promptDigest, type PilotBinding } from './pilot.ts'
 import { z } from 'zod'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -7,8 +8,8 @@ import { createCatalog } from './catalog.ts'
 
 export { createCatalog }
 
-interface Message { content?: readonly { type: string; text?: string }[]; id: string; role: string; source: { kind: string; rpcId?: string; studyExpertProjectId?: string | null } }
-interface Request { signal: AbortSignal; sessionId: string; messages: readonly Message[]; tools?: readonly {name: string}[] }
+interface Message { content?: readonly { type: string; text?: string }[]; id: string; role: string; source: { kind: string; sections?: {name:string; text:string}[]; rpcId?: string; studyExpertProjectId?: string | null } }
+interface Request { signal: AbortSignal; sessionId: string; messages: readonly Message[]; tools?: readonly ModelTool[] }
 interface Session { id: string; deriveMessages(): readonly Message[] }
 interface Agent { session: Session }
 interface Step { agent: Agent; signal: AbortSignal; messages: readonly Message[] }
@@ -19,7 +20,7 @@ interface Authorization { sessionId: string; name: string; args: unknown; kind: 
 // The controller decides whether retry is allowed. Only a failed turn is resumable.
 const binding = z.object({
   id: z.string(), source: z.object({ kind: z.literal('user'), rpcId: z.string().optional() }),
-  projectId: z.string().nullish(), digest: z.string().optional(),
+  projectId: z.string().nullish(), digest: z.string().optional(), imageRow: z.string().optional(),
 })
 const stateSchema = z.object({ current: binding.nullable(), failed: binding.nullable(), firstId: z.string().optional(), hasExpert: z.boolean() })
 type BindingState = z.infer<typeof stateSchema>
@@ -38,13 +39,16 @@ const taskProjection = {
     }
     if (event.type !== 'user/message' || event.surfaceOp !== 'append') return state
     const {id, source} = event.data
-    if (source.kind === 'retry') return { ...state, current: state.failed, failed: null }
+    if (source.kind === 'retry') return { ...state, current: state.failed && {...state.failed, imageRow: undefined}, failed: null }
     if (source.kind !== 'user') return state
     const content = event.data.content
     const digest = content?.length === 1 && content[0]?.type === 'text' && content[0].text
       ? promptDigest(content[0].text) : undefined
+    // Only an entire, single-block user command can authorize one project row.
+    const command = digest && content?.[0]?.text?.trim().match(/^确认生成 (p_[A-Za-z0-9]+) (pm_[A-Za-z0-9]+)$/)
+    const imageRow = command && command[1] === source.studyExpertProjectId ? command[2] : undefined
     return { firstId:state.firstId ?? id, hasExpert: state.hasExpert || !!source.rpcId?.startsWith('study-expert/'), current: {
-      id, digest, source: {kind: 'user', rpcId: source.rpcId}, projectId: source.studyExpertProjectId ?? null,
+      id, digest, imageRow, source: {kind: 'user', rpcId: source.rpcId}, projectId: source.studyExpertProjectId ?? null,
     }, failed: null }
   },
 }
@@ -59,7 +63,7 @@ interface Host {
     register(projection: typeof taskProjection): PromiseLike<{ stateOf(session: Session): BindingState }>
   }
   events: {dispatch(type: 'bail', args: string[]): unknown[]}
-  tools: {guard(check: (exec: {agent?: Agent; name: string; arguments: unknown}) => string | undefined): void}
+  tools: {guard(check: (exec: {agent?: Agent; name: string; arguments: unknown}) => {reason:string; info:{name:string; code:string}} | undefined): void}
   bail(name: 'study-experts/bound-project', input: {sessionId: string}): string | undefined
   bail(name: 'study-experts/attachment-access', input: { sessionId: string; projectId: string; signal: AbortSignal }): Promise<boolean> | undefined
   bail(name: 'study-experts/authorize-tool', input: Authorization): unknown
@@ -111,6 +115,15 @@ function projectHistory(messages: readonly Message[], current: BindingState['cur
         .map(({text}) => ({type:'text', text}))
       return content?.length ? [{...message, content}] : []
     }
+    if (active && source.kind === 'runtime-context' && source.sections) {
+      if (!visible) return []
+      const sections = source.sections.filter(s => !['study:image-routing','study:archive-discipline'].includes(s.name) &&
+        !s.name.startsWith('dsh-image-gen:'))
+      if (!sections.length) return []
+      const text = '<system-reminder>\n' + sections.map(s => s.text).join('\n\n') + '\n</system-reminder>'
+      return [{...message,source:{...source,sections},content:[{type:'text',text}]}]
+    }
+    if (active && ['skill-catalog','repeat-tool-reminder'].includes(source.kind)) return []
     if (source.kind === 'compact-checkpoint') visible = false
     return visible ? [message] : []
   })
@@ -207,7 +220,7 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
   ctx.on('study-experts/active-role', ({agent}) => currentTask(agent.session)?.pack.card.id)
   function denied(agent: Agent, task: NonNullable<ReturnType<typeof currentTask>>, name: string, args: unknown) {
     const kind = toolKinds.find(k => task.pack.manifest.tools[k].includes(name))
-    if (!kind) return '当前专家未声明此工具，不能执行。'
+    if (!kind) return '当前专家未声明此工具，不能执行。仅使用本轮工具，缺少信息请直接说明，禁止猜测工具名。'
     const sessionId = agent.session.id
     const unavailable = '专家工具授权不可用，请先咨询。'
     try {
@@ -245,10 +258,20 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
   }
   ctx.tools.guard(({agent, name, arguments:args}) => {
     const blocked = pilotDenial(agent, name, args)
-    if (blocked) return blocked
+    const reject = (reason:string) => ({reason,info:{name:'StudyExpertPolicy',code:'STUDY_EXPERT_DENIED'}})
+    if (blocked) return reject(blocked)
+    if (name === 'study_generate_approved_image') {
+      if (!agent) return reject('生成缺少用户任务。')
+      const current = tasks.stateOf(agent.session).current
+      if (!current?.imageRow || !current.projectId || !args || typeof args !== 'object' ||
+          !('rowId' in args) || args.rowId !== current.imageRow || !('projectId' in args) ||
+          args.projectId !== current.projectId || projectHasChanged(agent.session.id, current.projectId))
+        return reject('本轮未授权生成该行。批准清单后，请用户单独发送「确认生成 项目编号 行编号」。')
+    }
     if (!agent) return
     const task = currentTask(agent.session)
-    if (task) return denied(agent, task, name, args)
+    const reason = task && denied(agent, task, name, args)
+    if (reason) return reject(reason)
   })
   // 恢复只重发已授权的请求。工具执行期间仍需核对原消息、岗位工具和工作台项目。
   ctx.on('study-experts/draft-task', ({agent, name, args}) => {
@@ -304,17 +327,23 @@ export async function apply(ctx: Host, config?: {directory?: string; pilot?: Pil
     }
     const {card, instructions, manifest} = pack
     const allowed = new Set(Object.values(manifest.tools).flat())
+    if (!message.imageRow) allowed.delete('study_generate_approved_image')
     const installed = ctx.events.dispatch('bail', ['study-experts/authorize-tool']).length > 0
     const project = moved ? projectChanged : message.projectId
       ? projectHint(message.projectId)
       : '当前未关联项目，可先咨询。如需保存，请用户在工作台关联项目后重新发送。'
-    const tools = installed && !moved ? requestTools.filter(tool => allowed.has(tool.name)) : []
+    const tools = installed && !moved ? requestTools.filter(tool => allowed.has(tool.name)).map(expertTool) : []
     offered.set(session, new Set(tools.map(tool => tool.name)))
     return {
       messages:history, tools,
       source: { kind: 'study-expert', expert: card.id, version: card.version, messageId: message.id },
       content: [{ type: 'text', text: '本次任务的专业角色为' + card.name + '。\n' + instructions + '\n' +
-        project + '\n仅提供建议或草稿，遵守原有权限、审批与费用确认要求。' }],
+        project + '\n本轮可用工具仅有 ' + (tools.map(t => t.name).join('、') || '无') +
+        '。不得猜测工具或编号，不加载技能。空结果直接说明缺项，禁止重复探测。' +
+        (card.id === 'material-designer' ? '只读核对一次。不提供账单，无法核实扣款。空清单不能推断派单、失败或费用。生成须清单已批准且用户单独发送「确认生成 项目编号 行编号」。' : '') +
+        (card.id === 'course-designer' ? '先读取阶段。课程规划待确认时只写 itinerary.upsert 课程行程，首次填全地点、资源与风险。受保护变更交用户确认，不拆批。保存行程后请用户确认课程规划，确认后才能写 m05、m07、m08、m11、m12。' : '') +
+        (card.id === 'handbook-designer' ? '先读阶段和版本。前置阶段未确认时只在对话交付待写入草稿，未获成功回执不得称已写入。' : '') +
+        '\n仅提供建议或草稿，遵守原有权限、审批与费用确认要求。' }],
     }
   })
 }
