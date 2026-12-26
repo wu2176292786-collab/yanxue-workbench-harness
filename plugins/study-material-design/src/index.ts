@@ -108,10 +108,10 @@ const MATERIAL_ROW_SCHEMA = {
 
 const IMAGE_ROUTING_CONTEXT = [
   '【研学工作台 · 生图路由】',
-  '项目物料的付费生图走用户批准的批次：用户在图像工作台勾选行并点「交给助手生成」后，须由用户针对每行单独发送「确认生成 项目编号 行编号」才可调用 study_generate_approved_image。和项目无关的创意生图（示意图、灵感图）可以直接调用 generate_image / edit_image；但项目物料不要直接调生图工具——直接生成拿不到服务端权威提示词、不关联清单行，事后无法验收归档，也无法防止重复扣费。',
+  '项目物料的付费生图走用户批准的批次：用户在图像工作台勾选行并点「交给助手生成」后，批次里每一行都已经授权，用户在当前对话里明确说开始（例如「我在清单里勾了……开始吧」），即可调用 study_generate_approved_image。启用了研学专家的工作台另有更严格的逐行确认：须由用户单独发送「确认生成 项目编号 行编号」，那时的拒绝信息会写明。和项目无关的创意生图（示意图、灵感图）可以直接调用 generate_image / edit_image；但项目物料不要直接调生图工具——直接生成拿不到服务端权威提示词、不关联清单行，事后无法验收归档，也无法防止重复扣费。',
   '后端生图接口 /api/generate、/api/upscale、/api/edits 以及旧工具 study_generate_designs / study_task_status / study_request_review 均已废弃，不要调用。',
   '物料只有一张表：study_list_materials 列出全部物料，并标明每种图像工作台做不做得了。做得了的，用 study_studio_prompt 拼提示词——它和用户在图像工作台里点生成是同一套规格，并会带上项目资料和项目视觉规范。做不了的，如实告诉用户现在做不了，不要拿别的物料顶替，也不要自己编提示词硬做。',
-  '一个项目要做一批物料时，用物料清单：study_sheet_get 读清单，study_sheet_add 提议要做的物料（你加的是「待确认」，必须由用户在图像工作台的物料清单里确认，你不能替用户确认），study_sheet_update 补内容，study_sheet_prompt 只读预览提示词。批准后按用户本轮确认的单行调用 study_generate_approved_image，一行一次。清单和用户在图像工作台里看到的是同一份。用户亲手填的内容你改不了，要改先问用户。',
+  '一个项目要做一批物料时，用物料清单：study_sheet_get 读清单，study_sheet_add 提议要做的物料（你加的是「待确认」，必须由用户在图像工作台的物料清单里确认，你不能替用户确认），study_sheet_update 补内容，study_sheet_prompt 只读预览提示词（仅限已确认的行）。用户批准批次并说开始后，对批次里的行逐行调用 study_generate_approved_image，一行一次，批次之外的行一行都不碰。清单和用户在图像工作台里看到的是同一份。用户亲手填的内容你改不了，要改先问用户。',
   '用户点名要用模板中心的某个模板，或要做上面没有的物料时，可以用模板中心展开提示词包供人工核对。模板展开的只是提示词草案：要生成项目物料时，先把物料放入清单并请用户批准批次，由 study_generate_approved_image 按服务端权威参数执行。',
   '项目事实用 study_list_projects / study_get_project 查询；确认方案后用 study_create_project 把事实和物料清单记入项目。',
   '中文校名、日期等硬信息由图像模型直接渲染时可能出错：生成后提醒用户逐字校对；印刷前按物料实际比例裁切，并保留出血。',

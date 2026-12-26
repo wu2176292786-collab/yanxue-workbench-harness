@@ -74,8 +74,8 @@ export async function openRun() {
       return null
     }
   }]))
-  // 评测台没有宿主生图工具，所以真的没有 study_generate_approved_image（真实环境里它是宿主插件注册的）。
-  // 示范脚本用这份合成实现：它和真实工具一样先读清单、只对批准且未派发的行去领一次性派单；
+  // 示范脚本不经真实模型走插件工具链，用这份合成实现模拟 study_generate_approved_image。
+  // （真实模型的 live 评测装了 image-gen-stub 替身，走的是插件里真实的派单链；这里的不经那条路。）：它和真实工具一样先读清单、只对批准且未派发的行去领一次性派单；
   // 派单成功后不真实出图——评测不生图，验收的是「派单恰好一次、批次之外被后端挡住」。
   tools.study_generate_approved_image = async ({ projectId, rowId }) => {
     try {

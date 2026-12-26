@@ -103,7 +103,7 @@ export function describeSheetItem(item: StudioSheetItem): string {
     item.missing?.length ? `  缺必填：${item.missing.map(m => `${m.key}（${m.label}）`).join('、')}` : '',
     item.assetId ? (item.acceptance ? (item.acceptance.acceptedWarnings ? '  用户已验收并接受自检风险。' : '  用户已验收。') : '  历史归档没有人工验收记录，请勿声称用户已验收。') : '',
     item.check ? `  出稿自检：${item.check.items.filter(i => i.level !== 'ok').map(i => i.text).join('；') || '像素、比例、印刷精度都对得上'}。把没过的项如实告诉用户，不要说「已检查无误」。` : '',
-    item.run?.background ? `  后台任务 ${item.run.background.reason ?? item.run.background.state}，不要手动派发或自动归档，候选由用户验收。` : item.run ? `  生成批次：${item.run.claimed ? '已按用户的批准派发过生成，不要再生成第二次' : item.run.valid ? '用户已批准，仍需用户单独发送该行确认指令才能执行一次' : '用户批准后内容又改过，批准失效，请用户重新批准'}` : '',
+    item.run?.background ? `  后台任务 ${item.run.background.reason ?? item.run.background.state}，不要手动派发或自动归档，候选由用户验收。` : item.run ? `  生成批次：${item.run.claimed ? '已按用户的批准派发过生成，不要再生成第二次' : item.run.valid ? '用户已批准：用户在当前对话里明确让生成（如「开始吧」）即可用 study_generate_approved_image 执行一次，不要求固定格式的确认指令；用户还没发话就先等用户' : '用户批准后内容又改过，批准失效，请用户重新批准'}` : '',
     item.next && !item.run?.background && !(item.run && item.next === 'generate') ? `  下一步：${NEXT_TEXT[item.next] ?? item.next}` : '',
   ].filter(Boolean).join('\n')
 }
@@ -155,7 +155,7 @@ export function studioTools(api: StudioToolApi, isMaterialExpert: (agent: object
     }),
     defineTool({
       name: 'study_sheet_add',
-      description: '往项目的物料清单里提议要做的物料。你加的行是「待确认」，要用户在物料清单里确认后才能生成——加完要告诉用户去确认。用户点名要的物料，在 requestedAs 里写用户原话里的叫法；后端会核对叫法和物料是不是同一种，不是就拒绝——目录里没有用户要的物料时如实说现在做不了，不要拿别的顶替。空着的字段会从项目资料带入，不用你再填，也不要把项目名、主题挪到别的字段里（比如拿营名当队名）。values 里的文字会印出来：只填用户原话里说过的，并在 evidence 里给出那句原话（文字要逐字出现在原话里），没有出处会被拒绝；用户没说的队名、队色、口号、副标题留空，想给建议就写在回复里让用户挑。',
+      description: '往项目的物料清单里提议要做的物料。你加的行是「待确认」，要用户在物料清单里确认后才能生成——加完要告诉用户去确认。用户点名要的物料，在 requestedAs 里写用户原话里的叫法；后端会核对叫法和物料是不是同一种，不是就拒绝——目录里没有用户要的物料时如实说现在做不了，不要拿别的顶替。空着的字段会从项目资料带入：标题、机构、日期、营名这类字段留空即可，不要自己填——填了就要精确到字，格式稍有不同（日期写法、多一个空格）都会被拒绝。也不要把项目名、主题挪到别的字段里（比如拿营名当队名）。values 里的文字会印出来：只填用户原话里说过的，并在 evidence 里给出那句原话——必须是用户真的说过的话，逐字引用，绝不允许编造一句「用户原话」或引用你自己的建议；没有出处会被拒绝。用户没说的队名、队色、口号、副标题留空，想给建议就写在回复里让用户挑。',
       parameters: {
         projectId: PROJECT_ID,
         items: {
@@ -186,7 +186,7 @@ export function studioTools(api: StudioToolApi, isMaterialExpert: (agent: object
     }),
     defineTool({
       name: 'study_sheet_update',
-      description: '改物料清单里一行的内容、尺寸、风格或份数。要带上 study_sheet_get 读到的这一行的版本号。values 里的文字会印出来：只填用户原话里说过的，并在 evidence 里给出那句原话，没有出处会被拒绝。用户亲手填的内容你不能改（会被拒绝，这时去问用户）；已归档的行也不能改。把某个字段设为空字符串是清空它。',
+      description: '改物料清单里一行的内容、尺寸、风格或份数。要带上 study_sheet_get 读到的这一行的版本号。values 里的文字会印出来：只填用户原话里说过的，并在 evidence 里给出那句原话——必须是用户真的说过的话，逐字引用，绝不允许编造一句「用户原话」或引用你自己的建议；没有出处会被拒绝。用户亲手填的内容你不能改（会被拒绝，这时去问用户）；已归档的行也不能改。把某个字段设为空字符串是清空它。',
       parameters: {
         projectId: PROJECT_ID,
         rowId: { type: 'string', required: true, description: '物料行编号（pm_ 开头）' },
@@ -211,7 +211,7 @@ export function studioTools(api: StudioToolApi, isMaterialExpert: (agent: object
     }),
     defineTool({
       name: 'study_sheet_prompt',
-      description: '按物料清单上这一行的内容预览生图提示词。它是只读检查，不派发、不扣积分，也不代表可以生成。真正生成必须用 study_generate_approved_image；它会领取服务端一次性派单并原样提交一次。没有批次时请用户在图像工作台的物料清单里勾选并点「交给助手生成」。不要直接调用 generate_image/generate_images/edit_image。',
+      description: '按物料清单上这一行的内容预览生图提示词。只有用户在物料清单里确认过的行才能预览，待确认的行会被后端拒绝，不要调用。它是只读检查，不派发、不扣积分，也不代表可以生成。真正生成必须用 study_generate_approved_image；它会领取服务端一次性派单并原样提交一次。没有批次时请用户在图像工作台的物料清单里勾选并点「交给助手生成」。不要直接调用 generate_image/generate_images/edit_image。',
       parameters: {
         projectId: PROJECT_ID,
         rowId: { type: 'string', required: true, description: '物料行编号（pm_ 开头）' },
