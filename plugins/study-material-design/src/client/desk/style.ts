@@ -18,7 +18,13 @@ export const deskCss = `
 .md-paths>button small{width:100%;color:var(--md-muted);font-weight:400}
 .md-paths>button:disabled{opacity:.6;cursor:default}
 .md-paths>button[aria-pressed=true],.md-paths>button:enabled:hover,.md-head>button:hover{color:var(--md-accent);border-color:var(--md-accent)}
-.md-home[data-intro=false]:not([data-view=brief]){padding:0;display:flex;flex-direction:column;flex:1;min-height:0}
+.md-home[data-intro=true]{width:min(100%,740px);box-sizing:border-box;margin:clamp(28px,12vh,120px) auto 0}
+.md-home[data-intro=true]>.md-paths{margin-top:26px}
+.md-home[data-intro=true]>.md-paths>button{padding:22px;gap:10px;border-radius:12px}
+.md-home[data-intro=true]>.md-paths>button:first-child{background:#245bea;border-color:#245bea;color:white}
+.md-home[data-intro=true]>.md-paths>button:first-child:hover{background:#1748ca}
+.md-home[data-intro=true]>.md-paths>button:first-child :is(small,svg){color:white}
+.md-home[data-intro=false]:not([data-view=brief],[data-view=add]){padding:0;display:flex;flex-direction:column;flex:1;min-height:0}
 .md-home[data-intro=false]>.md-paths{display:flex;flex-wrap:wrap;justify-content:center;gap:4px;padding:4px;margin:0;background:var(--md-ground);border-radius:10px}
 .md-home[data-intro=false]>.md-paths button{padding:6px 10px;border:none;font-size:13px;background:transparent;color:var(--md-muted)}
 .md-home[data-intro=false]>.md-paths button[aria-pressed=true]{background:var(--md-paper);color:var(--md-accent);box-shadow:0 1px 5px #1c418529}
@@ -34,6 +40,6 @@ export const deskCss = `
 .md-head button,.md-head select{font-size:12px;padding:7px}
 .md-home[data-intro=false]>.md-paths button{padding:8px 5px;font-size:12px}
 .md-home[data-intro=false]>.md-paths svg{display:none}
-.md-home[data-intro=false]:not([data-view=brief]){flex:none}
+.md-home[data-intro=false]:not([data-view=brief],[data-view=add]){flex:none}
 }
 `

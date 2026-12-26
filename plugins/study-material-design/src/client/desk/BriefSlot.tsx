@@ -1,3 +1,5 @@
+import {suggestionText} from './brief.ts'
+import {Preparation} from './Preparation.tsx'
 import { useState } from 'react'
 import { useDesk } from './context.tsx'
 import { type Brief, reference } from './brief.ts'
@@ -9,11 +11,11 @@ const date = (ms: number) => new Date(ms).toLocaleString('zh-CN', { hour12: fals
 function Sources({brief}: {brief: Brief}) {
   return <details className="md-brief-book">
     <summary>业务手册与适用范围</summary>
-    <p>业务手册 v0.7.0 · 快照 da90cf3。以下定义仅供参考。分组、结营建议来自设计台规格 Q7，份数按学生每人一份估算。无出处的建议须人工核实。</p>
-    {reference.map(([id, label, scope, status, source]) => <article key={id}>
+    <p>以下定义仅供参考。分组、结营按活动安排建议物料，份数按学生每人一份估算。无出处的建议须人工核实。</p>
+    {reference.map(([id, label, scope, status]) => <article key={id}>
       <b>{label} · {status}</b>
       {status !== '已实现' && <span> · 尚未强制执行</span>}
-      <div>{scope}</div><small>{id} · {source}</small>
+      <div>{scope}</div>
     </article>)}
     <p>企业配置 · {brief.team
       ? brief.team.name + ' · 品牌色' + (brief.team.brandColor || '未设置') + ' · 团队资料 ' + date(brief.team.updatedAt)
@@ -22,7 +24,7 @@ function Sources({brief}: {brief: Brief}) {
 }
 
 export function BriefSlot() {
-  const { doc, run, intent, openStudio, reload, proposalRowId } = useDesk()
+  const { doc, run, intent, reload } = useDesk()
   const [draft, setDraft] = useState<Draft>()
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
@@ -30,7 +32,6 @@ export function BriefSlot() {
   const brief = doc.brief
   if (intent !== 'brief') return null
   if (!brief) return <p role="alert">未能读取设计简报，请刷新项目。</p>
-  const proposal = doc.sheetRows?.find(row => row.id === proposalRowId && row.proposed)
   const write = doc.access.canWrite
   const canConfirm = ['owner','admin'].includes(doc.access.role)
   const stale = draft && (draft.revision !== doc.revision || draft.version !== brief.version)
@@ -60,15 +61,13 @@ export function BriefSlot() {
   }, confirm ? '简报已核准' : '简报已暂存')
   const changeItem = (id: string, include: boolean, quantity?: number) =>
     save('setBriefItem', { id, include, quantity }, include ? '已添加建议' : '已移除建议')
-  return <div className="md-brief">
+  return <>
+    <Preparation disabled={busy || !!draft}/>
+    <div className="md-brief">
     <style>{briefCss}</style>
     <section>
-      {proposalRowId && (proposal ? <p role="status">
-        助手提议 · {brief.materialNames[proposal.materialId] ?? proposal.materialId} · {proposal.quantity} 份
-        <small>原物料清单 {proposal.id} · 仅定位，未确认或派单</small>
-      </p> : <p role="alert">原提议已处理或移除</p>)}
       <h3>核实设计简报</h3>
-      <p>修改仅用于本次设计。核准前请比对下方来源，空白项仍待确认。</p>
+      <p>修改仅影响设计简报与后续试排，不会改写项目、策划文档或已有稿件。核准前请比对下方来源，空白项仍待确认。</p>
       <div className="md-brief-grid">
         {Object.entries(brief.fields).map(([key,f]) => {
           const pending = draft?.edits[key] !== undefined
@@ -99,7 +98,7 @@ export function BriefSlot() {
       {status && <p role="status">{status}</p>}
     </section>
     <section>
-      <h3>建议清单</h3>
+      <h3>简报建议</h3>
       <p>供核对用途和印量。增删建议不会生成设计稿或修改原清单。</p>
       {draft && <p>先保存简报，再更新建议。</p>}
       {!brief.items.length && <p>活动会分组或举行结营仪式吗？请补充使用场景。</p>}
@@ -109,9 +108,8 @@ export function BriefSlot() {
           {write && <button type="button" aria-label={'移除'+item.name} disabled={busy || !!draft}
             onClick={() => changeItem(item.id,false)}>移除</button>}
         </div>
-        <div>{item.reason}</div>
+        <div>{suggestionText(item.reason)}</div>
         <small>{item.basis}</small>
-        {item.id === 'certificate' && <button type="button" disabled={busy || !!draft} onClick={openStudio}>去原工作台制作证书</button>}
       </article>)}
       {!!available.length && write && <form className="md-brief-actions" key={available.map(a => a[0]).join('-')}
         onSubmit={e => {
@@ -126,4 +124,5 @@ export function BriefSlot() {
       <Sources brief={brief}/>
     </section>
   </div>
+  </>
 }

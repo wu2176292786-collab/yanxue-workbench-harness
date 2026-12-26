@@ -1,9 +1,11 @@
+import { memberLabel } from './member.ts'
+import { PressNotice, pressLimit } from './PressNotice.tsx'
 import { SampleDownload } from './SampleDownload.tsx'
 import { BannerPress } from './BannerPress.tsx'
 import { FinalPanel } from './FinalPanel.tsx'
 import { ProofChecks } from './ProofChecks.tsx'
 import type { Layer } from './layout.ts'
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { DeskDoc } from './api.ts'
 import { useDesk } from './context.tsx'
 import { current, itemLabel, items, type Design, type DesignVersion, type DeskItem } from './items.ts'
@@ -22,7 +24,7 @@ export const reviewFor = (doc:DeskDoc, itemId:string, version:number) =>
   ((doc.state.reviews ?? []) as Review[]).find(r=>r.itemId===itemId && r.version===version)
 
 function by(stamp:Stamp) {
-  return stamp.authorId+' · '+new Date(stamp.createdAt).toLocaleString('zh-CN')
+  return memberLabel(stamp)+' · '+new Date(stamp.createdAt).toLocaleString('zh-CN')
 }
 
 function differences(before:Design, after:Design) {
@@ -44,6 +46,8 @@ function Proof({item, v}: {item:DeskItem; v:DesignVersion}) {
 }
 
 interface Props {
+  id:string
+  setId(id:string):void
   selectLayer(layer:Layer):void
   active?:DeskItem
   dirty:boolean
@@ -51,17 +55,18 @@ interface Props {
   choose(item:DeskItem):void
 }
 
-export function ReviewPanel({selectLayer,active,dirty,frozen,choose}:Props) {
+export function ReviewPanel({id,setId,selectLayer,active,dirty,frozen,choose}:Props) {
   const {doc,setIntent} = useDesk()
   const dialog = useRef<HTMLDialogElement>(null)
-  const [id, setId] = useState('')
+  useLayoutEffect(()=>{
+    if (id && !dialog.current?.open) dialog.current?.showModal()
+  },[id])
   const all = (doc.state.items ?? []) as DeskItem[]
   const removed = all.filter(i=>i.removedAt && current(i).version)
   const item = all.find(i=>i.id===id)
   const open = (i:DeskItem) => {
     if (i===active) choose(i)
     setId(i.id)
-    dialog.current?.showModal()
   }
   return <>
     {active && <button type="button" disabled={frozen || !current(active).version}
@@ -103,14 +108,15 @@ function ReviewBody({item, dirty, onCopy, locate}:{item:DeskItem; locate(layer:L
     ['owner','admin'].includes(doc.access.role)
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
+  const alert=useRef<HTMLParagraphElement>(null)
+  useLayoutEffect(()=>{if (error) alert.current?.focus()},[error])
   const act = async (command:string, payload:Record<string,unknown>={}, form?:HTMLFormElement) => {
     setBusy(true)
     setError('')
     try {
       const next = await run(command,{itemId:item.id,version,...payload})
       form?.reset()
-      if (command==='reopenFinal') select(version+1)
-      if (command==='restoreCopy') onCopy(items(next).at(-1)!)
+      if (command==='reopenFinal' || command==='restoreCopy') onCopy(items(next).at(-1)!)
     } catch (err) {
       setError(err instanceof Error ? err.message : '操作失败，请重试')
     } finally {
@@ -128,7 +134,7 @@ function ReviewBody({item, dirty, onCopy, locate}:{item:DeskItem; locate(layer:L
         <button type="button" className="md-primary" disabled={busy || dirty} onClick={()=>void act('submitReview')}>提交{label}审稿</button>}
       {dirty && !item.removedAt && <small>这里只显示已保存版本，操作前请先保存修改。</small>}
     </div>
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert" tabIndex={0} ref={alert}>{error}</p>}
     <div className="md-compare">
       <section>
         <div className="md-proofs">
@@ -136,8 +142,10 @@ function ReviewBody({item, dirty, onCopy, locate}:{item:DeskItem; locate(layer:L
           <Proof item={item} v={v}/>
         </div>
         {other && !other.blocked && !v.blocked && <p>第 {other.version} 版与第 {version} 版 · {differences(other.design,v.design)}</p>}
-        {latest && !dirty && !busy && item.materialId==='banner' && item.sizeIndex===7 &&
-          doc.access.role==='owner' && doc.effectiveFinalIds?.includes(item.id) && <BannerPress item={item}/>}
+        {latest && !item.removedAt && (!dirty && !busy && !pressLimit(doc,item) &&
+          doc.access.role==='owner' && doc.access.canWrite && doc.effectiveFinalIds?.includes(item.id)
+          ? <BannerPress item={item}/> : <div className="md-final"><b>缺少制作条件</b>
+            <PressNotice doc={doc} {...item}/></div>)}
       </section>
       <section key={version} className="md-comments">
         {latest && !v.blocked && !item.removedAt && <ProofChecks item={item} locate={locate}

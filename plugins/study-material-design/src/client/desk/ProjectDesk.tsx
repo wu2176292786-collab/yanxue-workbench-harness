@@ -1,3 +1,4 @@
+import {resumePreparation} from './usePreparation.ts'
 import { VisualSlot } from './VisualSlot.tsx'
 import { useState } from 'react'
 import { Layers, Image, History, LayoutGrid } from 'lucide-react'
@@ -9,28 +10,32 @@ import { items } from './items.ts'
 export function ProjectDesk(props: Omit<DeskContextValue, 'intent' | 'setIntent'>) {
   const { doc } = props
   const fields = doc.brief?.fields
-  const [intent, setIntent] = useState<DeskIntent>(props.proposalRowId ? 'brief' : 'overview')
-  const intro = !items(doc).length && intent==='overview'
+  const [intent, setIntent] = useState<DeskIntent>(props.proposalRowId ? 'brief' : resumePreparation(doc) ?? 'overview')
+  const empty = !items(doc).length
+  const intro = empty && intent==='overview'
+  const summary = <>
+    <h2>{fields?.name.value || doc.project.name}</h2>
+    <p>{[fields?.school.value ?? doc.project.school, fields?.activityDate.value ?? doc.project.activityDate,
+      fields?.location.value ?? doc.project.location, fields?.headcount.value && fields.headcount.value+' 人'].filter(Boolean).join(' · ')}</p>
+  </>
   return <DeskContext.Provider value={{...props, intent, setIntent}}>
     <div className="md-home" data-intro={intro} data-view={intent}>
+      {intro && summary}
       <div className="md-paths" role="navigation" aria-label="设计视图">
         {!intro && <button type="button" aria-pressed={intent==='overview'} onClick={()=>setIntent('overview')}>
           <LayoutGrid size={16}/>{intent==='overview'?'整套总览':'返回整套总览'}
         </button>}
         <button type="button" aria-pressed={intent === 'brief'} onClick={() => setIntent('brief')}>
-          <Layers size={16}/>整套设计{intro && <small>核对简报，再准备物料清单</small>}
+          <Layers size={16}/>整套设计{intro && <small>核对清单，免费预览整套样稿</small>}
         </button>
-        <button type="button" aria-pressed={intent === 'single'} onClick={() => setIntent('single')}>
+        <button type="button" aria-pressed={intent === 'single' || intent==='add'} onClick={() => setIntent(items(doc).length?'single':'add')}>
           <Image size={16}/>单件设计{intro && <small>从一张海报开始</small>}
         </button>
-        <button type="button" disabled={!hasRecent(doc)} onClick={() => setIntent('recent')}>
-          <History size={16}/>继续设计{intro && <small>{hasRecent(doc) ? '查看最近设计' : '保存第一份草稿后即可续作'}</small>}
-        </button>
+        {!empty && <button type="button" disabled={!hasRecent(doc)} onClick={() => setIntent('recent')}>
+          <History size={16}/>继续设计
+        </button>}
       </div>
-      {(intro || intent==='brief') && <>
-        <h2>{fields?.name.value || doc.project.name}</h2>
-        <p>{[fields?.school.value ?? doc.project.school, fields?.activityDate.value ?? doc.project.activityDate, fields?.location.value ?? doc.project.location].filter(Boolean).join(' · ')}</p>
-      </>}
+      {intent==='brief' && summary}
       <BriefSlot />
       {intent==='brief' && <VisualSlot />}
       <DesignSlot />

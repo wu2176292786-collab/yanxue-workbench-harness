@@ -25,6 +25,8 @@ export async function deskEnabled(signal?: AbortSignal) {
 type DeskProject = Pick<Project, 'projectId' | 'name' | 'school' | 'theme' | 'activityDate' | 'location' | 'audience' | 'headcount' | 'courses' | 'brandColor' | 'updatedAt'>
 export type DeskChoice = DeskProject & { deskUpdatedAt: number | null }
 export interface DeskDoc {
+  glyphs?:import('./artwork.ts').Glyphs
+  pressCapability?: {state:'closed'|'offline'|'available';bannerSizeIndex:number}
   effectiveFinalIds?: string[]
   factChanges?: Record<string,import('./FactReview.tsx').FactChange[]>
   generation?: import("./quotes.ts").Generation
@@ -36,15 +38,31 @@ export interface DeskDoc {
   projectId: string
   project: DeskProject
   access: { actorId: string; role: string; canWrite: boolean }
-  sheetRows?: Array<{ id: string; materialId: string; quantity: number; proposed?: boolean }>
+  sheetRows?: Array<{ id: string; materialId: string; quantity: number; proposed?: boolean
+    sizeIndex?:number; rev?:number; customSize?:{w:number;h:number;unit:string} }>
   assets: Array<{ id: string; filename: string; width: number; height: number; version: string; ownerId: string; url: string }>
   revision: number
+  previewSet?: { items:import('./items.ts').DeskItem[]; previewId:string }
   updatedAt: number | null
   state: Record<string, unknown>
 }
 
+const preparationPrefix='desk.preparation.v1.'
+export const preparationKey=(doc:DeskDoc,single:boolean)=>preparationPrefix+JSON.stringify([doc.access.actorId,doc.projectId,single])
+
+// 加载前尚不知道操作者，只判断项目是否需要只读恢复。读取清单内容时再按服务端返回的账号核验。
+function recovering(projectId:string) {
+  if (typeof window==='undefined') return false
+  try {
+    return Object.keys(sessionStorage).some(key=>key.startsWith(preparationPrefix) &&
+      JSON.parse(key.slice(preparationPrefix.length))[1]===projectId &&
+      JSON.parse(sessionStorage.getItem(key) ?? 'null')?.pending)
+  } catch { return true }
+}
+
 async function readDoc(id: string, init: RequestInit) {
-  const doc = await request<DeskDoc>(`/api/projects/${encodeURIComponent(id)}/studio/desk`, init)
+  const query = !init.method && recovering(id) ? '?recovery=1' : ''
+  const doc = await request<DeskDoc>(`/api/projects/${encodeURIComponent(id)}/studio/desk${query}`, init)
   if (doc.projectId !== id || doc.project.projectId !== id) throw Error('项目资料不一致')
   return doc
 }
