@@ -343,6 +343,14 @@ function staleOf(inputVersion: string | null, brief: Brief): boolean {
   return inputVersion !== inputVersionOf(brief);
 }
 
+// 起稿只读已有方向，缓存缺失也不触发模型、重试或落库。
+export function readDirections(store: CacheStore, projectId: string, brief: Brief): ResolvedDirections {
+  const row = store.readDirections(projectId);
+  const cached = row && parseRow(row);
+  const pack = cached || dropPayload(annotate(brief, {sceneType:null,directions:fallbackDirections(brief),sparse:sparseBrief(brief)}));
+  return {...pack, stale:staleOf(pack.inputVersion,brief)};
+}
+
 /**
  * 按简报版本解析方向卡：有缓存直接读（简报变了只标记 stale、不自动刷新）；
  * 没有缓存或兜底卡老化到期时走生成，结果落缓存。缓存表在版本链之外，读写不碰修订号。

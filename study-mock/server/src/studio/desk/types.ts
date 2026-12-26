@@ -31,7 +31,9 @@ export interface DeskContext {
   assets: DeskAsset[];
   measured?: import('./framing.ts').Frame;
   verifiedQuoteId?: string;
-  sheetRows: Pick<MaterialRow, 'id' | 'materialId' | 'quantity'>[];
+  sheetRows: (Pick<MaterialRow, 'id' | 'materialId' | 'quantity'> & {
+    proposed?:boolean; rev?:number; sizeIndex?:number; customSize?:import('../materials.ts').MaterialSize;
+  })[];
   now: number;
   asset(id: unknown, version: unknown): DeskAsset;
 }

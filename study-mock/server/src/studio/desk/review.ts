@@ -1,3 +1,4 @@
+import { unresolvedFacts } from './factBindings.ts';
 import { randomUUID } from 'node:crypto';
 import { HttpError } from '../../errors.ts';
 import { assertAssets, copyVersion, assertEditable, current, getItem, items } from './items.ts';
@@ -47,6 +48,8 @@ export const reviewCommands: DeskCommands = {
     assertEditable(item);
     const v = current(item);
     assertAssets(ctx, v.design);
+    if (item.quantityPending || unresolvedFacts(ctx.brief,item).length)
+      throw new HttpError(409,'facts_unconfirmed','请先核准简报中的待核对资料和印量');
     if (!v.version || reviewFor(ctx.state, item.id, v.version)) {
       throw new HttpError(409, 'review_needs_version', '请先保存新版本再送审');
     }
