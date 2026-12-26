@@ -392,7 +392,8 @@ export function recordReview(current: PlanningDoc, body: Record<string, unknown>
   doc.revision = current.revision + 1;
   doc.updatedAt = now;
   doc.updatedBy = actor;
-  appendEvent(doc, 'review', actor, `记录了教学质量审查意见（${issues.length} 条）`, now);
+  const category = issues.some(i => /安全|风险|应急|safety/i.test(i.dimension)) ? '安全' : '教学质量';
+  appendEvent(doc, 'review', actor, `记录了${category}审查意见（${issues.length} 条）`, now);
   return doc;
 }
 

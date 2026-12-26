@@ -245,3 +245,26 @@ test('backend transport wording is not mistaken for an invalid argument', async 
   assert.equal(result.additionalContexts[0].source.summary, 'guard:network')
   assert.match(result.additionalContexts[0].content[0].text, /先核对上次结果是否生效/)
 })
+
+test('EXP12 后端校验与缺少费用行均不能建议原样重试',async()=>{
+  for (const message of ['研学数据后端拒绝了本次操作（400），请在策划工作台核对。','请先核对费用行和单位','missing_required_argument: projectId','invalid_suggestion','route_unverified']){
+    const f=fixture()
+    f.fail(message)
+    const r=await f.call('study_planning_suggest')
+    assert.equal(r.additionalContexts[0].source.summary,'guard:invalid_input')
+    assert.doesNotMatch(r.additionalContexts[0].content[0].text,/瞬时故障/)
+  }
+})
+
+test('EXP12 更换字段或穿插读取不能无限探测被拒建议，下一轮恢复', async()=>{
+  const f=fixture()
+  for (let n=0;n<3;n++) {
+    f.fail('invalid_suggestion')
+    await f.call('study_planning_suggest',{field:String(n)})
+    f.fail(undefined)
+    ok(await f.call('study_planning_get',{n}))
+  }
+  denied(await f.call('study_planning_suggest',{field:'next'}))
+  await f.step(true)
+  ok(await f.call('study_planning_suggest',{field:'new'}))
+})

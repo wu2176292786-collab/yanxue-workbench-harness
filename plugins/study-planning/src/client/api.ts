@@ -26,6 +26,7 @@ export interface RequirementField {
 }
 
 export interface TransferView {
+  byVehicle?: boolean
   fromId: string
   toId: string
   origin: string
@@ -197,6 +198,7 @@ export interface TransportRoute {
   queriedBy: Actor
   note: string | null
   /** 查询之后「出发地与目的地」又改过：可能已不对应本次行程（提示，不作废）。 */
+  unverified?: boolean
   outdated: boolean
 }
 
@@ -321,6 +323,7 @@ export interface CourseDraft {
 }
 type CourseValue = string | number | null
 export interface CourseSuggestion {
+  requiresSelection?: boolean
   shares?: { userId: string }[]
   reviewRevision: number
   taskId: string

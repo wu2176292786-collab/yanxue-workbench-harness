@@ -87,7 +87,7 @@ export function createProjectNavigation(nav: Navigation) {
       // 一条历史会话可能同时提过多个项目，当前明确选择优先于历史回填。
       pinned = id
       const draft = project && !sessionId
-        ? `继续研学项目「${project.name}」（${project.projectId}）：请先用 study_get_project 读取项目事实和物料清单，再告诉我目前进度和下一步建议。`
+        ? `继续研学项目「${project.name}」（${project.projectId}）：请先用当前岗位可用的只读工具核对项目事实，再告诉我目前进度和下一步建议。`
         : undefined
       nav.openSession(id, draft, source === 'planning')
     } finally {

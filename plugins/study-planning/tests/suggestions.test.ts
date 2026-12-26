@@ -28,7 +28,7 @@ test('助手只提交建议，元准确转分，无数量时不猜，不能附�
   await suggest(args)
   assert.deepEqual(calls[0],{expectedRevision:10,idempotencyKey:calls[1].idempotencyKey,suggestions:[{...req,value:120},{...quote,unitPriceMinor:1230}]})
   for (const bad of [{...req,excerpt:''},{...req,value:''},{...req,value:'约120'},{...quote,unitPrice:'1.234'},quote]) {
-    await assert.rejects(async()=>suggest([bad]))
+    await assert.rejects(async()=>suggest([bad]), /invalid_suggestion/)
   }
   assert.equal(calls.length,2)
 })
@@ -93,4 +93,19 @@ test('宿主保留教师餐费明确收费、唯一企业服务和改价意向�
   assert.equal(calls[0].suggestions[2].requestOnly,true)
   assert.equal(calls[0].suggestions[2].unitPriceMinor,1230)
   assert.equal(calls[0].suggestions[2].validUntil,'2099-01-03')
+})
+
+test('EXP12 章节建议只发送正文和来源，不能混在费用列表',async()=>{
+  const {visibleSuggestions}=await import('../src/client/suggestions.ts')
+  const proposal={...row,kind:'proposal',key:'m05'} as const
+  assert.deepEqual(visibleSuggestions([proposal],'quote'),[])
+  const tools=new Map<string,any>()
+  let received:any
+  apply({tools:{register:(t:any)=>tools.set(t.name,t)},skills:{register:()=>()=>{}},on(){},effect:(f:()=>void)=>f()} as any,
+    {studyApiBase:'http://backend.test',fetchImpl:async(_,init)=>{
+      received=JSON.parse(String(init?.body));return Response.json({revision:2})
+    }})
+  const draft={kind:'proposal',key:'m05',content:'古桥观察',...evidence}
+  await tools.get('study_planning_suggest').execute({projectId:'p_abc',expectedRevision:1,suggestions:[draft]}, {})
+  assert.deepEqual(received.suggestions,[draft])
 })

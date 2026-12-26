@@ -90,7 +90,7 @@ export function snapshotText(snap: any, lead = '', options: { includeProposal?: 
 
   const routes = Array.isArray(snap.transport) ? snap.transport : null
   if (routes !== null) lines.push(`【路线车程】${routes.length} 条${routes.length ? '（真实地图查询结果，不是估算；大巴时间按小客车 ×1.2 估，不含上下车集合和大巴限行，最终以车队和踩点为准）' : snap.mapConfigured ? '（还没有查过。排行程、核交通成本前用 study_planning_query_route 查真实车程，不要凭印象估）' : '（地图服务未配置，查不了；车程写「待核实」并如实告诉用户）'}`)
-  for (const r of routes ?? []) lines.push(`- ${r.label ? `「${r.label}」` : ''}${r.stops.map((s: any) => s.name).join(' → ')}：${km(r.totalDistanceMeters)}${r.mode === 'driving' ? `，大巴约 ${clockText(r.totalBusMinutes ?? 0)}` : `，步行约 ${clockText(Math.ceil(r.totalDurationSeconds / 60))}`}${r.tollsYuan != null ? `，过路费约 ${r.tollsYuan} 元` : ''}${r.outdated ? '，⚠️ 查询后出发地/目的地已变更，可能不再是这趟行程' : ''}［${r.routeId}］`)
+  for (const r of routes ?? []) lines.push(r.unverified ? '地点不符，原路线不可用于核价和排期，请核实后重新查询。' : `- ${r.label ? `「${r.label}」` : ''}${r.stops.map((s: any) => s.name).join(' → ')}：${km(r.totalDistanceMeters)}${r.mode === 'driving' ? `，大巴约 ${clockText(r.totalBusMinutes ?? 0)}` : `，步行约 ${clockText(Math.ceil(r.totalDurationSeconds / 60))}`}${r.tollsYuan != null ? `，过路费约 ${r.tollsYuan} 元` : ''}${r.outdated ? '，⚠️ 查询后出发地/目的地已变更，可能不再是这趟行程' : ''}［${r.routeId}］`)
 
   lines.push(`【资源】${snap.resources.length} 个`)
   for (const r of snap.resources) lines.push(`- ${r.name}（${r.category}，${AVAILABILITY[r.availability] ?? r.availability}）${r.provider ? ` 供应方：${r.provider}` : ''}［${r.resourceId}］`)

@@ -6,7 +6,7 @@ import type { StudioCtx } from '../Studio.tsx'
 const fields: FormField[] = [
   { key: 'minutes', label: '所需分钟', type: 'decimal', required: true },
   { key: 'validUntil', label: '有效至', type: 'date', required: true },
-  { key: 'basis', label: '核实依据', type: 'text', required: true, wide: true, hint: '填写车队确认或踩点记录编号，请勿填写联系方式。' },
+  { key: 'basis', label: '核实依据', type: 'text', required: true, wide: true, hint: '填写实走时间、现场核实或车队确认记录，请勿填写联系方式。' },
   { key: 'status', label: '核实状态', type: 'select', options: [{ value: 'estimate', label: '仅为估算' }, { value: 'verified', label: '已人工核实' }] },
 ]
 
@@ -21,7 +21,7 @@ export function TransferCard({ leg, ctx, disabled }: { leg: TransferView; ctx: S
     {evidence && <p>{evidence.minutes} 分钟 · {evidence.basis} · 有效至 {evidence.validUntil}</p>}
     {reason && <p>{reason}，请核实后再正式交付。</p>}
     {basis === null
-      ? <button type="button" className="sp-btn small" disabled={disabled} onClick={() => setBasis(ctx.snap.revision)}>核对车程</button>
+      ? <button type="button" className="sp-btn small" disabled={disabled} onClick={() => setBasis(ctx.snap.revision)}>{leg.byVehicle === false ? '核对转场' : '核对车程'}</button>
       : <EditForm title="转场依据" busy={disabled} fields={fields} onCancel={() => setBasis(null)}
         initial={{ minutes: String(evidence?.minutes ?? ''), status: 'estimate',
           validUntil: evidence?.validUntil ?? '', basis: evidence?.basis ?? '' }}

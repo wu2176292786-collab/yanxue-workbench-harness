@@ -83,6 +83,7 @@ export interface PlanParseResult {
 }
 
 export const planApi = {
+  parseStatus: () => request<{ available: boolean }>('/api/plans/parse-status'),
   /** multipart 上传 .docx/.pdf/.txt/.md（≤10MB）。不要手动设置 content-type，浏览器需要自己带 boundary。 */
   parseFile: (file: File) => {
     const form = new FormData();

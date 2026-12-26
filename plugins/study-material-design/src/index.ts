@@ -445,7 +445,11 @@ export function apply(ctx: Context, config: Config): void {
       if (process.env.YX_EXPERT_PROFILE === 'study-experts' ||
           (process.env.YX_EXPERT_PROFILE === 'study-production' && role === 'material-designer')) {
         if (detail.project.projectId !== args.projectId) throw new Error('返回的项目不一致。')
-        return materialProject(detail, await api.sheet(args.projectId, exec.signal))
+        const result = materialProject(detail, await api.sheet(args.projectId, exec.signal))
+        if (process.env.YX_EXPERT_PROFILE !== 'study-production' || role !== 'material-designer') return result
+        const requirements = await api.confirmedCounts(args.projectId, exec.signal)
+        const view = { project: result.project, materials: result.materials, requirements }
+        return { ...view, expertText: JSON.stringify(view) }
       }
       return role === undefined ? detail as any : materialSummary(detail)
     },

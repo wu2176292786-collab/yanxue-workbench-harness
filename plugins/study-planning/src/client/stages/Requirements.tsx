@@ -64,7 +64,13 @@ function ReqField({ ctx, name, spec, field, wide }: { ctx: StudioCtx; name: stri
       value = Number(trimmed)
     }
     setError('')
+    if (name === 'endDate' && ctx.snap.requirements.startDate?.value && trimmed &&
+        trimmed < String(ctx.snap.requirements.startDate.value)) {
+      setError('结束日期不能早于开始日期，当天往返可选同一天。')
+      return
+    }
     if (await ctx.patch({ requirements: { [name]: { value } } })) dirty.current = false
+    else setError('该项未保存。请待上次保存完成并核对最新内容后重试。')
   }
   const change = (text: string) => { dirty.current = true; setDraft(text) }
   const id = `sp-req-${name}`
@@ -73,7 +79,7 @@ function ReqField({ ctx, name, spec, field, wide }: { ctx: StudioCtx; name: stri
   return <div className={`sp-field${wide ? ' wide' : ''}`}>
     <label htmlFor={id}>{spec.label}{spec.core && <em title="核心信息"> *</em>}</label>
     {spec.type === 'enum'
-      ? <select id={id} className="sp-input" value={draft} onChange={e => { change(e.target.value); void commit(e.target.value) }}>
+      ? <select disabled={ctx.busy} id={id} className="sp-input" value={draft} onChange={e => { change(e.target.value); void commit(e.target.value) }}>
           <option value="">未填</option>
           {spec.options!.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
@@ -81,6 +87,9 @@ function ReqField({ ctx, name, spec, field, wide }: { ctx: StudioCtx; name: stri
           value={draft} maxLength={spec.max} placeholder={spec.hint ?? '未填'} aria-invalid={error ? true : undefined}
           onChange={e => change(e.target.value)} onBlur={e => void commit(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />}
+    {name === 'endDate' && !!ctx.snap.requirements.startDate?.value &&
+      <button type="button" className="sp-btn small" disabled={ctx.busy} onMouseDown={e => e.preventDefault()}
+        onClick={() => { const date = String(ctx.snap.requirements.startDate.value); change(date); void commit(date) }}>当天往返</button>}
     {error && <small className="sp-field-error" role="alert">{error}</small>}
     {filled && field && <div className="sp-field-meta">
       <Chip tone={field.source === 'agent' || field.source === 'document' ? 'blue' : 'gray'} title={field.sourceRef ?? undefined}>{SOURCE_LABEL[field.source] ?? field.source}{field.sourceRef ? ` · ${field.sourceRef}` : ''}</Chip>

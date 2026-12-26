@@ -116,7 +116,7 @@ export function expertPlan(snap: any, access: PlanningAccess, includeProposal: b
       ...(access.action === 'course' && snap.courseLocks?.[item.itemId] ? { lockStatus: snap.courseLocks[item.itemId].status } : {}),
     }, ['title', 'location', 'objective', 'activity', 'assessment', 'resourceNeeds', 'risk'])),
     ...(access.action === 'course' ? {
-      courseEditRule: '已有课程仅 fieldSources 为 agent 的 activity/assessment/objective，或来源为 empty 且当前值为 null 的这三项，可直接经版本校验写入草稿；其余字段受保护。新增课程无此限制。',
+      courseEditRule: '已有课程仅 fieldSources 为 agent 的 activity/assessment/objective，或来源为 empty 且当前值为 null 的这三项，可直接经版本校验写入草稿；其余字段受保护。每批最多处理 6 节课程，只处理教学环节。',
     } : {}),
     stages: snap.stages.map((stage: any) => fields(stage, ['key', 'label', 'status', 'confirmedRevision', 'draftOnly'])),
     quality: {
@@ -124,6 +124,14 @@ export function expertPlan(snap: any, access: PlanningAccess, includeProposal: b
       issues: snap.quality.issues.map((issue: any) => fields(issue, ['gate', 'stage', 'severity', 'deliveryOnly'])),
     },
     ...(plan ? { proposal: snap.proposal.map((module: any) => proposalModule(module, includeProposal, protect)) } : {}),
+    ...((resources || cost) && Array.isArray(snap.transport) ? {
+      transport: snap.transport.map((r: any) => {
+        const base = fields(r, ['routeId','mode','outdated','queriedBy','queriedAt'])
+        if (r.unverified || r.outdated) return { ...base, usable: false,
+          warning: r.unverified ? '输入与地图地点不符，禁止计量，请重新核对' : '路线已过期，请重新查询' }
+        return { ...base, ...fields(r, ['totalBusMinutes','totalDurationSeconds','totalDistanceMeters']) }
+      }),
+    } : {}),
     ...(resources ? {
       resources: snap.resources.map((item: any) => protect(fields(item, ['resourceId', 'name', 'category', 'capacity', 'availability']), ['name', 'capacity'])),
     } : {}),
@@ -213,8 +221,16 @@ function courseConfirmation(restricted: unknown, locked = false) {
     : '正式策划未写入。待用户确认的课程建议可能已保存，请用户到工作台的课程规划中核对，未见回执前不判断建议是否保存，不要自行拆批或重试。')
 }
 
-export function expertError(code: unknown, status: number, restricted?: unknown, checks?: unknown) {
+export function expertError(code: unknown, status: number, restricted?: unknown, checks?: unknown, candidate?: unknown) {
   switch (code) {
+    case 'invalid_suggestion': return 'invalid_suggestion 建议未保存。正文用 proposal、key 和 content，核对来源、原文及是否重复，勿改填主题或费用。'
+    case 'route_unverified': {
+      const { position, name, city } = (candidate ?? {}) as Record<string, unknown>
+      const place = (s: unknown) => typeof s === 'string' && /^[\p{L}0-9· （）()-]{1,60}$/u.test(s) && !/\d{6}/.test(s) ? s : ''
+      const detail = typeof position === 'number' && Number.isInteger(position) && position >= 1 && position <= 10
+        ? '第 ' + position + ' 站候选「' + (place(city) + place(name) || '名称待核对') + '」。' : ''
+      return 'route_unverified 地图候选与输入地点不符，未保存。' + detail + '请用户核实完整地点和城市后再查询，不能用于计量。'
+    }
     case 'course_infeasible': return '整批课程未保存。' + courseFeedback(checks).join('') + '请在工作台核对后调整，不要自动拆批。'
     case 'invalid_course_draft': return '课程研发师只能新增课程、修改已有课程和教学内容。'
     case 'course_batch_closed': return '本批课程建议已处理或已到期，请勿重新提交。'

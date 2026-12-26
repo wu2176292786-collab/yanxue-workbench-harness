@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "planning-designer",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "expertType": "agent",
   "order": 10,
   "displayName": "研学方案策划师",

@@ -375,3 +375,23 @@ test('课程工具区分先修缺失、逆序、待核实和教学建议，不�
   assert.match(receipt.text, /已保存.*先修.*待核实.*交付.*教学建议.*目标.*活动/s)
   assert.doesNotMatch(receipt.text, /内部/)
 })
+
+test('EXP12 安全、计调、成本看到历史路线告警且不接收误配里程或地址',async()=>{
+  const run = fixture({...snap, transport:[{routeId:'tr_bad',unverified:true,totalBusMinutes:51,stops:[
+    {input:'青禾古桥研学基地',name:'研学公寓',address:'私人地址'}]}]})
+  for(const role of ['safety-reviewer','resource-coordinator','cost-estimator']){
+    const v=await run(role,'get')
+    assert.match(v.text,/地点不符/)
+    assert.doesNotMatch(v.text,/私人地址|totalBusMinutes/)
+  }
+})
+
+test('EXP12 计调可核对错配站序和候选，隐藏地址、联系方式和内部错误',async()=>{
+  const run = fixture({ error:'route_unverified',message:'内部错误',candidate:{
+    position:2,name:'研学公寓',city:'杭州',address:'私人地址',tel:'13812345678'} },400)
+  await assert.rejects(run('resource-coordinator','query_route',{expectedRevision:6,stops:['学校','基地']}),(e:Error)=>{
+    assert.match(e.message,/第 2 站候选.*研学公寓/)
+    assert.doesNotMatch(e.message,/私人地址|13812345678|内部错误/)
+    return true
+  })
+})

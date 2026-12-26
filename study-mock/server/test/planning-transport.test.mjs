@@ -40,7 +40,7 @@ function stubMap(overrides = {}) {
       state.calls.push(input);
       if (overrides.throw) throw overrides.throw;
       const mode = input.mode;
-      const stops = input.stops.map((name, i) => [PLACE_A, PLACE_B, PLACE_C][i] ?? { name, address: '', location: '117.0,39.0', city: '', district: '' });
+      const stops = input.stops.map((name, i) => (overrides.places ?? [PLACE_A, PLACE_B, PLACE_C])[i] ?? { name, address: '', location: '117.0,39.0', city: '', district: '' });
       const legs = [];
       for (let i = 0; i < stops.length - 1; i += 1) {
         legs.push({ from: stops[i], to: stops[i + 1], distanceMeters: 12000, durationSeconds: 1500, tollsYuan: mode === 'driving' ? 5 : null });
@@ -273,4 +273,59 @@ describe('map-client 本身', () => {
     assert.equal(seen.headers.authorization, 'Bearer tok');
     assert.match(seen.headers['content-type'], /application\/json/);
   });
+});
+
+test('EXP12 地图返回另一所学校及公寓时零落库且不给出可计量路线', async () => {
+  const { client } = stubMap({ places: [{ ...PLACE_A, name: '杭州市之江实验中学', city: '杭州市' },
+    { ...PLACE_B, name: '研学公寓', city: '杭州市' }] });
+  const { send, snap } = await fresh(client);
+  const before = await snap();
+  const response = await send('POST','/transport/query',{stops:['杭州市滨江区青禾实验中学','青禾古桥研学基地'],city:'杭州'});
+  assert.equal(response.statusCode, 400);
+  assert.match(response.body,/route_unverified/);
+  assert.deepEqual(response.json().candidate, { position: 1, name: '杭州市之江实验中学', city: '杭州市' });
+  const after = await snap();
+  assert.equal(after.revision,before.revision);
+  assert.deepEqual(after.transport, before.transport);
+});
+
+test('EXP12 精确坐标允许透传，历史错配保留原值并告警', async () => {
+  const { transportViews } = await import('../src/planning/transport.ts');
+  const places = [PLACE_A, PLACE_B].map(p => ({ ...p, name: p.location, city: '' }));
+  const { send, snap } = await fresh(stubMap({ places }).client);
+  const response = await send('POST', '/transport/query', { stops: places.map(p => p.location), city: '天津' });
+  assert.equal(response.statusCode, 200, response.body);
+  const [route] = (await snap()).transport;
+  assert.ok(!route.unverified);
+  route.stops[0].input = '另一所学校';
+  const doc = { transport: [route], depRevisions: {} };
+  assert.equal(transportViews(doc)[0].unverified, true);
+  assert.ok(!doc.transport[0].unverified);
+});
+
+test('EXP12 同地无转场，场内步行可由用户核实，乘车仍须车程依据', async () => {
+  const { transferChecks, recordTransfer } = await import('../src/planning/transfer-evidence.ts');
+  const from = { kind: 'course', day: 1, itemId: 'a', location: '展厅', startAt: '09:00', endAt: '09:30' };
+  const to = { ...from, itemId: 'b', startAt: '09:35', endAt: '10:00' };
+  const doc = { requirements: {}, itinerary: [from, to] };
+  const checks = () => transferChecks(doc, '2027-04-16');
+  assert.deepEqual(checks(), []);
+  to.location = '庭院';
+  assert.match(checks()[0].message, /场内步行/);
+  doc.itinerary.push({ kind: 'transfer', day: 1, title: '乘车', startAt: '09:30', endAt: '09:35' });
+  assert.match(checks()[0].message, /缺少车程依据/);
+  doc.itinerary.pop();
+  const evidence = { fromId: 'a', toId: 'b', minutes: 5, status: 'verified', basis: '带队人实走', validUntil: '2027-05-01' };
+  assert.throws(() => recordTransfer(doc, evidence, 'agent'), /用户核实/);
+  recordTransfer(doc, evidence, 'user');
+  assert.deepEqual(checks(), []);
+});
+
+test('EXP12 安全审查与教学审查分别记入事件', async () => {
+  const { recordReview } = await import('../src/planning/service.ts');
+  const doc = { revision: 1, depRevisions: {}, events: [] };
+  for (const [dimension, expected] of [['安全', /安全审查/], ['教学', /教学质量审查/]]) {
+    const next = recordReview(doc, { summary: '注意', issues: [{ dimension, level: 'warning', problem: '复核' }] }, 'agent', 1);
+    assert.match(next.events[0].summary, expected);
+  }
 });

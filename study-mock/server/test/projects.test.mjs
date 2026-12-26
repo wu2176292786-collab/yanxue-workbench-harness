@@ -470,6 +470,8 @@ describe('suggest + parse prompt assembly (serialized — shared fetch stub)', {
 
   test('parse: LLM outage answers 502 parse_upstream', async () => {
     const { app } = freshApp('parsefail');
+    const status = await app.inject({ method: 'GET', url: '/api/plans/parse-status' });
+    assert.deepEqual(status.json(), { available: true });
     const stub = stubFetchOnce(() => new Response('down', { status: 502 }));
     try {
       const resp = await app.inject({ method: 'POST', url: '/api/plans/parse', payload: { text: '任何方案文本' } });

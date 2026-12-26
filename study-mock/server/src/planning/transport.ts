@@ -50,6 +50,15 @@ function clipLabel(value: unknown): string | null {
   return text;
 }
 
+export class UnverifiedRoute extends HttpError {
+  readonly candidate: { position: number; name: string; city: string };
+  constructor(position: number, input: string, name: string, city: string) {
+    super(400, 'route_unverified',
+      `第 ${position} 站「${input}」与地图候选「${name}」（${city || '城市未知'}）不符，未保存。请核对城市和完整地点后重新查询。`);
+    this.candidate = { position, name, city };
+  }
+}
+
 /**
  * 查一条路线并存进策划文档。每次调用都是一次真实查询：
  * 同一个停靠点组合查两次就存两条（时间不同、路况不同），不去重、不覆盖。
@@ -77,6 +86,12 @@ export async function queryRoute(
   // 查询结果与输入一一对应核验：web-proxy 按顺序解析停靠点，段数必须是点数减一。
   if (result.stops.length !== stops.length || result.legs.length !== stops.length - 1) {
     throw new HttpError(502, 'map_upstream_error', '地图服务返回的停靠点或路段数量和请求对不上');
+  }
+  const mismatch = result.stops.findIndex((place, index) =>
+    !matchesPlace(stops[index]!, place, city));
+  if (mismatch >= 0) {
+    const place = result.stops[mismatch]!;
+    throw new UnverifiedRoute(mismatch + 1, stops[mismatch]!, place.name, place.city);
   }
   const route: TransportRoute = {
     routeId: newId('tr'),
@@ -125,7 +140,17 @@ export function removeRoute(current: PlanningDoc, routeId: unknown, actor: Actor
   return doc;
 }
 
+function matchesPlace(input: string, place: { name: string; location: string; city?: string }, city?: string | null) {
+  if (!input || !place.name) return false;
+  // 精确坐标由地图代理原样透传，没有城市字段。
+  if (/^-?\d{1,3}(\.\d+)?,-?\d{1,2}(\.\d+)?$/.test(input)) return input === place.location;
+  if (city && city.replace(/市$/, '') !== place.city?.replace(/市$/, '')) return false;
+  const normalize = (v: string) => v.normalize('NFKC').replace(/\s+/g, '');
+  return normalize(input) === normalize(place.name) &&
+    !/虚构|模拟|待定|待确认|占位/.test(normalize(input));
+}
 export interface TransportRouteView extends TransportRoute {
+  unverified?: boolean;
   /** 查询之后「出发地与目的地」又有修改：这条路线很可能不再是这趟行程，界面如实提示，不自动作废。 */
   outdated: boolean;
 }
@@ -133,5 +158,6 @@ export interface TransportRouteView extends TransportRoute {
 /** 快照里的路线视图：叠加「依据是否过期」的派生状态，存储层不动。 */
 export function transportViews(doc: PlanningDoc): TransportRouteView[] {
   const routeRevision = doc.depRevisions.route ?? 0;
-  return (doc.transport ?? []).map((route) => ({ ...route, outdated: routeRevision > route.routeDepRevision }));
+  return (doc.transport ?? []).map((route) => ({ ...route, outdated: routeRevision > route.routeDepRevision,
+    ...(route.stops.some(s => !matchesPlace(s.input, s)) && { unverified: true }) }));
 }
