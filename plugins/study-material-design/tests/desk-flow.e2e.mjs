@@ -167,3 +167,67 @@ async function verifyFiles({page,button},t) {
   assert.doesNotMatch(csv+manifest,/模拟校方|模拟回执|t_[a-z0-9]{16}|积分|成本|base64/)
   assert.doesNotMatch(await delivery.innerText(),/已交付给/)
 }
+
+// The synthetic project owns a 2:1 magenta mark. Compare the same visible
+// landmark in browser screenshots and the downloaded proof, at different scales.
+async function markBounds(bytes) {
+  const {data,info:{width,height}} = await require('sharp')(bytes).removeAlpha().raw().toBuffer({resolveWithObject:true})
+  let left=width, top=height, right=-1, bottom=-1
+  for (let i=0;i<data.length;i+=3) {
+    if (data[i]<240 || data[i+1]>15 || data[i+2]<240) continue
+    const x=i/3%width, y=Math.floor(i/3/width)
+    left=Math.min(left,x)
+    right=Math.max(right,x)
+    top=Math.min(top,y)
+    bottom=Math.max(bottom,y)
+  }
+  assert.ok(right>left && bottom>top,'画面应当显示获准标识')
+  assert.ok(Math.abs((right-left+1)/(bottom-top+1)-2)<0.3,'标识应保持原始宽高比')
+  return [left/width,top/height,right/width,bottom/height]
+}
+
+if (!baseline) test('T04 · 长校名与授权标识从单件试排到重开、审稿 PNG 保留位置和比例',async t=>{
+  const {f,go,page,button} = await deskBrowser(t,{viewport:{width:1440,height:1240}})
+  const school='山海新区实验小学教育集团第一附属实验小学东校区'
+  await f.store.patchProject(f.projectId,{school})
+  const id='a_d504', tenantId=(await f.get()).json().access.actorId, version='2026-04-01T00:00:00Z'
+  const bytes=await require('sharp')({create:{width:160,height:80,channels:3,background:'#ff00ff'}}).png().toBuffer()
+  await f.deps.storage.put('tenants/'+tenantId+'/assets/'+id+'.png',bytes,'image/png')
+  await f.deps.assetStore.create({id,kind:'upload',filename:'模拟校徽.png',contentType:'image/png',
+    size:bytes.length,width:160,height:80,folderId:null,tags:[],ownerUserId:null,tenantId,
+    projectId:f.projectId,workspaceId:null,trashedAt:null,createdAt:version,updatedAt:version})
+  await go()
+  await button('整套设计').click()
+  await page.getByLabel('主视觉标识').selectOption(id)
+  await button('确认主视觉').click()
+  await button('更换主视觉').waitFor()
+  await button('单件设计').click()
+  await button('免费预览 1 件').click()
+  const dialog=page.getByRole('dialog')
+  const art=dialog.getByRole('img',{name:title})
+  await art.waitFor()
+  assert.match(await dialog.innerText(),/主标题宋体.*标识 模拟校徽/)
+  assert.ok((await art.textContent()).includes(school))
+  if (output) await mkdir(output,{recursive:true})
+  const preview=await art.screenshot()
+  const bounds=await markBounds(preview)
+  await button('确认保存 1 件').click()
+  await button('放大画布').waitFor()
+  await page.reload()
+  await button(/#001 活动海报/).first().click()
+  assert.equal(await page.getByPlaceholder('填写活动名').inputValue(),school)
+  await button('版本与审稿').click()
+  await art.waitFor()
+  assert.ok((await art.textContent()).includes(school))
+  const review=await art.screenshot()
+  const download=button(/下载第 1 版审稿 PNG/)
+  assert.ok(await download.isDisabled())
+  await dialog.getByLabel(/已人工核对标识/).check()
+  const [file]=await Promise.all([page.waitForEvent('download'),download.click()])
+  const sample=await readFile(await file.path())
+  for (const [name,content] of [['试排',preview],['重开审稿',review],['下载审稿',sample]]) {
+    if (output) await writeFile(join(output,'T04-'+name+'.png'),content)
+    const actual=await markBounds(content)
+    assert.ok(actual.every((v,i)=>Math.abs(v-bounds[i])<0.01),name+'标识位置偏移')
+  }
+})
