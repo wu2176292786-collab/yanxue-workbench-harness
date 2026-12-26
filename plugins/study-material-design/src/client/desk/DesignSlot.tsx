@@ -10,13 +10,12 @@ import { DraftNotice } from './DraftNotice.tsx'
 import { Plus } from 'lucide-react'
 import type { DeskDoc } from './api.ts'
 import { useDesk } from './context.tsx'
-import { MATERIAL_BY_ID, defaultSizeIndex, sizeLabel } from '../studio/materials.ts'
+import { Preparation } from './Preparation.tsx'
 import { current, dimensions, itemLabel, items, recent, statuses, type DeskItem } from './items.ts'
 import { DesignPreview } from './DesignPreview.tsx'
 import { DesignEditor } from './DesignEditor.tsx'
 import { useDraft } from './useDraft.ts'
 import { Zoom } from './Artboard.tsx'
-import { formatNames } from './formats.ts'
 import { TemplateShelf } from './TemplateShelf.tsx'
 import { useDesignEditor } from './useDesignEditor.ts'
 import { designCss } from './designCss.ts'
@@ -29,12 +28,6 @@ export function DesignSlot() {
   const [filter,setFilter] = useState('')
   const [preset,setPreset] = useState<QuotePreset>()
   const [selected, setSelected] = useState('')
-  const [materialId,setMaterialId] = useState('poster')
-  const material = MATERIAL_BY_ID.get(materialId)!
-  const format = formatNames[materialId]
-  const fixedSize = materialId==='banner' || materialId==='handbook'
-  const [sizeIndex, setSizeIndex] = useState(defaultSizeIndex(material))
-  const [rowId, setRowId] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const active = intent === 'recent' ? recent(doc) : all.find(i=>i.id===selected) ?? all[0]
@@ -62,7 +55,6 @@ export function DesignSlot() {
     }
     previous.current = intent
   },[intent])
-  const available = doc.sheetRows?.filter(r => r.materialId === materialId && !all.some(i=>i.rowId === r.id))
   const choose = (item: DeskItem) => {
     draft.clearError()
     setSelected(item.id)
@@ -72,11 +64,7 @@ export function DesignSlot() {
     setBusy(true)
     setError('')
     try {
-      const next = await run(name, payload)
-      if (name === 'createItem') {
-        choose(items(next).at(-1)!)
-        setRowId('')
-      }
+      await run(name, payload)
       if (name === 'removeItem') { draft.discard(); setIntent('overview') }
     } catch (err) {
       setError(err instanceof Error ? err.message : '操作失败，请重试')
@@ -92,6 +80,7 @@ export function DesignSlot() {
     void command('removeItem', { itemId: active.id, version: current(active).version })
   }
   if (intent === 'brief') return null
+  if (intent === 'add') return <Preparation onCreated={choose}/>
   const overview = intent === 'overview'
   const visible = overview ? filtered(doc,filter) : all
   const frozen = busy || draft.saving
@@ -113,25 +102,9 @@ export function DesignSlot() {
       {overview && !!all.length && <Delivery filter={filter} change={setFilter} dirty={draft.changes}/>}
       <StyleBatch dirty={draft.changes} onQuote={ids=>openQuote({mode:'batch',ids})}/>
       <ReviewPanel selectLayer={editor.select} active={overview ? undefined : active} dirty={draft.dirty} frozen={frozen} choose={choose}/>
-      {doc.access.canWrite && <div className="md-create">
-        {!!available?.length && <select aria-label="清单来源" value={rowId} onChange={e=>setRowId(e.target.value)}>
-          <option value="">独立新增</option>
-          {available.map(r=><option key={r.id} value={r.id}>清单 {r.id} · {r.quantity} 份</option>)}
-        </select>}
-        <select aria-label="新增品类" disabled={frozen} value={materialId} onChange={e=>{
-          setMaterialId(e.target.value)
-          setSizeIndex(defaultSizeIndex(MATERIAL_BY_ID.get(e.target.value)!))
-          setRowId('')
-        }}>
-          {Object.entries(formatNames).map(([id,name])=><option key={id} value={id}>{name}</option>)}
-        </select>
-        <select aria-label={format+'规格'} disabled={frozen} value={sizeIndex} onChange={e=>setSizeIndex(Number(e.target.value))}>
-          {material.sizes.map((size,index)=>(!fixedSize || index===defaultSizeIndex(material)) &&
-            <option value={index} key={index}>{sizeLabel(size)}</option>)}
-        </select>
-        <button type="button" disabled={frozen} className="md-primary" onClick={()=>void command('createItem',
-          {materialId, sizeIndex, rowId:rowId || null})}><Plus size={16}/>新增{format}</button>
-      </div>}
+      {doc.access.canWrite && <button type="button" disabled={frozen} onClick={()=>setIntent('add')}>
+        <Plus size={16}/>补做一件
+      </button>}
     </div>
     {error && <p role="alert">{error}</p>}
     {!overview && active && ((doc.state.jobs ?? []) as {itemId:string;status:string}[]).some(j=>

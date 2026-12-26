@@ -1,3 +1,4 @@
+import {resumePreparation} from './usePreparation.ts'
 import { VisualSlot } from './VisualSlot.tsx'
 import { useState } from 'react'
 import { Layers, Image, History, LayoutGrid } from 'lucide-react'
@@ -9,7 +10,7 @@ import { items } from './items.ts'
 export function ProjectDesk(props: Omit<DeskContextValue, 'intent' | 'setIntent'>) {
   const { doc } = props
   const fields = doc.brief?.fields
-  const [intent, setIntent] = useState<DeskIntent>(props.proposalRowId ? 'brief' : 'overview')
+  const [intent, setIntent] = useState<DeskIntent>(props.proposalRowId ? 'brief' : resumePreparation(doc) ?? 'overview')
   const intro = !items(doc).length && intent==='overview'
   return <DeskContext.Provider value={{...props, intent, setIntent}}>
     <div className="md-home" data-intro={intro} data-view={intent}>
@@ -20,7 +21,7 @@ export function ProjectDesk(props: Omit<DeskContextValue, 'intent' | 'setIntent'
         <button type="button" aria-pressed={intent === 'brief'} onClick={() => setIntent('brief')}>
           <Layers size={16}/>整套设计{intro && <small>核对简报，再准备物料清单</small>}
         </button>
-        <button type="button" aria-pressed={intent === 'single'} onClick={() => setIntent('single')}>
+        <button type="button" aria-pressed={intent === 'single' || intent==='add'} onClick={() => setIntent(items(doc).length?'single':'add')}>
           <Image size={16}/>单件设计{intro && <small>从一张海报开始</small>}
         </button>
         <button type="button" disabled={!hasRecent(doc)} onClick={() => setIntent('recent')}>
