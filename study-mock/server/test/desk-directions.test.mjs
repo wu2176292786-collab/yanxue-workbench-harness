@@ -358,7 +358,7 @@ test('配色主题手动覆盖撤下无插画标记恢复画面，切换模板�
   assert.equal(legacy.sceneless, true);
 });
 
-test('兜底卡老化到期自动重试，新鲜兜底卡与生成卡不重试', async t => {
+test('兜底卡老化到期自动重试，新鲜兜底卡与生成卡不重试', async () => {
   assert.equal(shouldRetryFallback('fallback', Date.now() - FALLBACK_RETRY_MS - 1, Date.now()), true);
   assert.equal(shouldRetryFallback('fallback', Date.now() - FALLBACK_RETRY_MS + 1000, Date.now()), false);
   assert.equal(shouldRetryFallback('generated', Date.now() - FALLBACK_RETRY_MS - 1, Date.now()), false);

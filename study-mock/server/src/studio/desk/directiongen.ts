@@ -78,7 +78,7 @@ export function fallbackDirections({ fields }: Brief): Direction[] {
 /** 简报里能告诉模型的全部事实。确认状态不影响生成，有多少算多少。 */
 function briefFacts(brief: Brief): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [key, field] of Object.entries(brief.fields)) {
+  for (const [, field] of Object.entries(brief.fields)) {
     const value = field.value.trim();
     if (value) out[field.label] = value.slice(0, 200);
   }
