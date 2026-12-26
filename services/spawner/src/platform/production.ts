@@ -5,7 +5,7 @@ import type { PlatformCatalog } from "./types.ts";
 import { AppError } from "../errors.ts";
 
 type Pin = { name: string; version: string; sha256: string };
-export type ProductionProfile = { imageId: string; catalogToken: string; plugins: Pin[] };
+export type ProductionProfile = { imageId: string; canaryImageId?: string; catalogToken: string; plugins: Pin[] };
 
 const embedded = new Map([
   ["dsh-study-material-design", "0.4.10"],

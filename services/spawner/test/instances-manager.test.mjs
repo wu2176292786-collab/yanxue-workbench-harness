@@ -91,7 +91,7 @@ describeDb("instance lifecycle (fake runtime)", () => {
       const inspect = runtime.inspect.bind(runtime);
       runtime.inspect = async id => {
         const info = await inspect(id);
-        if (info && info.imageId === runtimeOptions.productionImage) {
+        if (info && [runtimeOptions.productionImage, runtimeOptions.secondProductionImage].filter(Boolean).includes(info.imageId)) {
           info.labels["yx.study-profile"] = "study-production";
           info.labels["yx.tenant-token-file"] = "1";
           info.dataVolume = runtime.containers.get(id).spec.volumeName;
@@ -226,6 +226,32 @@ describeDb("instance lifecycle (fake runtime)", () => {
     await assert.rejects(restarted.ensureInstance(users[0]));
     assert.equal((await restarted.ensureInstance(users[1])).created, false);
     assert.equal(runtime.activeContainers().length, 2);
+  });
+
+  test("production role pin keeps both desktops on production and refuses a swapped version", async () => {
+    const target = await makeUser("roleTarget01");
+    const peer = await makeUser("roleOther001");
+    const version = pin(target, "9");
+    const secondProductionImage = version.YX_INSTANCE_CANARY_IMAGE_ID;
+    const settings = { ...productionSettings, ...version,
+      YX_INSTANCE_PRODUCTION_CANARY_IMAGE_ID: secondProductionImage };
+    const { manager, runtime, keys } = await makeManager(settings, { ...productionRuntime, secondProductionImage });
+    for (const [user, image] of [[peer, productionImage], [target, secondProductionImage]]) {
+      await manager.ensureInstance(user);
+      const { spec } = runtime.createsForTenant(user.tenantId)[0];
+      assert.equal(spec.image, image);
+      assert.equal(spec.env.YX_STUDY_PRODUCTION, "1");
+      assert.equal(spec.env.YX_PLATFORM_CONFIG_TOKEN, productionSettings.YX_INSTANCE_PRODUCTION_CATALOG_TOKEN);
+      assert.equal(spec.env.YX_EXPERT_PILOT_TOKEN, undefined);
+      assert.equal(spec.tenantId, user.tenantId);
+      assert.equal(verifyTenantToken(spec.env.YX_TENANT_TOKEN, makeConfig(settings).instances).sub, user.tenantId);
+    }
+    const next = await restartManager(manager, runtime, keys, settings);
+    assert.equal((await next.ensureInstance(target)).created, false);
+    assert.equal((await next.ensureInstance(peer)).created, false);
+    const reverted = await restartManager(next, runtime, keys, productionSettings);
+    await assert.rejects(reverted.ensureInstance(target));
+    assert.equal((await reverted.ensureInstance(peer)).created, false);
   });
 
   test("production desktop canary keeps ordinary defaults and does not authorize a stale profile", async () => {

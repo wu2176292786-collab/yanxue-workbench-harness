@@ -34,6 +34,20 @@ test('production requires an explicit image, reviewed catalog and separate keys'
   assert.equal(proofPath('/study/api/studio/desk/admin'), null)
 })
 
+test('production role pin must match a distinct reviewed canary and the original production default', () => {
+  const canary = 'sha256:' + key()
+  const env = {...base, YX_INSTANCE_CANARY_USER_ID:'u_roleTarget01', YX_INSTANCE_CANARY_IMAGE_ID:canary,
+    YX_INSTANCE_PRODUCTION_CANARY_IMAGE_ID:canary}
+  assert.equal(loadConfig(env).instances.production.canaryImageId, canary)
+  for (const patch of [
+    {YX_INSTANCE_CANARY_USER_ID:''}, {YX_INSTANCE_CANARY_IMAGE_ID:''},
+    {YX_INSTANCE_PRODUCTION_CANARY_IMAGE_ID:'sha256:' + key()},
+    {YX_INSTANCE_PRODUCTION_IMAGE_ID:canary}, {YX_INSTANCE_IMAGE:canary},
+    {YX_INSTANCE_CANARY_IMAGE_ID:image, YX_INSTANCE_PRODUCTION_CANARY_IMAGE_ID:image},
+    {YX_INSTANCE_PRODUCTION_IMAGE_ID:'',YX_INSTANCE_PRODUCTION_CATALOG_TOKEN:'',YX_INSTANCE_PRODUCTION_PLUGINS:''},
+  ]) assert.throws(() => loadConfig({...env,...patch}), ConfigError)
+})
+
 test('production drops only verified legacy overrides, scopes downloads and fails on drift', async t => {
   const dir=mkdtempSync(join(tmpdir(),'exp10-'))
   t.after(()=>rmSync(dir,{recursive:true,force:true}))

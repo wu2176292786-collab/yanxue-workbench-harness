@@ -836,7 +836,11 @@ export class InstanceManager {
     const selected = pin && pin.userId === row.user_id ? pin : null;
     const pilot = selected?.pilot;
     const image = selected?.imageId ?? this.instances.image;
-    const production = this.instances.production?.imageId === image ? this.instances.production : undefined;
+    const profile = this.instances.production;
+    // Only an explicitly approved production pin can reuse the default production catalog.
+    const production = selected && profile?.canaryImageId === image
+      ? { ...profile, imageId: image }
+      : profile?.imageId === image ? profile : undefined;
     return { ...this.instances, image, production, pilot, ...(pilot && {
       studyApiBase: pilot.studyApiBase, tenantTokenSecret: pilot.tenantTokenSecret,
     }) };

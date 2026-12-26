@@ -641,16 +641,18 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
   }
 
   const imageId = env.YX_INSTANCE_PRODUCTION_IMAGE_ID?.trim();
+  const productionCanaryImage = env.YX_INSTANCE_PRODUCTION_CANARY_IMAGE_ID?.trim();
   const catalogToken = env.YX_INSTANCE_PRODUCTION_CATALOG_TOKEN?.trim();
   const pins = env.YX_INSTANCE_PRODUCTION_PLUGINS?.trim();
   const studyApiBase = (env.YX_INSTANCE_STUDY_API_BASE?.trim() || "http://study-backend:8896").replace(/\/+$/, "");
   let production: ProductionProfile | undefined;
-  if (imageId || catalogToken || pins) {
+  if (imageId || catalogToken || pins || productionCanaryImage) {
     const proof = env.YX_BROWSER_PROOF_KEY?.trim();
     const plugins = readPins(pins ?? "");
     const base = URL.canParse(studyApiBase) && new URL(studyApiBase);
     const secrets = [catalogToken, proof, platformToken, tenantTokenSecret, sessionSecret, webProxyToken];
     if (!imageId || !/^sha256:[a-f0-9]{64}$/.test(imageId) ||
+        (productionCanaryImage && (imageId !== instanceImage || productionCanaryImage === imageId || productionCanaryImage !== canary?.imageId)) ||
         (imageId !== instanceImage && imageId !== canary?.imageId) || deskPilot || canary?.pilot ||
         !base || !["http:", "https:"].includes(base.protocol) || base.origin !== studyApiBase ||
         base.hostname.replace(/\.$/, "") === "study-pilot" || !plugins || !platformToken ||
@@ -658,7 +660,7 @@ export function loadConfig(env: ConfigEnv = process.env): SpawnerConfig {
         !/^[a-f0-9]{64}$/.test(webProxyToken) || secrets.length !== new Set(secrets).size ||
         plugins.some(p => secrets.includes(p.sha256))) {
       add("YX_INSTANCE_PRODUCTION 需要固定镜像、独立凭据、正式项目服务及已核对的插件清单，不能混用试点配置");
-    } else production = { imageId, catalogToken, plugins };
+    } else production = { imageId, catalogToken, plugins, ...(productionCanaryImage && { canaryImageId: productionCanaryImage }) };
   }
 
   const instances: InstanceConfig = {
