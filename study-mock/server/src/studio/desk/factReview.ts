@@ -15,10 +15,11 @@ export function changesFor(ctx:Source,item:DeskItem) {
   const latest = projectFacts(ctx.brief);
   return (Object.keys(latest) as (keyof Facts)[]).flatMap(key=>{
     if (!usesFact(item,v.design,key) || old[key]===latest[key]) return [];
-    const layer:'date'|'quantity'|'activity' = key==='activityDate' ? 'date' : key==='headcount' ? 'quantity' : 'activity';
+    const layer:'date'|'quantity'|'activity'|'title' = key==='activityDate' ? 'date' : key==='headcount' ? 'quantity' :
+      key==='name' && item.nameInTitle ? 'title' : 'activity';
     const value = layer==='quantity' ? String(item.quantity) : v.design[layer]!;
-    const before = layer==='activity' ? activityLine(old) : old[key];
-    const after = layer==='activity' ? activityLine(latest) : latest[key];
+    const before = layer==='activity' && !item.nameInTitle ? activityLine(old) : old[key];
+    const after = layer==='activity' && !item.nameInTitle ? activityLine(latest) : latest[key];
     if (value===after) return [];
     return [{key,layer,label:ctx.brief.fields[key].label,from:old[key],to:latest[key],value,after,
       conflict:value!==before,confirmed:ctx.brief.fields[key].confirmed}];
@@ -59,8 +60,7 @@ export const factCommands: DeskCommands = {
         const count=Number(c.after);
         if (!Number.isSafeInteger(count) || count<1) throw new HttpError(400,'invalid_count','请核准学生人数');
         item.quantity=count;
-      } else if (c.layer==='date') design.date=c.after;
-      else design.activity=c.after;
+      } else design[c.layer]=c.after;
     }
     const saved=appendVersion(ctx,item,readDesign(ctx,design));
     saved.facts=projectFacts(ctx.brief);
