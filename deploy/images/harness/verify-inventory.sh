@@ -2,6 +2,27 @@
 # Check actual runtime bytes without booting a user instance or accessing its volumes.
 set -eu
 image=${1:?supply a local harness image tag}
+# The root-only digest check below cannot detect a private build checkout.
+# Exercise the image's default user before checking inventory bytes.
+docker run --rm --network none --read-only --tmpfs /data --entrypoint node -i "$image" - <<'NODE'
+const fs = require('node:fs')
+const assert = require('node:assert/strict')
+const base = '/opt/harness/'
+const profile = base + 'deploy/profiles/study-lite/'
+assert.equal(process.getuid(), 10001)
+const manifest = JSON.parse(fs.readFileSync(profile + 'package.json'))
+fs.accessSync(profile + 'cordis.patch.yml', fs.constants.R_OK)
+fs.accessSync(base + 'runtime/package.json', fs.constants.R_OK)
+fs.accessSync(base + 'bin/image-model-capabilities.json', fs.constants.R_OK)
+for (const name of manifest.dsh.profile.bundles.filter(n => n.startsWith('dsh-study-'))) {
+  const link = manifest.dependencies[name]
+  assert.match(link, /^link:/)
+  const dir = require('node:path').resolve(profile, link.slice(5))
+  assert.equal(JSON.parse(fs.readFileSync(dir + '/package.json')).name, name)
+  for (const file of fs.readdirSync(dir, {recursive: true})) fs.accessSync(dir + '/' + file, fs.constants.R_OK)
+}
+assert.throws(() => fs.accessSync(base + 'builtin-plugin-inventory.json', fs.constants.R_OK), { code: 'EACCES' })
+NODE
 digest=$(docker run --rm --network none --user 0 --entrypoint node -i "$image" - <<'NODE'
 const fs = require('node:fs')
 const assert = require('node:assert/strict')

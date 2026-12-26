@@ -234,6 +234,13 @@ RUN mkdir -p /data \
   && chmod 0700 /data /data/dsh-home /data/workspace /data/manual /data/tenant \
   && chmod 0755 /opt/harness/bin/*.mjs
 
+# COPY 和 cp -a 会保留私有检出的 0600/0700。仅给 harness 组补齐运行资源的
+# 读取和遍历权限。find 默认不跟随符号链接，排除 /data 和 root 专用的插件清单。
+RUN find /opt/harness/runtime /opt/harness/deploy/profiles/study-lite \
+         /opt/harness/plugins /opt/harness/template-refs /opt/harness/bin/image-model-capabilities.json \
+      \( -type d ! -perm -0005 -o -type f ! -perm -0004 \) \
+      -exec chgrp harness {} + -exec chmod g=rX {} +
+
 # /tmp 是 noexec 的 tmpfs；loader 默认把 .node 复制到 $TMPDIR 再 dlopen，
 # 会报 “failed to map segment”。禁止缓存，直接从只读的 /opt 加载。
 ENV NODE_ENV=production \
