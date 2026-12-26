@@ -1,3 +1,4 @@
+import {visuals} from './visual.ts'
 import {defaultSizeIndex, MATERIAL_BY_ID, sizeLabel} from '../studio/materials.ts'
 import type {DeskDoc} from './api.ts'
 import {formatNames} from './formats.ts'
@@ -14,12 +15,13 @@ export interface Choice {
   sizeIndex:number
   quantity:string
   picked:boolean
+  later?:boolean
   rowId?:string
   basis:string
 }
 export type Plan = {
   extra:{key:string;materialId:string}[]
-  edits:Record<string,Partial<Pick<Choice,'purpose'|'sizeIndex'|'quantity'|'picked'>>>
+  edits:Record<string,Partial<Pick<Choice,'purpose'|'sizeIndex'|'quantity'|'picked'|'later'>>>
 }
 export const purposeOptions = (choice:Choice)=>purposes[choice.materialId] ?? []
 export const label = ({materialId,purpose}:Choice)=>materialId==='badge' ? purpose+'胸牌母版' : purpose ?? formatNames[materialId]
@@ -54,7 +56,7 @@ export function checklist(doc:DeskDoc,plan:Plan) {
     const basis=source ? '已确认清单 · '+source.quantity+' 份' : extra ? '独立新增' :
       advice && purpose===purposes[materialId]?.[0] ? '建议 · '+advice.reason+' · '+advice.basis :
       '建议 · '+(perStudent ? '学生每人 1 份' : materialId==='badge' ? '人员另计' : '每场 1 份')
-    rows.push({key,materialId,purpose,basis,rowId:source?.id,picked:edits?.picked ?? true,
+    rows.push({key,materialId,purpose,basis,rowId:source?.id,picked:edits?.picked ?? true,later:edits?.later,
       sizeIndex:source?.sizeIndex ?? edits?.sizeIndex ?? defaultSizeIndex(MATERIAL_BY_ID.get(materialId)!),
       quantity:source ? String(source.quantity) : edits?.quantity ?? String(quantity || '')})
   }
@@ -81,4 +83,20 @@ export function checklist(doc:DeskDoc,plan:Plan) {
     text:'需另做 · 研学证书 · '+(certificate.quantity?certificate.quantity+' 份':'印量待核对')+' · '+certificate.reason})
   for (const {key,materialId} of plan.extra) append(key,materialId,undefined,true)
   return {rows,linked,separate}
+}
+
+export function setPayload(doc:DeskDoc,plan:Plan,selected:Choice[],theme:string) {
+  const direction=visuals(doc).at(-1)
+  return {
+    projectId:doc.projectId,expectedActorId:doc.access.actorId,briefVersion:doc.brief?.version,
+    theme:theme==='neutral' || theme==='visual' ? theme : Number(theme),
+    visualVersion:theme==='visual'?direction?.version:undefined,
+    rows:selected.map(({key,materialId,purpose,sizeIndex,rowId,quantity})=>{
+      const count=doc.brief?.fields.headcount
+      const bind=purpose==='学生' && !rowId && count?.confirmed && count.value===quantity &&
+        plan.edits[key]?.quantity===undefined
+      return {materialId,purpose,sizeIndex,rowId,
+        quantity:quantity && !bind ? Number(quantity) : undefined,quantityPending:quantity ? undefined : true}
+    }),
+  }
 }

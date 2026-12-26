@@ -45,6 +45,8 @@ export interface DeskItem {
   materialId: string;
   sizeIndex: number;
   quantity: number;
+  quantityPending?:true;
+  visualVersion?:number;
   name: string;
   status: 'pending' | 'editing' | 'review' | 'locked';
   versions: DesignVersion[];

@@ -1,30 +1,54 @@
+import {PressNotice} from './PressNotice.tsx'
+import {SetPreview} from './SetPreview.tsx'
+import {usePreparation} from './usePreparation.ts'
+import {formatNames} from './formats.ts'
 import {useEffect,useRef,useState} from 'react'
 import {MATERIAL_BY_ID,sizeLabel} from '../studio/materials.ts'
 import {useDesk} from './context.tsx'
-import {formatNames} from './formats.ts'
-import {checklist,label,purposeOptions,scope,supported,type Choice,type Plan} from './preparation.ts'
+import {label,purposeOptions,scope,supported,type Choice,type Plan} from './preparation.ts'
 import {designCss} from './designCss.ts'
 import {preparationCss} from './preparationCss.ts'
 
 export function Preparation({disabled=false}:{disabled?:boolean}) {
   const {doc,openStudio,proposalRowId}=useDesk()
-  const [plan,setPlan]=useState<Plan>({edits:{},extra:[]})
-  const {rows,linked,separate}=checklist(doc,plan)
-  const selected=rows.filter(r=>r.picked)
-  const change=(row:Choice,patch:Plan['edits'][string])=>setPlan({...plan,edits:{...plan.edits,
+  const {plan,rows,linked,separate,selected,update,compare,preview,save,verify,busy,pending,error,message,close}=usePreparation()
+  const [material,setMaterial]=useState('poster')
+  const change=(row:Choice,patch:Plan['edits'][string])=>update({...plan,edits:{...plan.edits,
     [row.key]:{...plan.edits[row.key],...patch}}})
+  const picked=rows.filter(r=>r.picked)
+  const add=()=>update({...plan,extra:[...plan.extra,{materialId:material,key:crypto.randomUUID()}]})
   const target=useRef<HTMLDivElement>(null)
   useEffect(()=>{target.current?.focus()},[proposalRowId])
   const conflicts=Object.values(doc.brief?.fields ?? {}).filter(f=>f.conflict && !f.confirmed)
+  const alert=useRef<HTMLParagraphElement>(null)
+  useEffect(()=>{if (error) alert.current?.focus()},[error])
+  const invalid=selected.some(r=>!supported(r.materialId,r.sizeIndex) ||
+    (r.quantity && (!Number.isInteger(+r.quantity) || +r.quantity<1 || +r.quantity>100000)))
+  const excluded=['已关联 '+(linked.join('、')||'无'),'另做或待确认 '+(separate.map(s=>s.text).join('、')||'无'),
+    '下批 '+(picked.filter(r=>r.later).map(label).join('、')||'无'),'未选 '+(rows.filter(r=>!r.picked).map(label).join('、')||'无')].join(' / ')
+  const blocked=preview && (preview.revision!==doc.revision || preview.payload.briefVersion!==doc.brief?.version)
+    ? '项目或简报已变更，请返回清单重新预览。'
+    : conflicts.length ? '请先核准简报中有冲突的资料。' :
+    preview?.items.some(i=>i.quantityPending) ? '印量待核对，请返回清单补齐后重新预览。' : ''
   return <section className="md-design md-prep" aria-label="准备物料">
     <style>{designCss+preparationCss}</style>
     <div className="md-tools">
       <strong>准备物料 · 本批新增 {selected.length} 件</strong>
-      <button type="button" className="md-primary" disabled={disabled || !doc.access.canWrite || !selected.length || selected.length>4}>
+      <button type="button" className="md-primary" onClick={compare} disabled={invalid || !!pending || busy || disabled || !doc.access.canWrite || !selected.length || selected.length>4}>
         免费预览 {selected.length} 件
       </button>
     </div>
     <small>按活动用途建议，可调整。预览不建稿、不派单，增删选择不修改原物料清单。</small>
+    {message && <p role="status">{message}</p>}
+    {pending && (busy ? <p role="status">正在核对保存结果…</p> : <div className="md-tools" role="alert">
+      保存结果待核实，请先查询原批回执。
+      <button type="button" onClick={verify}>核实保存结果</button>
+      <button type="button" onClick={save}>按原批次重试</button>
+    </div>)}
+    {picked.length>4 && <p>已选 {picked.length} 件，每批最多 4 件。请指定留到下批的物料。</p>}
+    {error && <p role="alert" ref={alert} tabIndex={-1}>{error}</p>}
+    {invalid && <p role="alert">请核对规格和印量（1 至 100000 的整数），不支持的规格请取消勾选并另做。</p>}
+    {preview && <SetPreview items={preview.items} themeName="基础排版" excluded={excluded} close={close} save={save} blocked={blocked}/>}
     {disabled && <p role="status">请先保存或放弃下方的简报修改。</p>}
     {conflicts.map(f=><p key={f.label}>{f.label}来源冲突 · {f.sources.map(s=>
       s.source+'「'+s.value+'」'+new Date(s.updatedAt).toLocaleString('zh-CN')).join(' / ')}。请在下方简报核准。</p>)}
@@ -35,13 +59,15 @@ export function Preparation({disabled=false}:{disabled?:boolean}) {
       <button type="button" onClick={openStudio}>{id==='certificate'?'去原工作台制作证书':'去原工作台核对'}</button>
     </div>)}
     {proposalRowId && !separate.some(r=>r.rowId===proposalRowId) && <p role="status">原提议已处理或移除</p>}
-    <fieldset disabled={disabled || !doc.access.canWrite}>
+    <fieldset disabled={!!pending || busy || disabled || !doc.access.canWrite}>
       {rows.map(row=>{
         const name=label(row)
         const material=MATERIAL_BY_ID.get(row.materialId)!
         return <div key={row.key} className="md-prep-row">
-          <label><input type="checkbox" aria-label={'选择'+name} checked={row.picked}
-            onChange={e=>change(row,{picked:e.target.checked})}/> <b>{name}</b><small>{row.basis}</small></label>
+          <div><label><input type="checkbox" aria-label={'选择'+name} checked={row.picked}
+            onChange={e=>change(row,{picked:e.target.checked,later:false})}/> <b>{name}</b><small>{row.basis}</small></label>
+            {row.picked && (picked.length>4 || row.later) && <label><input type="checkbox" aria-label={name+'留到下批'}
+              checked={!!row.later} onChange={e=>change(row,{later:e.target.checked})}/>留到下批</label>}</div>
           {purposeOptions(row).length>1 ? <select aria-label={name+'用途'} value={row.purpose}
             onChange={e=>change(row,{purpose:e.target.value,quantity:undefined})}>
             {purposeOptions(row).map(p=><option key={p}>{p}</option>)}
@@ -51,9 +77,17 @@ export function Preparation({disabled=false}:{disabled?:boolean}) {
           </select>
           <label>印量 <input aria-label={name+'印量'} type="number" min={1} max={100000} placeholder="待核对"
             disabled={!!row.rowId} value={row.quantity} onChange={e=>change(row,{quantity:e.target.value})}/> 份</label>
-          <small>{supported(row.materialId,row.sizeIndex) ? scope(row) : '此规格暂不支持，请按原尺寸另做或手动更换规格'}</small>
+          <small>{supported(row.materialId,row.sizeIndex) ? scope(row) : '此规格暂不支持，请按原尺寸另做或手动更换规格'}
+            <PressNotice doc={doc} materialId={row.materialId} sizeIndex={row.sizeIndex}/></small>
         </div>
       })}
+      <div className="md-tools">
+        <select aria-label="独立新增品类" value={material} onChange={e=>setMaterial(e.target.value)}>
+          {Object.entries(formatNames).map(([id,name])=><option value={id} key={id}>{name}</option>)}
+        </select>
+        <button type="button" onClick={add}>添加一件</button>
+        <small>独立新增，可为同一品类选择不同用途。</small>
+      </div>
     </fieldset>
   </section>
 }

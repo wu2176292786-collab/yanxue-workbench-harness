@@ -41,6 +41,7 @@ export interface DeskDoc {
     sizeIndex?:number; rev?:number; customSize?:{w:number;h:number;unit:string} }>
   assets: Array<{ id: string; filename: string; width: number; height: number; version: string; ownerId: string; url: string }>
   revision: number
+  previewSet?: { items:import('./items.ts').DeskItem[]; previewId:string }
   updatedAt: number | null
   state: Record<string, unknown>
 }

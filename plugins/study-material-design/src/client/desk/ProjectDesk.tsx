@@ -1,3 +1,4 @@
+import {resumePreparation} from './usePreparation.ts'
 import { VisualSlot } from './VisualSlot.tsx'
 import { useState } from 'react'
 import { Layers, Image, History, LayoutGrid } from 'lucide-react'
@@ -9,7 +10,7 @@ import { items } from './items.ts'
 export function ProjectDesk(props: Omit<DeskContextValue, 'intent' | 'setIntent'>) {
   const { doc } = props
   const fields = doc.brief?.fields
-  const [intent, setIntent] = useState<DeskIntent>(props.proposalRowId ? 'brief' : 'overview')
+  const [intent, setIntent] = useState<DeskIntent>(props.proposalRowId || resumePreparation(doc) ? 'brief' : 'overview')
   const intro = !items(doc).length && intent==='overview'
   return <DeskContext.Provider value={{...props, intent, setIntent}}>
     <div className="md-home" data-intro={intro} data-view={intent}>
