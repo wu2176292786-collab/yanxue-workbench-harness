@@ -6,6 +6,7 @@ import { ARTIFACT_LABEL, timeAgo } from '../format.ts'
 import { Chip, EditForm, Empty, SectionHead } from '../parts.tsx'
 import type { StudioCtx } from '../Studio.tsx'
 import { deckFeedbackNote, type DeckFeedbackRequest } from '../deck-feedback.ts'
+import { BookEntry } from '../BookEntry.tsx'
 import { StudentA5 } from '../StudentA5.tsx'
 import { DeckStage } from '../DeckStage.tsx'
 import { isStageDeck } from '../deck-entry.ts'
@@ -116,6 +117,7 @@ export function ArtifactsStage({ ctx }: { ctx: StudioCtx }) {
   return <section>
     <SectionHead title="研学手册" sub="学生版和教师版分别编辑。保存草稿不生图；请助手制作时先填入对话，发送后才会处理。" />
     {!snap.persisted ? <Empty title="请先保存策划数据">完成项目需求后再来编辑。</Empty> : <>
+      <BookEntry key={'editor:'+snap.projectId} snap={snap}/>
       <StudentA5 key={snap.projectId} ctx={ctx}/>
       {(['student', 'teacher'] as const).map(audience => <HandbookCard key={snap.projectId + audience} ctx={ctx} audience={audience} />)}
     </>}

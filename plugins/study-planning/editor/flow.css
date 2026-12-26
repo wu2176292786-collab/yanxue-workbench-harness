@@ -1,0 +1,133 @@
+#flow{height:100dvh;display:flex;flex-direction:column;background:#f6f5ec}
+.fhead,.fhead>div,.frow,.net,.looks,.consent,.stepper,.pick label{display:flex;align-items:center;gap:10px}
+.fhead,.frow,.net{justify-content:space-between}
+.fhead{padding:14px 22px;background:#fffef9;border-bottom:1px solid var(--rule)}
+.fhead i{margin-left:10px}
+.stepper span{color:#6b766a;font-size:13px;padding:6px 12px}
+.stepper span.active{background:#e6eee4;color:var(--green);border-radius:8px;font-weight:650}
+.fbody{min-height:0;flex:1;display:grid;grid-template-columns:clamp(238px,21vw,320px) minmax(0,1fr) clamp(310px,27vw,405px)}
+.fpanel,.fsource,.fcenter{overflow:auto;min-width:0;padding:22px 24px;background:#fcfbf5;scrollbar-width:thin}
+.fsource{border-right:1px solid var(--rule)}
+.fpanel{border-left:1px solid var(--rule);background:#fffef9}
+.fbody h3{margin:0 0 15px;font-size:25px}
+.frow h3{margin:0}
+.frow i{font:12px sans-serif;color:var(--red);border:1px solid #c9856d;padding:2px 6px;border-radius:4px}
+.fsource>.frow{margin-bottom:20px}
+.fsource>b{font:600 18px/1.65 'Songti SC',serif}
+.fbody p,dialog p{color:#5c6e62;line-height:1.8}
+.fbody hr{margin:20px 0;border:0;border-bottom:1px solid var(--rule)}
+.trip{display:grid;grid-template-columns:52px 1fr;position:relative;padding:0 0 18px}
+.trip div{border-left:1px solid #cdd3bf;padding-left:15px;position:relative}
+.trip time{color:#866138;font:14px/22px Georgia}
+.trip div:before{content:"";position:absolute;top:7px;left:-4px;width:7px;height:7px;border-radius:50%;background:#6d8f7c}
+.trip small,.job small{display:block}
+.fcenter{display:flex;flex-direction:column;background:linear-gradient(#efefe6e8,#efeee2de),var(--scene) center/cover;gap:16px}
+.paperframe{flex:1;min-height:0;display:grid;place-items:center;container-type:size}
+#proof{width:min(99cqw,69cqh);box-shadow:0 2px 4px #2e291a44,4px 4px #fff9ec,5px 5px #a4a490,8px 8px #fff9ec,16px 24px 48px #504d3836}
+#proof .vleaf,.gridbook .vleaf{width:100%;margin:0;box-shadow:none}
+.fpanel label,#inspector label{display:block;margin:12px 0 5px;font-size:13px;font-weight:600}
+button.link{padding:5px 0;color:#286552;font-size:13px}
+button.wide{width:100%;padding:11px 6px;margin:4px 0;font-weight:600}
+.net{margin:4px 0}
+.looks button{padding:3px 3px 5px;flex:1;font-size:12px;border-color:var(--rule)}
+.looks .on{border-color:#30644b}
+.looks i{display:block;border-radius:5px;background:var(--scene) 83% center/auto 100%;height:clamp(47px,7vh,78px);margin-bottom:5px}
+.job{padding:10px 0;border-top:1px solid var(--rule)}
+.job small:first-child{float:right}
+.job b{font-size:13px}
+.fpanel .pick{max-height:37dvh;overflow:auto;background:#f9f8f1;padding:6px 12px;border-radius:8px}
+.fpanel .pick label{display:flex;font-weight:400;cursor:pointer;margin:0;padding:7px 0}
+input[type=checkbox]{width:17px;height:17px;accent-color:var(--green)}
+.consent{margin:15px 0}
+dialog details{border-top:1px solid var(--rule);padding:10px 0;overflow-wrap:anywhere}
+summary{cursor:pointer;font-weight:600}
+progress{width:100%;accent-color:var(--green)}
+.lib .fcenter{display:block}
+.gridbook{display:grid;gap:17px;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));margin-top:20px}
+.gridbook button{padding:4px;font-size:13px;white-space:normal;overflow:hidden}
+.gridbook .vleaf{box-shadow:0 2px 5px #26342733;margin:0 0 10px;pointer-events:none;text-align:left}
+#flow .gridbook button:hover{border-color:var(--green)}
+@media(max-width:1140px){.stepper span{padding:4px}.fpanel,.fsource,.fcenter{padding:16px}.fhead .saved{display:none}#shell .brand>div{display:none}}
+@media(max-width:920px){.fbody{grid-template-columns:minmax(0,1fr) 310px;overflow:auto}.fsource{grid-column:1/-1;grid-row:2;overflow:visible}.fbody{grid-template-rows:minmax(510px,calc(100dvh - 68px)) auto}.stepper{display:none!important}.fsource .trip{display:none}}
+@media(max-width:690px){
+.fhead{padding:9px;gap:5px}.fhead button{font-size:13px;padding:7px 8px}.fhead .brand{gap:7px}.fhead i{display:none}.fhead b{font-size:19px}
+.fbody{display:flex;flex-direction:column}.fbody>*{flex:none;overflow:visible;padding:12px 16px}
+.fbody .fsource{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 8px;align-items:center;border-bottom:1px solid var(--rule);padding-block:8px}
+.fsource>:not(b):not(button){display:none}.fsource>b{font:600 13px/1.6 sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fsource button{font-size:12px}
+.fcenter:not(.lib .fcenter){height:clamp(250px,38dvh,370px);gap:6px;font-size:12px}
+.fcenter .frow button{font-size:12px;padding:4px}
+.fbody .fpanel h3{font-size:21px;margin-bottom:6px}
+.frow h3{font-size:19px}.looks i{height:44px}.fbody label{margin-top:8px}
+.lib .fcenter{order:3}.lib .fpanel .job,.lib .fpanel h3,.lib .fpanel p,.lib .fpanel hr{display:none}
+.lib .fpanel{display:flex;flex-wrap:wrap;gap:5px}.lib .fpanel .wide{flex:1;margin:0;font-size:12px;padding:8px 5px}
+.gridbook{grid-template-columns:1fr 1fr;gap:7px}
+#flow textarea,#flow select{font-size:16px}
+#shell header .brand button{padding:5px;font-size:12px}
+}
+@media(max-width:370px){.fhead b{display:none}.tools button{padding-inline:4px}}
+@media print{#flow{display:none!important}}
+.mobilelogs{display:none}
+@media(max-width:690px){.mobilelogs{display:block;font-size:12px}.fbody:has(.fpanel progress) .fcenter{display:none}.fbody:has(.fpanel progress) .fpanel{order:-1}.fbody:has(.fpanel progress) .job{display:block}}
+@media(max-width:360px){.gridbook button{font-size:11px}.frow h3{font-size:16px}.frow{gap:3px}.fcenter .frow button{padding-inline:2px}.fbody .fcenter{padding-inline:10px}.fbody .fsource>b{max-width:135px}}
+.pickrow{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.pickrow label{flex:1}
+.pickrow .link{color:#8c4928}
+.repics{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.reuse{white-space:normal;font-size:12px}
+.reuse img{width:100%;height:56px;object-fit:cover;display:block}
+#prompt,#instruction{padding:11px;line-height:1.63;background:#fffefb}
+#prompt{min-height:140px;resize:vertical}
+#inspector .line label{margin:0}
+#inspector .net button{font-size:12px}
+#inspector .looks i{height:40px}
+#inspector summary{font-size:13px}
+@media(max-width:640px){#inspector:has(#prompt){display:block}#inspector:has(#prompt) .looks i{height:25px}}
+.vleaf .vpage{height:100%;width:100%;aspect-ratio:148/210;position:relative}.vleaf .vpage .vbottom{bottom:5.8cqw}.vleaf .vpage:not(:has(.vtable)) .vpainting{height:28cqw}
+.vleaf .vpage:has(.vwrite ~ .vwrite ~ .vwrite ~ .vwrite) .vpainting,.vleaf .vpage:has(.vgridpaper) .vpainting{height:19cqw}
+.vleaf .vpage:has(.vwrite ~ .vwrite ~ .vwrite ~ .vwrite ~ .vwrite) .vpainting{height:16cqw}
+.vleaf .vpage:has(.vgridpaper) .vgridpaper{height:31cqw}
+@media(max-width:640px){
+ #shell:has(#prompt){grid-template-rows:auto minmax(0,1fr) minmax(240px,46dvh)}
+ #inspector:has(#prompt) h3{display:none}
+ #inspector .modelmenu{background:#f2f5ec;margin:3px 0 7px;padding:8px 11px;border-radius:7px}
+ #inspector .modelmenu summary{cursor:pointer;font-size:14px;font-weight:600}
+ #inspector #prompt{height:clamp(82px,13dvh,130px);min-height:80px;font-size:16px;line-height:1.5;padding:7px}
+ #inspector:has(#prompt) .net{margin:2px 0}
+ #inspector:has(#prompt) .line{margin:0}
+ #inspector [data-f=single]{margin:2px 0}
+}
+.vleaf .vpage .vstamps{display:grid;grid-template-columns:repeat(4,1fr);gap:2cqw;justify-items:center;margin:7cqw 0}
+.vleaf .vpage .vstamps button{display:flex;align-items:center;justify-content:center;min-width:0;min-height:0;width:18cqw;height:18cqw;border-radius:50%;padding:0;background:transparent;font:3.2cqw/1.4 "Songti SC",serif;letter-spacing:0;color:#496553}
+.fhead .stepper{display:flex!important;gap:4px}
+.stepper button{border:1px solid transparent;color:#456356;font-size:14px;padding:9px 12px;background:transparent;min-height:36px}
+.stepper button.active,.stepper button:hover{background:#e8efe4;border-color:#adc0ad;color:#174d3a}
+.stepper em{font:15px Georgia,serif;color:#95552e}
+#counts{display:inline-block;margin:8px 0 6px 8px;font-size:12px;color:#536b61}
+.issues{display:block;background:#fcf3e5;border:1px solid #ead5b7;border-radius:10px;color:#8e461e;padding:10px;margin-bottom:12px}
+.issues small{display:block;margin-top:4px}
+#faceopen{width:100%;font-size:17px;line-height:1.25;padding:8px 3px}
+#points{font-size:12px;color:#63796d}
+#typeTools .typegrid{display:grid;gap:7px;margin:14px 0}
+#typeTools .face{display:flex;align-items:center;text-align:left;width:100%;min-width:0;justify-content:space-between;gap:8px;padding:10px;background:#fffefb;border:1px solid #e3dfd2;border-radius:10px;color:#1f4336}
+#typeTools .face[aria-pressed=true]{border-color:#32664e;background:#e9f1e6;box-shadow:inset 3px 0 #32664e}
+#typeTools .face:hover{border-color:#6e977d}
+#typeTools .face span{font:600 14px/1.4 sans-serif;flex:none}
+#typeTools .face small{display:block;font-size:11px;font-weight:400}
+#typeTools .face strong{min-width:0;font-weight:400;font-size:clamp(18px,5vw,25px);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#facehint{display:block;font-size:12px;line-height:1.6;margin:0 0 10px}
+#typeTools .row{position:sticky;bottom:0;background:#fcfbf4;padding:5px 0}
+#typeTools select{font-size:16px}
+@media(max-width:1140px){.stepper button{padding:7px}}
+@media(max-width:920px){.fhead{flex-wrap:wrap;gap:6px}.fhead .stepper{order:3;width:100%;justify-content:space-between}.stepper button{flex:1;padding:6px 2px;font-size:13px}.stepper em{font-size:12px}.lib .fpanel .issues{width:100%;margin:0}.lib .fpanel .wide{flex-basis:42%}.fhead .saved{display:block;font-size:11px}.fhead>div:last-child{gap:5px}}
+@media(max-width:640px){#shell:has(.fields) section{padding-top:5px}.typeline #faceopen{padding:6px 1px}.typeline button{min-height:35px}dialog:has(#typeTools){padding:14px;max-height:93dvh}#typeTools .face{padding:7px 8px}#typeTools .typegrid{gap:5px;margin:8px 0}#typeTools .face strong{font-size:20px}.fhead .saved{max-width:84px;white-space:normal}.stepper button{font-size:12px}}
+:root{--chivalry:nav,'Kaiti SC','Songti SC',serif}
+.vleaf .vpage .vprose{font-size:4cqw;line-height:1.52;overflow-wrap:anywhere}
+.vleaf .vpage .vpt{font-size:7cqw}
+.vleaf .vpage .vpainting{background-size:cover}
+.proofOnly:after{content:'样稿 · 待核对';position:absolute;right:6%;bottom:4.5%;font-size:2.8cqw;padding:.2em .6em;color:#a03320;border:1px solid #a03320;background:#fff9e8e8;pointer-events:none}
+#flow .issues,#inspector .issues{position:static;display:block;width:auto;transform:none}
+#flow .fbody{flex:1;min-height:0}
+@media(max-width:640px){.fhead{padding:8px 6px}.fhead .brand{gap:2px}.fhead .brand b{font-size:16px}.fhead .saved{font-size:10px}.fhead .stepper{flex-basis:100%}}
+.proofOnly.bitmap:after{top:2.5%;bottom:auto;right:4%;font-size:2.6cqw}
+.vpage .vprose{word-break:break-word}

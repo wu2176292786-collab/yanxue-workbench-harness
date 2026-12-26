@@ -1,0 +1,19 @@
+<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>研学手册编辑器</title>
+<style>/*css*/</style>
+<body>
+<div id="shell">
+<header><div class="brand"><button data-f="workspace" class="outline">‹ Workspace</button><div><b>研学手册</b><small><span class="saved"></span></small></div></div>
+<div class="switch"><button data-do="student">学生手册</button><button data-do="teacher">教师手册</button></div>
+<div class="tools"><button data-do="undo" title="撤销 ⌘Z" aria-label="撤销">↶</button><button data-do="redo" title="重做" aria-label="重做">↷</button><button data-do="project">草稿</button><button data-do="pdf" class="primary">导出 PDF</button></div></header>
+<aside><div class="bar"><b>页面目录</b><small id="count"></small></div><div id="toc"></div><div class="bar"><button data-do="insert">＋ 导入整页图</button><button data-do="dup">复制</button></div></aside>
+<main>
+<div class="bar" id="canvasbar"><div><button data-do="pages" class="mobile">目录</button><span id="path"></span></div><div><button data-do="add">＋ 文字</button><button data-do="ocr">识别图中文字</button><button data-do="ref" aria-pressed="false">看原图</button></div></div>
+<div id="desk"><div id="canvas"></div></div>
+<div class="bar bottom"><div><button data-do="prev" aria-label="上一页">‹</button><button data-do="pages" id="no"></button><button data-do="next" aria-label="下一页">›</button></div><span> A5　148 × 210 mm </span><div><button data-do="minus">−</button><button data-do="fit">适应</button><button data-do="plus">＋</button></div></div>
+</main>
+<section><div class="switch"><button data-do="props">文字编辑</button><button data-do="image">AI 配图</button></div><div id="inspector"></div></section>
+</div>
+<div id="flow" hidden></div><dialog id="pop"></dialog><output id="msg" hidden></output><div id="print"></div>
+<input type="file" hidden id="imageFile" accept="image/png,image/jpeg,image/webp"><input type="file" hidden id="draftFile" accept=".json">
+<script>/*js*/</script>

@@ -9,6 +9,7 @@
  *
  * 这里不调用模型、不调用任何付费或外部服务。
  */
+import { bookRoute } from './handbook-workspace.ts'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -19,7 +20,7 @@ import { expertBook, expertError, expertPlan, expertReceipt, expertResult, plann
 import { a5Progress, impactText, snapshotText, transportRouteText, yuanToMinor } from './format.ts'
 
 export const name = 'dsh-study-planning'
-export const inject = ['tools', 'skills']
+export const inject = ['tools', 'skills', 'webServer']
 
 export interface Config {
   /** 研学数据后端地址；不填用环境变量 YX_STUDY_API_BASE，再不行用本机 8896。 */
@@ -126,6 +127,8 @@ export function apply(ctx: Context, config: Config = {}): void {
   if (confirmMode !== 'ask' && confirmMode !== 'none') throw new Error(`dsh-study-planning: confirmMode 只能是 ask 或 none，收到 ${String(confirmMode)}`)
   resolveTenantToken() // 启动时先校验，不能缓存首签。
   const doFetch = config.fetchImpl ?? fetch
+  const web=(ctx as any).webServer
+  if(web)ctx.effect(()=>web.register({kind:'prefix',path:'/book-studio',handler:bookRoute({base,token:resolveTenantToken,fetcher:doFetch})}), 'study-planning: book workspace')
   // 发请求前从当前执行上下文锁定岗位，异步响应不能借用下一条消息的权限。
   type RequestContext = { draftProjectId?: string; signal?: AbortSignal; access?: PlanningAccess; draftTask: (args: unknown) => unknown }
 

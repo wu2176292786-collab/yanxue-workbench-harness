@@ -1,0 +1,41 @@
+.vleaf{width:100%;container-type:inline-size;background:#fffdf4;box-shadow:0 1px 1px #44513730,3px 3px #f8f3dc,4px 4px 2px #adab9666,0 9px 23px #34423238;--jade:#234f42;--rust:#a3412d;color:#233f35;position:relative;isolation:isolate}
+.vleaf.teacher{--jade:#344d5d;--rust:#865321}
+.vleaf *{box-sizing:border-box}
+.vpage{aspect-ratio:var(--page);position:relative;padding:7cqw 8cqw 8cqw 10cqw;overflow:hidden;font:4.25cqw/1.65 "Songti SC","STSong",serif;background:linear-gradient(90deg,#bba97744,transparent 2%,#92744322 3%,transparent 5%),#fffdf5}
+.tight .vpage{font-size:3.55cqw;line-height:1.5}
+.vpage:before{content:'';position:absolute;inset:3.5cqw 3.5cqw 3.5cqw 5cqw;border:1px solid #bba37099;pointer-events:none;z-index:2}
+.cover .vpage{text-align:center;background:linear-gradient(90deg,#0e3425a8 0%,var(--jade) 3%,#c5b38f 3.3%,#efe5ca 4%,transparent 7%),#fcf5e4}
+.cover .vpage:before{border:1px solid #c9ac74;outline:1px solid #e1cfaa;outline-offset:1cqw;inset:5cqw 4cqw 5cqw 7cqw}
+.vcoverhead{color:var(--jade);font:600 3.6cqw/1.5 "Songti SC",serif;letter-spacing:.45cqw;margin:5cqw auto 4cqw}
+.vtitle{font:700 14.3cqw/1.35 var(--chivalry,"Kaiti SC"),KaiTi,serif;color:var(--jade);position:relative;display:inline-block;max-width:94%;letter-spacing:1cqw;white-space:nowrap}
+.vtitle small{position:absolute;top:2.2cqw;right:-6.3cqw;transform:rotate(5deg);font:600 3.8cqw/5cqw "Songti SC",serif;width:5cqw;background:var(--rust);border-radius:.8cqw;color:#fff9e4;outline:1px solid var(--rust);outline-offset:.4cqw}
+.vsubtitle{font:600 4.2cqw/1.6 "Songti SC",serif;letter-spacing:.55cqw;color:#735630}
+.vscene,.vpainting{background:var(--scene) 80% center/auto 100% no-repeat;mix-blend-mode:multiply;mask-image:linear-gradient(transparent,black 16%,black 76%,transparent)}
+.vscene{height:61cqw;margin:0 -8cqw 3cqw -7cqw;background-position:88% 50%}
+.vschool,.vname{font:600 3.7cqw/2.25 "Songti SC",serif;color:var(--jade)}
+.vname{letter-spacing:.3cqw;font-weight:400}
+.vfolio,.vbottom{font:600 3cqw/1.5 "Songti SC",serif;color:#877044;letter-spacing:.32cqw}
+.vfolio{border-bottom:1px solid #d6bf94;display:flex;justify-content:space-between;padding-bottom:1cqw}
+.vbottom{position:absolute;bottom:6cqw;left:10cqw}
+.vpt{font:700 8.6cqw/1.4 var(--chivalry,"Kaiti SC"),serif;color:var(--jade);margin:3cqw 0 2cqw}
+.vpainting{height:20cqw;background-size:cover;background-position:78% center;margin-bottom:1cqw}
+.vprose{white-space:pre-wrap;margin-bottom:4cqw;overflow-wrap:anywhere}
+.vwrite{height:12.5cqw;font-weight:bold;border-bottom:1px dotted #a49d83;font-size:3.8cqw;padding-top:3cqw}
+.vgridpaper{height:34cqw;background:repeating-linear-gradient(#baba993f 0 1px,transparent 1px 4cqw),repeating-linear-gradient(90deg,#baba993f 0 1px,transparent 1px 4cqw);border:1px solid #d5d5bf}
+.vdiagram{width:100%;height:18cqw;color:#47675e}
+.vleaf .vtable{overflow:visible;max-height:none}
+.vleaf .vtable table{font:inherit;font-size:3.25cqw;line-height:1.4;border-collapse:collapse;width:100%;text-align:left}
+.vleaf .vtable :is(th,td){padding:1.6cqw 1cqw;border:1px solid #cdcdb8;position:static}
+.vleaf th{background:#e9ecdf}
+.tight .vtable :is(td,th){font-size:2.8cqw;padding:1cqw}
+.vstamps{display:grid;grid-template-columns:1fr 1fr;gap:4cqw;justify-items:center}
+.vstamps button{display:block;width:22cqw;height:22cqw;border-radius:50%;font:600 5.6cqw/1.2 "Songti SC",serif;color:#667966;border:1px dashed;background:none;padding:3cqw}
+.vstamps button.lit{transform:rotate(-10deg);color:#a43723;border:1px solid;outline:1px solid;outline-offset:-1.5cqw;background:#fbe9d4}
+.vwrite span{font-weight:400;color:#21594b;font-size:3.35cqw}
+.vleaf .vpage .vtable table{font:3.2cqw/1.36 "Songti SC","STSong",serif!important;width:100%!important;min-width:0!important;table-layout:auto!important}
+.vleaf .vpage .vtable table :is(td,th){font-size:inherit!important;line-height:inherit!important;min-width:0!important;width:auto!important;white-space:normal!important;padding:1.35cqw .95cqw!important;height:auto!important;text-align:left!important}
+.vleaf.tight .vpage .vtable table{font-size:2.85cqw!important}
+.vleaf .vpage .vtable table th{white-space:nowrap!important}
+.vleaf .vpage .vtable table tr{height:auto!important}
+.vleaf .vpage{height:auto;min-height:0}
+.vleaf .vpage .vwrite{height:11.6cqw}
