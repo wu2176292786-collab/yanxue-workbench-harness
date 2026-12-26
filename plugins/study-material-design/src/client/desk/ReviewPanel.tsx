@@ -1,3 +1,4 @@
+import { PressNotice, pressLimit } from './PressNotice.tsx'
 import { SampleDownload } from './SampleDownload.tsx'
 import { BannerPress } from './BannerPress.tsx'
 import { FinalPanel } from './FinalPanel.tsx'
@@ -136,8 +137,9 @@ function ReviewBody({item, dirty, onCopy, locate}:{item:DeskItem; locate(layer:L
           <Proof item={item} v={v}/>
         </div>
         {other && !other.blocked && !v.blocked && <p>第 {other.version} 版与第 {version} 版 · {differences(other.design,v.design)}</p>}
-        {latest && !dirty && !busy && item.materialId==='banner' && item.sizeIndex===7 &&
-          doc.access.role==='owner' && doc.effectiveFinalIds?.includes(item.id) && <BannerPress item={item}/>}
+        {latest && !item.removedAt && (!dirty && !busy && !pressLimit(doc,item) &&
+          doc.access.role==='owner' && doc.access.canWrite && doc.effectiveFinalIds?.includes(item.id)
+          ? <BannerPress item={item}/> : <PressNotice doc={doc} {...item}/>)}
       </section>
       <section key={version} className="md-comments">
         {latest && !v.blocked && !item.removedAt && <ProofChecks item={item} locate={locate}

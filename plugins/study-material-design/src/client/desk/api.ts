@@ -25,6 +25,7 @@ export async function deskEnabled(signal?: AbortSignal) {
 type DeskProject = Pick<Project, 'projectId' | 'name' | 'school' | 'theme' | 'activityDate' | 'location' | 'audience' | 'headcount' | 'courses' | 'brandColor' | 'updatedAt'>
 export type DeskChoice = DeskProject & { deskUpdatedAt: number | null }
 export interface DeskDoc {
+  pressCapability?: {state:'closed'|'offline'|'available';bannerSizeIndex:number}
   effectiveFinalIds?: string[]
   factChanges?: Record<string,import('./FactReview.tsx').FactChange[]>
   generation?: import("./quotes.ts").Generation

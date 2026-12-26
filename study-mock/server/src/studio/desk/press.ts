@@ -29,6 +29,15 @@ function check(source:DeliverySource, input:Record<string,unknown>) {
 }
 
 export type Press = ReturnType<typeof registerPress>;
+export function pressCapability(press?:Press) {
+  const bannerSizeIndex=7;
+  if (process.env.YX_DESK_PRESS!=='on') return {state:'closed',bannerSizeIndex};
+  try {
+    if (press?.deskOnline()) return {state:'available',bannerSizeIndex};
+  } catch { /* 制版服务异常时，仍可打开项目并下载审稿包。 */ }
+  return {state:'offline',bannerSizeIndex};
+}
+
 // 键由计划序列化而来，保留标准条幅的字段顺序，以便找回原有任务。
 function pressPlan({mmW,mmH,trimW,trimH,width,height}:typeof standardBanner) {
   return {engine:'desk-banner-v1', mmW, mmH, bleed:3, dpi:75, pageScale:10, trimW, trimH,
