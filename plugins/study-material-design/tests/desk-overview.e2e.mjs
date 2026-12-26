@@ -1,6 +1,17 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {mkdir} from 'node:fs/promises'
+import {resolve} from 'node:path'
 import {deskBrowser} from './desk-browser.mjs'
+
+async function capture(page,name) {
+  if (!process.env.DESK_EVIDENCE) return
+  const dir=resolve(process.env.DESK_EVIDENCE,'集成版')
+  await mkdir(dir,{recursive:true})
+  await page.evaluate(()=>document.fonts.ready)
+  await page.screenshot({path:resolve(dir,name+'.png'),animations:'disabled',
+    mask:[page.getByText(/t_[a-z0-9]{16}/)],maskColor:'#63718a'})
+}
 
 test('T12 · 首次进入仅一份项目摘要，键盘开始整套设计并查看试排配色',async t=>{
   const {page,button,go}=await deskBrowser(t,{viewport:{width:390,height:844}})
@@ -35,6 +46,7 @@ test('T12 · 总览能从下一步定位版本，退回后优先处理该件',as
   const box=await action.boundingBox()
   assert.ok(box.y>=0 && box.y+box.height<=844)
   assert.equal(await page.getByRole('region',{name:'物料设计台'}).evaluate(el=>el.scrollWidth),390)
+  await capture(page,'09-窄屏总览')
   await action.press('Enter')
   await button('提交第 1 版审稿').click()
   await button('退回修改').click()
@@ -79,6 +91,7 @@ test('T08 · 改期逐件核对稿面，提醒联系旧件收件方，重开副�
   assert.match(await facts.innerText(),/2027-04-12 → 2027-04-19/)
   assert.match(await facts.innerText(),/稿上实际值「4 月上旬」/)
   assert.match(await facts.innerText(),/联系校办/)
+  await capture(page,'10-改期复核')
   await button('保留手改，同步其余').click()
   await page.getByText('复核记录（1）').waitFor()
   await button('查看终稿并重开').click()
@@ -178,6 +191,7 @@ test('T08 · 另一端保存含字版后改期，换底图再同步，不改无�
   const facts=page.getByRole('article').filter({hasText:'#001'})
   assert.match(await facts.innerText(),/换用无字底图/)
   assert.equal(await facts.getByRole('button',{name:'确认同步'}).count(),0)
+  await capture(page,'11-含字稿')
   await facts.getByRole('button',{name:'查看此件'}).click()
   assert.equal(await page.getByPlaceholder('填写日期').isDisabled(),true)
   await page.getByLabel('底图',{exact:true}).selectOption('')
@@ -189,4 +203,24 @@ test('T08 · 另一端保存含字版后改期，换底图再同步，不改无�
   await button(/#004 手册封面/).first().click()
   await page.getByText('已保存 · 第 2 版').waitFor()
   assert.equal(await page.getByPlaceholder('填写日期').inputValue(),'')
+})
+
+test('T12 · 键盘从全部待办直达指定稿件，送审断网错误可定位',async t=>{
+  let offline=true
+  const {page,button}=await startSet(t,{intercept:async({route,data})=>{
+    if (offline && data?.command==='submitReview') {await route.abort();return true}
+  }})
+  await button('全部待办').press('Enter')
+  const tasks=page.getByRole('dialog',{name:'全部待办'})
+  assert.equal(await tasks.getByRole('button',{name:/第 1 版/}).count(),4)
+  await tasks.getByRole('button',{name:/#003 学生胸牌/}).press('Enter')
+  const dialog=page.getByRole('dialog',{name:'版本与审稿'})
+  assert.match(await dialog.innerText(),/#003 学生胸牌/)
+  await button('提交第 1 版审稿').press('Enter')
+  const error=dialog.getByRole('alert').filter({hasText:/无法连接/})
+  await error.waitFor()
+  assert.equal(await error.evaluate(el=>el===document.activeElement),true)
+  offline=false
+  await button('提交第 1 版审稿').press('Enter')
+  await page.getByLabel(/校方确认人/).waitFor()
 })

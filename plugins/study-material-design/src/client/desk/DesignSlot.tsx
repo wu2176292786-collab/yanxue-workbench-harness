@@ -121,10 +121,10 @@ export function DesignSlot() {
   return <section className="md-design">
     <style>{designCss}</style>
     {overview && <NextTask draft={draft} frozen={frozen} choose={choose} review={openReview}
-      delivery={()=>{setFilter('');setDelivery(true)}} facts={()=>{
-        summaryRef.current?.scrollTo(0,0)
-        summaryRef.current?.focus()
-        summaryRef.current?.scrollIntoView({block:'start'})
+      delivery={()=>{setFilter('');setDelivery(true)}} facts={target=>{
+        const row=document.getElementById('md-fact-'+target.id)
+        row?.focus({preventScroll:true})
+        row?.scrollIntoView({block:'nearest'})
       }}/>}
     <div className="md-tools md-actions">
       <strong>{overview ? '整套总览' : '单件设计'} · {all.length} 件</strong>
