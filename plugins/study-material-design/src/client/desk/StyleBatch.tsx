@@ -18,7 +18,7 @@ export const openStyleBatch = () => window.dispatchEvent(new Event('desk:open-st
 
 function differences(item:DeskItem,next:Design) {
   const before = current(item).design
-  const font = {sans:'黑体',serif:'宋体'}
+  const font = item.fixedFonts ? {sans:'思源黑体',serif:'霞鹜文楷'} : {sans:'黑体',serif:'宋体'}
   const changes:string[] = []
   const oldColors=paletteOf(before), colors=paletteOf(next)
   if (colors.some((color,i)=>color!==oldColors[i])) changes.push('色板 '+oldColors.join('、')+' → '+colors.join('、'))

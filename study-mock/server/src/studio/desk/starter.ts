@@ -1,3 +1,4 @@
+import {glyphsFor} from './glyphs.ts'
 import {createHash} from 'node:crypto'
 import {requireVisual,type VisualVersion} from './visual.ts'
 import {unresolvedFacts} from './factBindings.ts'
@@ -42,7 +43,7 @@ function initial(item:DeskItem,ctx:DeskContext,theme:Coast|'neutral'|VisualVersi
     ['date',banner?74:orbit?84:folio?85:poster?36:31,banner?98:poster?36:32,banner?17:poster?6:7]
   ] as const) {
     if(!next[key])continue
-    if (visual) next=changeStyle(next,key,{font:visual.font},item)
+    if (item.fixedFonts) next=changeStyle(next,key,{font:visual?.font ?? 'sans'},item)
     const room=next.logo && !banner && key==='activity' && y===6 ? .58 : banner ? .74 : .84
     for(let size=limit;size>=12;size--) {
       next=changeStyle(next,key,{y,size},item)
@@ -72,6 +73,7 @@ function prepare(ctx:DeskContext,{rows,theme,visualVersion,briefVersion,expected
       throw new HttpError(409,'size_changed','请核对原清单规格，自定义尺寸需另行制作')
     itemCommands.createItem!(ctx,{...row,sizeIndex:source?.sizeIndex ?? row.sizeIndex})
     const item=items(ctx.state).at(-1)!
+    if (!legacy) item.fixedFonts=true
     if (!legacy && (row.quantityPending===true || (!source && row.quantity===undefined && !item.perStudent))) {
       item.quantityPending=true
       item.quantity=0
@@ -105,7 +107,8 @@ export function previewSet(ctx:DeskContext,input:Record<string,unknown>,revision
   // 新建件只会追加，不修改原件。试排与保存都在独立列表里完成全批校验。
   const state={...ctx.state,items:[...items(ctx.state)]}
   const created=prepare({...ctx,state},input)
-  const previewId=digest([revision,selection(input),created.map(i=>[
+  const glyphs=glyphsFor(created.map(item=>({item,design:current(item).design})))
+  const previewId=digest([revision,selection(input),glyphs,created.map(i=>[
     i.quantity,i.sizeIndex,current(i).design,ctx.sheetRows.find(r=>r.id===i.rowId)?.rev,
   ])])
   return {items:created,previewId}

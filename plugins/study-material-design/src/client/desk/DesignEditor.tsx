@@ -65,7 +65,7 @@ function Properties({item,design,editor,disabled}:{item:DeskItem;design:Design;e
     <legend>{layerNames[layer]}属性</legend>
     <div className="md-line">
       {layer!=='logo' && <label>字体<select value={style.font} onChange={e=>patch({font:e.target.value as typeof style.font})}>
-        <option value="sans">系统黑体</option><option value="serif">系统宋体</option>
+        <option value="sans">{item.fixedFonts?'思源黑体':'系统黑体'}</option><option value="serif">{item.fixedFonts?'霞鹜文楷':'系统宋体'}</option>
       </select></label>}
       <label>{layer==='logo'?'标识大小':'字号'}
         <NumberField min={12} max={limit} value={style.size} change={size=>patch({size})}/>

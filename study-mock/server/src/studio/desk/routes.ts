@@ -1,3 +1,4 @@
+import { glyphsFor } from './glyphs.ts';
 import { previewSet, createSet, redactReceipts } from './starter.ts';
 import { longBannerEnabled } from './bannerSpec.ts';
 import {paidPilot,paidSettings} from './paid.ts';
@@ -32,7 +33,7 @@ import { hasScope } from '../../tenant/auth.ts';
 import type { WorkspaceRole } from '../../workspaces/model.ts';
 import type { StudioRouteCtx } from '../routes.ts';
 import { actorOf } from '../../browser-proof.ts';
-import { current, items, redactItems, type Design } from './items.ts';
+import { current, items, redactItems, type DeskItem, type Design } from './items.ts';
 import { commands } from './commands.ts';
 import { assertMigratedPilot, assertPrivateDesk, conflict, openDesk, tenantDeskKey } from './store.ts';
 import type { DeskAccess, DeskAsset, DeskContext } from './types.ts';
@@ -370,7 +371,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
       function respond(resolved: ResolvedDirections, readOnly=false) {
         const snapshot = store.load(deskKey);
         const brief = () => briefView(project, planning, snapshot.state, team);
-        const view = () => {
+        const view = (preview:DeskItem[]=[]) => {
           const facts = brief();
           const source = {brief:facts,state:snapshot.state,assets};
           // 简报变了只标记 stale，不自动刷新方向卡；stale 对照响应时刻的简报字段值指纹，
@@ -378,7 +379,9 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
           const directionsMeta = {stale:resolved.inputVersion!==inputVersionOf(facts), source:resolved.source,
             briefVersion:resolved.briefVersion, generatedAt:resolved.generatedAt, sparse:resolved.sparse, sceneType:resolved.sceneType,
             fingerprint:resolved.fingerprint};
-          return {paid:paid?.view({ctx:{...context,sheetRows:originals}}),generation:generationView({state:snapshot.state,access}),brief: facts,
+          const glyphs=glyphsFor([...items(snapshot.state),...preview].filter(i=>!i.removedAt && !current(i).blocked)
+            .map(item=>({item,design:current(item).design})),false)
+          return {glyphs,paid:paid?.view({ctx:{...context,sheetRows:originals}}),generation:generationView({state:snapshot.state,access}),brief: facts,
             directions: resolved.directions, directionsMeta,
             factChanges:factChanges(source), proofs:proofs(source), effectiveFinalIds:effectiveFinalIds(source)};
         };
@@ -403,7 +406,7 @@ export function registerDeskRoutes(app: FastifyInstance, ctx: Dependencies) {
           redactResults(context);
           redactItems(snapshot.state, assets);
           redactVisuals(snapshot.state, assets);
-          return { ...details, ...snapshot, ...view(), ...extra };
+          return { ...details, ...snapshot, ...view(extra.previewSet?.items), ...extra };
         }
 
         // 形状校验已在方向解析前完成，这里只剩依赖快照的核对与分发。

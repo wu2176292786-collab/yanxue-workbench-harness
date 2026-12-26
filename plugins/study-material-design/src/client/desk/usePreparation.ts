@@ -9,6 +9,7 @@ import {checklist,setPayload,type Choice,type Plan} from './preparation.ts'
 import {formatNames} from './formats.ts'
 
 type Preview=NonNullable<DeskDoc['previewSet']> & {
+  glyphs?:DeskDoc['glyphs']
   themeName:string
   revision:number
   payload:ReturnType<typeof setPayload>
@@ -22,7 +23,6 @@ type Batch={
 }
 type Local={plan:Plan;pending?:Batch;resume?:boolean}
 type Receipt={requestId:string;actorId:string;itemIds:string[]}
-
 
 // 先重新取得有权限的项目文档。浏览器只保留本标签页的清单输入和原批请求，不缓存画面或素材。
 function restore(doc:DeskDoc,single:boolean):Local|undefined {
@@ -106,7 +106,7 @@ export function usePreparation(onCreated?: (item:DeskItem)=>void) {
       const next=await run('previewSet',payload)
       if (!next.previewSet?.previewId || next.previewSet.items.length!==selected.length)
         throw Error('未取得完整预览，请重新核对。')
-      setPreview({...next.previewSet,payload,themeName,revision:next.revision})
+      setPreview({...next.previewSet,glyphs:next.glyphs,payload,themeName,revision:next.revision})
     } catch (e) {
       setError(e instanceof Error ? e.message : '试排失败，请重新核对。')
       await reload().catch(()=>{})

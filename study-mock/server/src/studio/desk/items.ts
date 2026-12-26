@@ -1,3 +1,4 @@
+import { glyphsFor } from './glyphs.ts';
 import { isDeepStrictEqual } from 'node:util';
 import {consistentWords,permitsLettering,validWords} from './pictureText.ts';
 import { bannerSpec } from './bannerSpec.ts';
@@ -47,6 +48,7 @@ export interface DesignVersion {
   blocked?: boolean;
 }
 export interface DeskItem {
+  fixedFonts?:true;
   id: string;
   number: number;
   rowId: string | null;
@@ -196,6 +198,7 @@ export function readDesign(ctx: DeskContext, input: unknown): Design {
 
 export function appendVersion(ctx: DeskContext, item: DeskItem, design: Design) {
   assertEditable(item);
+  if (item.fixedFonts) glyphsFor([{item,design}]);
   // 复制会新建空白件。按授权素材三元组追溯整个项目的原稿，换图后再选回也不能改写像素中的原文。
   const ref = design.background;
   const changedWords = ref && items(ctx.state).some(row => row.versions.some(({design: prior}) => {
@@ -235,6 +238,7 @@ export function copyVersion(ctx:DeskContext,item:DeskItem,source:DesignVersion,d
   const copy=items(ctx.state).at(-1)!;
   const count=Number(source.facts?.headcount);
   copy.name=item.name;
+  copy.fixedFonts=item.fixedFonts;
   copy.badgeRole=badgeRole(item);
   copy.quantity=source.quantity ?? (item.perStudent && Number.isSafeInteger(count) && count>0 ? count : item.quantity);
   copy.perStudent=item.perStudent;

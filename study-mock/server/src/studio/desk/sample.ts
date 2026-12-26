@@ -1,3 +1,4 @@
+import { glyphsFor } from './glyphs.ts';
 import { changesFor } from './factReview.ts';
 import { isEffectiveFinal } from './final.ts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -88,7 +89,7 @@ export async function artworkSvg(source:DeliverySource, item:DeskItem, reserveRe
   for (const ref of [design.background,design.logo]) {
     if (ref) urls.set(ref,await inlineImage(source.file(ref)));
   }
-  const {width,height,root} = artwork(item,design,ref=>urls.get(ref)!);
+  const {width,height,root} = artwork(item,design,ref=>urls.get(ref)!,glyphsFor([{item,design}]));
   // 图中的中文字没有可供避让的坐标。只在审稿预览中预留提示栏，保持比例，不裁切，不改送印数据。
   let content=xml(root);
   if (reserveReviewStrip) {

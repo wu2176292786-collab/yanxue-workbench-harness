@@ -182,3 +182,14 @@ test('T04 胸牌活动行合并校名后超限，指明出错行且整批不写�
   assert.equal(await button('确认保存 4 件').count(),0)
   assert.deepEqual((await read()).state,before.state)
 })
+
+test('T04 缺少字形时提示调整文字重新预览，不显示可保存试排',async t=>{
+  const {page,go,f,button,read}=await deskBrowser(t)
+  await f.store.patchProject(f.projectId,{school:'阳光🪐小学'})
+  await go()
+  await button('整套设计').click()
+  await button('免费预览 4 件').click()
+  await page.getByRole('alert').filter({hasText:/缺少.*字形.*重新预览/}).waitFor()
+  assert.equal(await button('确认保存 4 件').count(),0)
+  assert.equal((await read()).revision,0)
+})

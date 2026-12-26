@@ -186,6 +186,21 @@ async function markBounds(bytes) {
   return [left/width,top/height,right/width,bottom/height]
 }
 
+// 归一到相同画幅，比较标题实际墨迹，排除上方审稿水印、标识和下方日期。
+async function titleInk(bytes) {
+  const gray=await require('sharp')(bytes).resize(320,480,{fit:'fill'}).greyscale().blur(1.3).raw().toBuffer()
+  return gray.subarray(60*320,145*320)
+}
+async function compareTitle(preview,image) {
+  const [a,b]=await Promise.all([titleInk(preview),titleInk(image)])
+  let ink=0,difference=0
+  for(let i=0;i<a.length;i++) {
+    ink+=Math.max(0,235-a[i])
+    difference+=Math.abs(a[i]-b[i])
+  }
+  assert.ok(ink>10000 && difference/ink<.45,'试排与重开、下载标题字形差异过大 '+(difference/ink).toFixed(3))
+}
+
 if (!baseline) test('T04 · 长校名与授权标识从单件试排到重开、审稿 PNG 保留位置和比例',async t=>{
   const {f,go,page,button} = await deskBrowser(t,{viewport:{width:1440,height:1240}})
   const school='山海新区实验小学教育集团第一附属实验小学东校区'
@@ -206,11 +221,15 @@ if (!baseline) test('T04 · 长校名与授权标识从单件试排到重开、�
   const dialog=page.getByRole('dialog')
   const art=dialog.getByRole('img',{name:title})
   await art.waitFor()
-  assert.match(await dialog.innerText(),/主标题宋体.*标识 模拟校徽/)
+  assert.match(await dialog.innerText(),/主标题霞鹜文楷.*标识 模拟校徽/)
   assert.ok((await art.textContent()).includes(school))
   if (output) await mkdir(output,{recursive:true})
   const preview=await art.screenshot()
   const bounds=await markBounds(preview)
+  const refreshed=page.waitForResponse(r=>r.request().method()==='GET' && r.url().endsWith('/studio/desk'))
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
+  await refreshed
+  await compareTitle(preview,await art.screenshot())
   await button('确认保存 1 件').click()
   await button('放大画布').waitFor()
   await page.reload()
@@ -227,6 +246,7 @@ if (!baseline) test('T04 · 长校名与授权标识从单件试排到重开、�
   const sample=await readFile(await file.path())
   for (const [name,content] of [['试排',preview],['重开审稿',review],['下载审稿',sample]]) {
     if (output) await writeFile(join(output,'T04-'+name+'.png'),content)
+    await compareTitle(preview,content)
     const actual=await markBounds(content)
     assert.ok(actual.every((v,i)=>Math.abs(v-bounds[i])<0.01),name+'标识位置偏移')
   }

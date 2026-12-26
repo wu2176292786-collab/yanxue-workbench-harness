@@ -39,6 +39,7 @@ export interface DesignVersion {
   blocked?: boolean;
 }
 export interface DeskItem {
+  fixedFonts?:true;
   id: string;
   number: number;
   rowId: string | null;

@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {Zoom} from './Artboard.tsx'
 import {useDesk} from './context.tsx'
 import {DesignPreview} from './DesignPreview.tsx'
+import type {Glyphs} from './artwork.ts'
 import {current,dimensions,findAsset,itemSize,type DeskItem} from './items.ts'
 import {styleOf,templates} from './layout.ts'
 import {paletteOf} from './palette.ts'
@@ -14,15 +15,15 @@ function Details({item}:{item:DeskItem}) {
   return <>
     <b>{item.name} · {item.quantityPending ? '印量待核对' : item.quantity+' 份'}</b>
     <small>{dimensions(item)} · {templates.find(t=>t.id===design.template)?.name}排版 · 主标题
-      {styleOf(design,'title',item).font==='sans'?'黑体':'宋体'} · {logo?'标识 '+logo.filename:'无标识'}</small>
+      {styleOf(design,'title',item).font==='sans'?'思源黑体':'霞鹜文楷'} · {logo?'标识 '+logo.filename:'无标识'}</small>
     <small aria-label={'配色 · '+colors.join(' / ')}>配色 {colors.map((color,index)=>
       <i key={index} title={['文字','强调','纸色'][index]+' '+color} style={{display:'inline-block',verticalAlign:'middle',marginLeft:4,
         background:color,border:'1px solid #80808055',width:22,height:13,borderRadius:4}}/>)}</small>
   </>
 }
 
-type Props = {items:DeskItem[];themeName:string;excluded:string;close():void;save():void;blocked:string}
-export function SetPreview({items,themeName,excluded,close,save,blocked}:Props) {
+type Props = {glyphs?:Glyphs;items:DeskItem[];themeName:string;excluded:string;close():void;save():void;blocked:string}
+export function SetPreview({glyphs,items,themeName,excluded,close,save,blocked}:Props) {
   const dialog=useRef<HTMLDialogElement>(null)
   const [large,show]=useState<DeskItem>()
   const [zoom,setZoom]=useState(100)
@@ -44,7 +45,7 @@ export function SetPreview({items,themeName,excluded,close,save,blocked}:Props) 
       <Details item={large}/>
       <div className="md-enlarge" tabIndex={0}>
         <div style={{width:'calc(min(100%, '+(width*64)+'dvh) * '+zoom/100+')'}}>
-          <DesignPreview item={large}/>
+          <DesignPreview glyphs={glyphs} item={large}/>
         </div>
       </div>
     </> : <>
@@ -52,7 +53,7 @@ export function SetPreview({items,themeName,excluded,close,save,blocked}:Props) 
         {items.map(i=><button type="button" key={i.id} aria-label={'放大'+i.name}
           data-banner={i.materialId==='banner'} onClick={()=>{show(i);setZoom(120)}}>
           <span style={{width:'min(100%, '+(itemSize(i).w/itemSize(i).h*(items.length===1?48:32))+'dvh)'}}>
-            <DesignPreview item={i}/>
+            <DesignPreview glyphs={glyphs} item={i}/>
           </span>
           <Details item={i}/>
         </button>)}
