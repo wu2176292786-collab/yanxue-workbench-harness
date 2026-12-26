@@ -1,3 +1,4 @@
+import {useRef} from 'react'
 import {useDesk} from './context.tsx'
 import {current,editable,itemLabel,items,type DeskItem} from './items.ts'
 import {reviewFor} from './ReviewPanel.tsx'
@@ -48,11 +49,12 @@ type Props={
   frozen:boolean
   choose(item:DeskItem):void
   review(item:DeskItem):void
-  facts():void
+  facts(item:DeskItem):void
   delivery():void
 }
 export function NextTask({draft,frozen,choose,review,facts,delivery}:Props) {
   const {doc,setIntent}=useDesk()
+  const dialog=useRef<HTMLDialogElement>(null)
   const groups=new Map<Action,DeskItem[]>()
   for (const item of items(doc)) {
     const step=task(doc,item,draft)
@@ -69,12 +71,13 @@ export function NextTask({draft,frozen,choose,review,facts,delivery}:Props) {
   const item=group[0]!
   const [label,button,role]=actions[primary]
   const count=order.reduce((n,key)=>n+(key==='delivery'?0:groups.get(key)!.length),0)
-  function start(){
-    if (primary==='facts') return facts()
-    if (primary==='delivery') return delivery()
-    if (primary==='brief') return setIntent('brief')
-    if (primary==='edit' || primary==='conflict') return choose(item)
-    review(item)
+  function start(key:Action,target:DeskItem) {
+    dialog.current?.close()
+    if (key==='facts') return facts(target)
+    if (key==='delivery') return delivery()
+    if (key==='brief') return setIntent('brief')
+    if (key==='edit' || key==='conflict') return choose(target)
+    review(target)
   }
   return <section className="md-next" aria-label="下一步">
     <div>
@@ -82,6 +85,21 @@ export function NextTask({draft,frozen,choose,review,facts,delivery}:Props) {
       <small>{can(primary)?role:'请'+role+'处理'} · {itemLabel(item)} · 第 {current(item).version} 版</small>
     </div>
     {order.length>1 && <small>{order.filter(k=>k!==primary).map(k=>actions[k][0]+' '+groups.get(k)!.length+' 件').join(' · ')}</small>}
-    {can(primary) && <button type="button" className="md-primary" disabled={frozen} onClick={start}>{button}</button>}
+    <div className="md-next-actions">
+      {count>0 && <button type="button" onClick={()=>dialog.current?.showModal()}>全部待办</button>}
+      {can(primary) && <button type="button" className="md-primary" disabled={frozen} onClick={()=>start(primary,item)}>{button}</button>}
+    </div>
+    <dialog className="md-tasks" ref={dialog} aria-label="全部待办">
+      <div className="md-tools"><strong>待处理 {count} 件</strong>
+        <button type="button" onClick={()=>dialog.current?.close()}>关闭待办</button></div>
+      {order.filter(k=>k!=='delivery').map(key=><section key={key}>
+        <b>{actions[key][0]} · {actions[key][2]}</b>
+        {groups.get(key)!.map(target=><button type="button" key={target.id} disabled={frozen}
+          onClick={()=>can(key)?start(key,target):choose(target)}>
+          {itemLabel(target)} · 第 {current(target).version} 版
+          <small>{can(key)?actions[key][1]:'查看此件'}</small>
+        </button>)}
+      </section>)}
+    </dialog>
   </section>
 }

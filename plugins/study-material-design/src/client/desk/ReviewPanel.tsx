@@ -108,6 +108,8 @@ function ReviewBody({item, dirty, onCopy, locate}:{item:DeskItem; locate(layer:L
     ['owner','admin'].includes(doc.access.role)
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
+  const alert=useRef<HTMLParagraphElement>(null)
+  useLayoutEffect(()=>{if (error) alert.current?.focus()},[error])
   const act = async (command:string, payload:Record<string,unknown>={}, form?:HTMLFormElement) => {
     setBusy(true)
     setError('')
@@ -132,7 +134,7 @@ function ReviewBody({item, dirty, onCopy, locate}:{item:DeskItem; locate(layer:L
         <button type="button" className="md-primary" disabled={busy || dirty} onClick={()=>void act('submitReview')}>提交{label}审稿</button>}
       {dirty && !item.removedAt && <small>这里只显示已保存版本，操作前请先保存修改。</small>}
     </div>
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert" tabIndex={0} ref={alert}>{error}</p>}
     <div className="md-compare">
       <section>
         <div className="md-proofs">

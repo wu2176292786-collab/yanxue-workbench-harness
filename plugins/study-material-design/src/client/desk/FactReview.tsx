@@ -59,7 +59,7 @@ export function FactReview({draft,choose,openReview}:{draft:Draft;openReview(ite
       const copy=all.find(i=>i.id===reopened?.nextItemId)
       const manual=changes.some(c=>c.conflict)
       const disabled=busy || draft.saving
-      return <article className="md-tools" key={item.id}>
+      return <article className="md-tools" id={'md-fact-'+item.id} tabIndex={-1} key={item.id}>
         <div><b>{itemLabel(item)} · 第 {v.version} 版 · {statuses[item.status]}</b>
           {changes.map(c=><small key={c.label}>{c.label}　{c.from || '未填'} → {c.to || '未填'}
             <br/>{c.conflict?'手改冲突':'绑定资料'} · 稿上实际值「{c.value}」→「{c.after}」</small>)}
