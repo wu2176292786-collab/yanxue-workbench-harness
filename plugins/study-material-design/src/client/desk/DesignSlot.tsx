@@ -1,3 +1,4 @@
+import {NextTask} from './NextTask.tsx'
 import { Delivery, filtered } from './Delivery.tsx'
 import { VisualSlot } from './VisualSlot.tsx'
 import { FactReview } from './FactReview.tsx'
@@ -27,6 +28,9 @@ export function DesignSlot() {
   const all = items(doc)
   const [filter,setFilter] = useState('')
   const [preset,setPreset] = useState<QuotePreset>()
+  const [delivery,setDelivery]=useState(false)
+  const [review,setReview]=useState('')
+  const summaryRef=useRef<HTMLElement>(null)
   const [selected, setSelected] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -60,6 +64,7 @@ export function DesignSlot() {
     setSelected(item.id)
     setIntent('single')
   }
+  const openReview=(item:DeskItem)=>{choose(item);setReview(item.id)}
   const command = async (name: string, payload: Record<string,unknown>) => {
     setBusy(true)
     setError('')
@@ -85,11 +90,11 @@ export function DesignSlot() {
   const visible = overview ? filtered(doc,filter) : all
   const frozen = busy || draft.saving
   const fields = doc.brief?.fields
-  const summary = overview && <section className="md-summary" aria-label="项目与进度">
+  const summary = overview && <section ref={summaryRef} tabIndex={-1} className="md-summary" aria-label="项目与进度">
     <strong>{fields?.name.value || doc.project.name}</strong>
     <small>{[fields?.school.value ?? doc.project.school, fields?.activityDate.value ?? doc.project.activityDate,
       fields?.location.value ?? doc.project.location].filter(Boolean).join(' · ')}</small>
-    <FactReview draft={draft} choose={choose}/>
+    <FactReview openReview={openReview} draft={draft} choose={choose}/>
     {!!all.length && <div className="md-counts">
       {Object.entries(statuses).map(([key, label])=><span key={key}>{label} <b>{all.filter(i=>i.status===key).length}</b></span>)}
     </div>}
@@ -97,11 +102,17 @@ export function DesignSlot() {
   </section>
   return <section className="md-design">
     <style>{designCss}</style>
+    {overview && <NextTask draft={draft} frozen={frozen} choose={choose} review={openReview}
+      delivery={()=>{setFilter('');setDelivery(true)}} facts={()=>{
+        summaryRef.current?.scrollTo(0,0)
+        summaryRef.current?.focus()
+        summaryRef.current?.scrollIntoView({block:'start'})
+      }}/>}
     <div className="md-tools md-actions">
       <strong>{overview ? '整套总览' : '单件设计'} · {all.length} 件</strong>
-      {overview && !!all.length && <Delivery filter={filter} change={setFilter} dirty={draft.changes}/>}
+      {overview && !!all.length && <Delivery open={delivery} setOpen={setDelivery} filter={filter} change={setFilter} dirty={draft.changes}/>}
       <StyleBatch dirty={draft.changes} onQuote={ids=>openQuote({mode:'batch',ids})}/>
-      <ReviewPanel selectLayer={editor.select} active={overview ? undefined : active} dirty={draft.dirty} frozen={frozen} choose={choose}/>
+      <ReviewPanel id={review} setId={setReview} selectLayer={editor.select} active={overview ? undefined : active} dirty={draft.dirty} frozen={frozen} choose={choose}/>
       {doc.access.canWrite && <button type="button" disabled={frozen} onClick={()=>setIntent('add')}>
         <Plus size={16}/>补做一件
       </button>}
@@ -110,7 +121,7 @@ export function DesignSlot() {
     {!overview && active && ((doc.state.jobs ?? []) as {itemId:string;status:string}[]).some(j=>
       j.itemId===active.id && ['queued','dispatched','processing','unknown'].includes(j.status)) &&
       <p role="status">此件有在途任务。改稿、锁定或移除后，已派单项仍按回执结算，结果只归原版本。</p>}
-    {active && <DraftNotice item={active} draft={draft} choose={choose}/>}
+    {!overview && active && <DraftNotice item={active} draft={draft} choose={choose}/>}
     {!all.length ? <p>尚无物料</p> : <div className="md-work" data-overview={overview}
       data-left={overview || editor.left} data-right={editor.right}
       onKeyDown={e=>{
@@ -138,7 +149,7 @@ export function DesignSlot() {
             onClick={()=>void command('setLayout',{layout:doc.state.layout==='list'?'grid':'list'})}>
             {doc.state.layout==='list'?'切换网格':'切换主次'}</button>
         </div>
-        <VisualSlot/>
+        <details className="md-direction"><summary>项目主视觉 · 查看与调整</summary><VisualSlot/></details>
         {!visible.length && <p>当前筛选没有物料，请切换筛选范围</p>}
         <div className="md-art-grid" style={{gridTemplateColumns:
           'repeat(auto-fill,minmax(min(100%,'+Math.round((doc.state.layout==='list'?1.4:1.6)*zoom)+'px),1fr))'}}
