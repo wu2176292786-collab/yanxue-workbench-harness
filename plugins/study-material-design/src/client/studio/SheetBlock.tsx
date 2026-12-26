@@ -59,7 +59,7 @@ export function SheetBlock({ store, snap, icons, onOpen, checkbox, onLocate }: {
       {pending > 0 && <button type="button" className="yx-ms-link" disabled={busy !== null} onClick={confirmAll}>全部确认（{pending}）</button>}
     </div>
     {run && !items.some(i=>i.run?.id===run.id && i.run.background) && <p className="yx-ms-sheet-run" role="status">
-      <span>已批准 {run.total} 张：已发起 {run.claimed}，已归档 {run.archived}{run.outdated > 0 && `，${run.outdated} 行内容改过需重新批准`}</span>
+      <span>已批准 {run.total} 张，待发确认指令 {run.remaining}，助手已接单 {run.claimed}，已归档 {run.archived}{run.outdated > 0 && `，${run.outdated} 行内容改过需重新批准`}</span>
       {run.remaining + run.outdated > 0 && <button type="button" className="yx-ms-link" disabled={busy !== null} onClick={() => void stopRun()}>停止剩下的</button>}
     </p>}
     {snap.error && <p className="yx-ms-error" role="alert">{snap.error} <button type="button" className="yx-ms-link" onClick={() => void store.reload()}>重试</button></p>}
@@ -81,7 +81,8 @@ export function SheetBlock({ store, snap, icons, onOpen, checkbox, onLocate }: {
             ? item.acceptance.acceptedWarnings ? '已验收并接受风险' : '用户已验收'
             : '历史归档，无验收记录'}</small>}
           <i className="yx-ms-chip" data-tone={item.supported ? STATE_TONE[item.state ?? ''] : 'mute'}>
-            {item.run?.background ? item.stateLabel : item.supported ? (item.run && !item.run.claimed && item.run.valid && item.state === 'ready' ? '待发确认指令' : item.stateLabel) : item.assetId ? '已归档' : '不支持'}{item.addedBy === 'agent' && !item.confirmed ? (item.requestedAs ? ' · 你点名的' : ' · 助手提议') : ''}
+            {item.run?.background ? item.stateLabel : item.supported ? (item.run?.valid && !item.run.claimed ? '待发确认指令' :
+              item.run?.claimed && item.state==='requested' ? '助手已接单' : item.stateLabel) : item.assetId ? '已归档' : '不支持'}{item.addedBy === 'agent' && !item.confirmed ? (item.requestedAs ? ' · 你点名的' : ' · 助手提议') : ''}
           </i>
         </span>
       </button>

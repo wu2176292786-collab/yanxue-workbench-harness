@@ -21,7 +21,11 @@ const bundle = buildSync({
     const modules={react:React,'react-dom':require('react-dom'),'react/jsx-runtime':require('react/jsx-runtime')}
     window.__ModuleLoader__={load({factory}){
       const m=factory(s=>modules[s])
-      createRoot(document.getElementById('root')).render(React.createElement(m.BrowserDesk,{select:()=>{}},'原工作台'))
+      const sheet=window.studioSheet
+      const studio=sheet ? React.createElement(m.BrowserSheet,{
+        snap:{sheet,projectId:sheet.projectId},icons:{},onOpen:()=>{},
+      }) : '原工作台'
+      createRoot(document.getElementById('root')).render(React.createElement(m.BrowserDesk,{select:()=>{}},studio))
     }}
   `},bundle:true,write:false,define:{'process.env.NODE_ENV':'"production"'}
 }).outputFiles[0].text
@@ -30,14 +34,15 @@ const bundle = buildSync({
 // requests the real project desk accepts; only the surrounding host is synthetic.
 export async function deskBrowser(t, {
   viewport={width:1440,height:960}, client=new URL('../lib/client.js',import.meta.url),
-  fixture, intercept, allTenants=true,
+  fixture, intercept, allTenants=true, studioSheet,
 }={}) {
   t.mock.method(globalThis,'fetch',async()=>{throw Error('External HTTP disabled in isolated desk test')})
   const f = fixture ?? await pilot(t,{allTenants})
-  const plugin = readFileSync(client,'utf8').replace('exports.apply = apply;', 'exports.BrowserDesk = DeskEntry; exports.apply = apply;')
+  const plugin = readFileSync(client,'utf8').replace('exports.apply = apply;', 'exports.BrowserSheet = SheetBlock; exports.BrowserDesk = DeskEntry; exports.apply = apply;')
   const browser = await chromium.launch({executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH})
   t.after(()=>browser.close())
   const page = await browser.newPage({viewport,locale:'zh-CN'})
+  if (studioSheet) await page.addInitScript(sheet=>{window.studioSheet=sheet},{...studioSheet,projectId:f.projectId})
   page.setDefaultTimeout(5000)
   page.on('pageerror',e=>t.diagnostic(e.message))
   const origin = 'http://localhost:51918'

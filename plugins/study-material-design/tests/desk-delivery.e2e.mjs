@@ -191,3 +191,47 @@ test('服务异常、旧服务未提供能力或任务未知，都不提交制�
   }
   process.env.YX_DESK_PRESS='off'
 })
+
+test('全员模式往返图像工作台保留原稿和未保存修改，隐藏模拟收费入口',async t=>{
+  const {page,go,button,seed}=await setup(t,{intercept:async({api,route,data})=>{
+    if (api==='/api/workspace-focus') {
+      await route.fulfill({json:{ok:true}})
+      return true
+    }
+    if (data?.command==='saveDraft') {
+      await route.abort()
+      return true
+    }
+  }})
+  await seed('badge')
+  await seed('poster')
+  await go()
+  await button('单件设计').click()
+  await button(/#002 宣传海报/).first().click()
+  const title=page.getByRole('textbox',{name:'主标题'})
+  await title.fill('未保存的新海报')
+  await button('原图像工作台').click()
+  await button('返回物料设计台').waitFor()
+  assert.doesNotMatch(await page.locator('body').innerText(),/模拟生成|积分|试点购买/)
+  await button('返回物料设计台').click()
+  await title.waitFor()
+  assert.equal(await title.inputValue(),'未保存的新海报')
+  assert.doesNotMatch(await page.locator('body').innerText(),/模拟报价|测试积分|试点购买/)
+})
+
+test('原工作台按行区分已批准待发指令与助手已接单',async t=>{
+  const row={supported:true,confirmed:true,state:'ready',stateLabel:'可以生成'}
+  const run={id:'R1',valid:true,claimed:false}
+  const {page,go,button}=await setup(t,{studioSheet:{
+    counts:{unconfirmed:0},
+    run:{id:'R1',total:2,remaining:1,claimed:1,archived:0,outdated:0},
+    items:[{...row,rowId:'one',name:'条幅',run},
+      {...row,rowId:'two',name:'海报',state:'requested',stateLabel:'已发起生成',run:{...run,claimed:true}}]
+  }})
+  await go()
+  await button('原图像工作台').first().click()
+  const sheet=page.getByRole('region',{name:'本项目物料清单'})
+  assert.match(await sheet.innerText(),/已批准 2 张.*待发确认指令 1.*已接单 1/)
+  assert.equal(await sheet.getByRole('textbox',{name:/生成确认指令/}).count(),1)
+  assert.match(await sheet.getByLabel('条幅生成确认指令').inputValue(),/one$/)
+})
