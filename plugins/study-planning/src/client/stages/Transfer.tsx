@@ -13,20 +13,25 @@ const fields: FormField[] = [
 export function TransferCard({ leg, ctx, disabled }: { leg: TransferView; ctx: StudioCtx; disabled: boolean }) {
   const [basis, setBasis] = useState<number | null>(null)
   const { fromId, toId, available, evidence, reason } = leg
-  const pending = !!reason || !evidence
-  const short = !pending && evidence.minutes > available
+  const local = leg.localBuffered === true
+  const pending = !local && (!!reason || !evidence)
+  const short = !pending && !local && evidence !== undefined && evidence.minutes > available
   return <div className="sp-callout">
-    <Chip tone={pending ? 'orange' : short ? 'red' : 'green'}>{pending ? '转场待核实' : short ? '转场阻断' : '转场时间充足'}</Chip>
-    <p>{leg.origin} → {leg.destination} · 可用 {available} 分钟（含交通段）</p>
-    {evidence && <p>{evidence.minutes} 分钟 · {evidence.basis} · 有效至 {evidence.validUntil}</p>}
-    {reason && <p>{reason}，请核实后再正式交付。</p>}
-    {basis === null
+    <Chip tone={pending ? 'orange' : short ? 'red' : 'green'}>{local ? '场内步行 · 已留缓冲' : pending ? '转场待核实' : short ? '转场阻断' : '转场时间充足'}</Chip>
+    {local
+      ? <p>{leg.origin} → {leg.destination} · 同场地内步行，已预留 {available} 分钟，无需车队证明</p>
+      : <>
+          <p>{leg.origin} → {leg.destination} · 可用 {available} 分钟（含交通段）</p>
+          {evidence && <p>{evidence.minutes} 分钟 · {evidence.basis} · 有效至 {evidence.validUntil}</p>}
+          {reason && <p>{reason}，请核实后再正式交付。</p>}
+        </>}
+    {!local && (basis === null
       ? <button type="button" className="sp-btn small" disabled={disabled} onClick={() => setBasis(ctx.snap.revision)}>{leg.byVehicle === false ? '核对转场' : '核对车程'}</button>
       : <EditForm title="转场依据" busy={disabled} fields={fields} onCancel={() => setBasis(null)}
         initial={{ minutes: String(evidence?.minutes ?? ''), status: 'estimate',
           validUntil: evidence?.validUntil ?? '', basis: evidence?.basis ?? '' }}
         onSave={values => ctx.patch({ expectedRevision: basis,
-          transferEvidence: { ...values, fromId, toId, minutes: Number(values.minutes) } })} />}
+          transferEvidence: { ...values, fromId, toId, minutes: Number(values.minutes) } })} />)}
   </div>
 }
 

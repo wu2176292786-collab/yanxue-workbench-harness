@@ -329,3 +329,124 @@ test('EXP12 安全审查与教学审查分别记入事件', async () => {
     assert.match(next.events[0].summary, expected);
   }
 });
+
+test('EXP12 同场地已留缓冲的步行和茶歇不索要转场依据，无缓冲、乘车及跨场地仍受门禁', async () => {
+  const { transferChecks, transferViews, recordTransfer } = await import('../src/planning/transfer-evidence.ts');
+  const today = '2027-04-16';
+  const base = '青禾古桥研学基地（模拟场景）';
+  const from = { kind: 'course', day: 1, itemId: 'a', title: '古桥观察', location: `${base}·古桥观察区`, startAt: '09:40', endAt: '10:30' };
+  const to = { ...from, itemId: 'b', title: '课间茶歇', location: `${base} · 休息区`, startAt: '10:35', endAt: '10:50' };
+  const doc = { requirements: { startDate: { value: '2027-04-16' } }, itinerary: [from, to] };
+  const checks = () => transferChecks(doc, today);
+  const views = () => transferViews(doc, today);
+
+  assert.deepEqual(checks(), []);
+  assert.equal(views().length, 1);
+  assert.equal(views()[0].available, 5);
+  assert.equal(views()[0].mode, 'walk');
+  assert.equal(views()[0].byVehicle, false);
+  assert.equal(views()[0].localBuffered, true);
+  assert.equal(views()[0].reason, null);
+  assert.equal(views()[0].evidence, undefined);
+
+  // 若已有人工依据，继续按依据核对：已确认耗时不足时不能被自动放行。
+  recordTransfer(doc, { fromId: 'a', toId: 'b', minutes: 10, status: 'verified', basis: '带队人实走', validUntil: '2027-05-01' }, 'user');
+  assert.equal(views()[0].localBuffered, false);
+  assert.equal(views()[0].reason, null);
+  assert.equal(checks()[0].kind, 'block');
+  assert.equal(checks()[0].expert.code, 'transfer_short');
+  assert.equal(checks()[0].expert.mode, 'walk');
+  assert.equal(checks()[0].expert.required, 10);
+  recordTransfer(doc, { ...doc.transferEvidence[0], minutes: 3 }, 'user');
+  assert.deepEqual(checks(), []);
+  doc.transferEvidence = undefined;
+
+  // 紧邻没有留下实走时间：仍提示场内步行待核实，而不是索要车程依据。
+  to.startAt = '10:30';
+  assert.equal(views()[0].localBuffered, false);
+  assert.match(checks()[0].message, /可用 0 分钟.*场内步行/);
+  assert.doesNotMatch(checks()[0].message, /缺少车程依据/);
+  assert.deepEqual(checks()[0].expert, { code: 'transfer_pending', day: 1, startAt: '10:30', endAt: '10:50',
+    mode: 'walk', previousEndAt: '10:30', available: 0 });
+
+  // 同为基地内，但明确安排了乘车段：仍须车程依据。
+  to.startAt = '10:40';
+  doc.itinerary.push({ kind: 'transfer', day: 1, title: '乘坐大巴转场', startAt: '10:30', endAt: '10:35' });
+  assert.equal(views()[0].byVehicle, true);
+  assert.equal(views()[0].localBuffered, false);
+  assert.match(checks()[0].message, /缺少车程依据/);
+  assert.equal(checks()[0].kind, 'pending');
+  assert.equal(checks()[0].expert.mode, 'vehicle');
+  assert.equal(checks()[0].expert.available, 10);
+  doc.itinerary.pop();
+
+  // 明确为步行段且已留缓冲：按场内步行放行。
+  doc.itinerary.push({ kind: 'transfer', day: 1, title: '步行前往休息区', startAt: '10:30', endAt: '10:35' });
+  assert.equal(views()[0].byVehicle, false);
+  assert.equal(views()[0].localBuffered, true);
+  assert.deepEqual(checks(), []);
+  doc.itinerary.pop();
+
+  // 两个不同场地即使只隔一条马路也不能推定为同场步行。
+  to.location = '古桥研学基地二号（模拟场景）·庭院';
+  assert.equal(views()[0].localBuffered, false);
+  assert.match(checks()[0].message, /场内步行/);
+  assert.doesNotMatch(checks()[0].message, /缺少车程依据/);
+
+  // 场地名本身带交通工具字样，不代表在车上。
+  from.location = '高铁研学基地·展厅';
+  to.location = '高铁研学基地 · 互动区';
+  assert.equal(views()[0].byVehicle, false);
+  assert.equal(views()[0].localBuffered, true);
+  assert.deepEqual(checks(), []);
+});
+
+test('EXP12 回归：填满 15 段的老式行程只在离场、返程和途中车辆衔接要求车程依据', async () => {
+  const { transferChecks, transferViews } = await import('../src/planning/transfer-evidence.ts');
+  const { runQuality } = await import('../src/planning/quality.ts');
+  const today = '2027-04-16';
+  const school = '杭州市滨江区（模拟）·学校集合点';
+  const base = '青禾古桥研学基地（模拟场景）';
+  const rows = [
+    ['08:00', '08:30', school, '集合点名与行前假设导入'],
+    ['08:35', '09:20', `前往${base}的大巴车上`, '车上微课：拱券受力预热'],
+    ['09:25', '09:40', `${base}·集合区`, '分组编队与安全须知'],
+    ['09:45', '10:30', `${base}·古桥本体及桥面观察区`, '课程一：古桥解剖'],
+    ['10:35', '10:50', `${base}·休息区与桥畔观景点`, '课间茶歇与桥畔轮廓速写'],
+    ['11:00', '11:40', `${base}·桥体细部观察区与榫卯工坊`, '课程二：砌石、榫卯与材料决策'],
+    ['11:45', '12:25', `${base}·学生餐厅`, '午餐与餐前任务补充'],
+    ['12:30', '12:45', `${base}·午休区`, '午休与记录整理'],
+    ['12:50', '13:30', `${base}·碑刻展示区与桥头`, '课程三：碑刻、桥名与用途变迁'],
+    ['13:35', '14:20', `${base}·力学实验区`, '课程四：桥模搭建与承重测试'],
+    ['14:25', '14:40', `${base}·休息区与成果展板前`, '课间茶歇与成果展板布置'],
+    ['14:45', '15:25', `${base}·多功能教室或桥畔平台`, '课程五：证据解读会'],
+    ['15:30', '16:00', `${base}·多功能教室或成果展示区`, '成果展评与任务卡提交'],
+    ['16:05', '16:35', `从${base}返回的大巴车上`, '返程乘车与车上总结'],
+    ['16:40', '17:00', school, '抵达学校·解散与家长交接'],
+  ];
+  const itinerary = rows.map(([startAt, endAt, location, title], index) => ({
+    itemId: `it_${index + 1}`, day: 1, kind: 'course', startAt, endAt, location, title,
+    objective: '完成观察并记录证据', activity: '小组观察并记录', assessment: '提交任务单',
+    resourceNeeds: '任务单', risk: '按现场指引行动',
+  }));
+  const doc = {
+    requirements: { startDate: { value: '2027-04-16' } }, itinerary,
+    resources: [{ resourceId: 'rs_insurance', category: 'insurance', name: '保险', availability: 'confirmed' }],
+    budgetItems: [], artifacts: [], proposal: {}, review: null,
+  };
+  const views = transferViews(doc, today);
+  assert.equal(views.length, 14);
+  assert.equal(views.filter(leg => leg.localBuffered).length, 10);
+  assert.ok(views.filter(leg => leg.localBuffered).every(leg => leg.mode === 'walk' && leg.reason === null && leg.available > 0 && !leg.evidence));
+
+  const checks = transferChecks(doc, today);
+  assert.deepEqual(checks.map(check => check.ref), ['it_2', 'it_3', 'it_14', 'it_15']);
+  assert.ok(checks.every(check => check.kind === 'pending' && check.expert.code === 'transfer_pending' &&
+    check.expert.mode === 'vehicle' && /缺少车程依据/.test(check.message)));
+  const report = runQuality(doc, today);
+  const transferIssues = report.issues.filter(issue => issue.stage === 'curriculum' && /转场/.test(issue.message));
+  assert.deepEqual(transferIssues.map(issue => issue.ref), ['it_2', 'it_3', 'it_14', 'it_15']);
+  assert.ok(transferIssues.every(issue => issue.severity === 'blocker' && issue.deliveryOnly === true));
+  // 场地内 10 条相邻衔接收敛后，不再出现在课程待核实队列或质量门中。
+  assert.ok(!report.courseChecks.some(check => /^it_(?:[4-9]|1[0-3])$/.test(check.ref)));
+});

@@ -6,7 +6,7 @@ const minutes = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && 
 export function courseFeedback(checks: unknown) {
   const notes: string[] = []
   for (const row of Array.isArray(checks) ? checks : []) {
-    const { code, day, startAt, endAt, previousStartAt, previousEndAt, available, required } = row?.expert ?? {}
+    const { code, day, startAt, endAt, previousStartAt, previousEndAt, available, required, mode } = row?.expert ?? {}
     if (!Number.isInteger(day) || day < 1 || day > 60 || !time(startAt) || !time(endAt)) continue
     const when = `第 ${day} 天 ${startAt}–${endAt}`
     if (code === 'prerequisite_missing') notes.push(`${when} 先修课缺失，请用户补排并关联先修课程。`)
@@ -28,7 +28,7 @@ export function courseFeedback(checks: unknown) {
     if (time(previousEndAt) && minutes(available)) {
       const leg = `第 ${day} 天 ${previousEndAt}–${startAt} 转场可用 ${available} 分钟`
       if (code === 'transfer_short' && minutes(required)) notes.push(`${leg}，已核实需 ${required} 分钟，请调整安排。`)
-      if (code === 'transfer_pending') notes.push(`${leg}，车程待核实，请用户补充依据后再正式交付。`)
+      if (code === 'transfer_pending') notes.push(`${leg}，${mode === 'walk' ? '场内步行' : '车程'}待核实，请用户补充依据后再正式交付。`)
     }
   }
   if (Array.isArray(checks) && notes.length < checks.length) notes.push('另有课程事项，请在工作台核对。')

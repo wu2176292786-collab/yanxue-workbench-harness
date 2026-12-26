@@ -350,6 +350,47 @@ test('转场待核只暂停交付，人工核实后重算时长，含交通段�
   assert.match(moved.json().quality.courseChecks[0].message, /失效/);
 });
 
+test('EXP12 同基地内步行与茶歇不产生转场阻断，明确乘车段仍待核实车程', async () => {
+  const { send, submit, snap, row } = await courseProject();
+  const base = '青禾古桥研学基地（模拟场景）';
+  const located = await send('PATCH', '', { itinerary: { upsert: [
+    { ...row, location: `${base}·展厅`, endAt: '09:40' },
+  ] } });
+  assert.equal(located.statusCode, 200, located.body);
+  const tea = await submit({ day: 1, kind: 'course', title: '课间茶歇', location: `${base}·休息区`, startAt: '09:45', endAt: '10:00',
+    objective: '完成补水与记录整理', activity: '小组交流观察记录', assessment: '展示一条发现' });
+  assert.equal(tea.statusCode, 200, tea.body);
+  assert.equal(tea.json().courseChecks.filter(c => c.expert.code.startsWith('transfer_')).length, 0);
+  let state = await snap();
+  const teaRow = state.itinerary.find(i => i.title === '课间茶歇');
+  const local = state.transfers.find(leg => leg.toId === teaRow.itemId);
+  assert.equal(local.localBuffered, true);
+  assert.equal(local.mode, 'walk');
+  assert.equal(local.available, 5);
+  assert.equal(local.reason, null);
+  assert.equal(local.evidence, undefined);
+  assert.ok(!state.quality.courseChecks.some(check => check.ref === teaRow.itemId && check.expert.code.startsWith('transfer_')));
+  assert.ok(!state.quality.issues.some(issue => issue.ref === teaRow.itemId && /转场/.test(issue.message)));
+
+  const ride = await send('PATCH', '', { itinerary: { upsert: [
+    { day: 1, kind: 'transfer', title: '乘坐大巴转场', startAt: '10:00', endAt: '10:05' },
+  ] } });
+  assert.equal(ride.statusCode, 200, ride.body);
+  const lunch = await submit({ day: 1, kind: 'course', title: '午餐与餐前任务', location: `${base}·学生餐厅`, startAt: '10:10', endAt: '10:30',
+    objective: '完成午餐与餐前任务', activity: '小组用餐并整理记录', assessment: '提交任务卡' });
+  assert.equal(lunch.statusCode, 200, lunch.body);
+  assert.ok(lunch.json().courseChecks.some(c => c.kind === 'pending' && c.expert.code === 'transfer_pending' &&
+    c.expert.mode === 'vehicle' && c.expert.available === 10 && c.expert.previousEndAt === '10:00'));
+  state = await snap();
+  const lunchRow = state.itinerary.find(i => i.title === '午餐与餐前任务');
+  const vehicle = state.transfers.find(leg => leg.toId === lunchRow.itemId);
+  assert.equal(vehicle.localBuffered, false);
+  assert.equal(vehicle.byVehicle, true);
+  assert.match(vehicle.reason, /缺少车程依据/);
+  assert.ok(state.quality.issues.some(issue => issue.deliveryOnly && issue.ref === lunchRow.itemId && /转场.*10 分钟.*缺少车程依据/.test(issue.message)));
+  assert.ok(!state.quality.issues.some(issue => issue.ref === teaRow.itemId && /转场/.test(issue.message)));
+});
+
 test('无人工分组依据不允许并行，核实后的不同组可并行，全员活动仍需检查', async () => {
   const { send, submit, snap, row } = await courseProject();
   const items = [{ itemId: row.itemId, groupId: '甲' }, { ...COURSE.upsert[0], groupId: '乙', title: '画鸟' }];

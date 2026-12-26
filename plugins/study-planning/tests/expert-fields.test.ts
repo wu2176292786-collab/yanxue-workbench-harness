@@ -318,6 +318,18 @@ test('课程工具只解释白名单冲突时段和转场分钟，不回显核�
   assert.doesNotMatch(JSON.stringify(receipt), privateData)
 })
 
+test('EXP12 转场回执区分场内步行与车程，步行缺口不误报为车程待核实', async () => {
+  const input = { expectedRevision: 7, itinerary: { upsert: [{ title: '课间茶歇', day: 1, startAt: '10:00', endAt: '11:00' }] } }
+  const check = (mode: string, basis: string) => ({ kind: 'pending', message: '内部备注', expert: {
+    code: 'transfer_pending', day: 1, startAt: '10:00', endAt: '11:00', previousEndAt: '09:40', available: 20, mode, basis } })
+  const save = fixture({ ...snap, revision: 8, changed: true, courseChecks: [check('walk', '内部实走记录'), check('vehicle', '内部车队记录')] })
+  const receipt = await save('course-designer', 'update', input)
+  assert.match(receipt.text, /20 分钟，场内步行待核实/)
+  assert.match(receipt.text, /20 分钟，车程待核实/)
+  assert.doesNotMatch(JSON.stringify(receipt), privateData)
+  assert.doesNotMatch(JSON.stringify(receipt), /内部实走记录|内部车队记录/)
+})
+
 test('整课锁定后课程研发师只能单独申请，不能修改目标或获取锁定者身份', async () => {
   const methods: string[] = []
   const run = fixture({ ...snap, itinerary: [{ itemId: 'it_1', kind: 'course' }],

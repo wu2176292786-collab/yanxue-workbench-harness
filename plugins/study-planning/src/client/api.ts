@@ -27,6 +27,8 @@ export interface RequirementField {
 
 export interface TransferView {
   byVehicle?: boolean
+  mode?: 'walk' | 'vehicle'
+  localBuffered?: boolean
   fromId: string
   toId: string
   origin: string

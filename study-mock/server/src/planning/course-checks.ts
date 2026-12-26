@@ -9,7 +9,7 @@ export interface CourseCheck {
   message: string;
   // 专家只收结构化事实，不能把人工依据、联络人或内部备注带入回执。
   expert: {
-    code: string; day: number; startAt: string; endAt: string;
+    code: string; day: number; startAt: string; endAt: string; mode?: 'walk' | 'vehicle';
     previousStartAt?: string; previousEndAt?: string; available?: number; required?: number;
   };
 }
