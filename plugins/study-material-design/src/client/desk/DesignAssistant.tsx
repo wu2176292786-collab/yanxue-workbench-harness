@@ -33,7 +33,7 @@ export function DesignAssistant({item,design,editor,disabled}:{item:DeskItem;des
       .md-chat-log p:first-child{margin:0 0 8px auto;width:fit-content;max-width:86%;box-sizing:border-box;color:white;background:#245bea}
       .md-inspector .md-chat-input{display:grid;gap:8px}
     `}</style>
-    <Experts item={item} editor={editor} design={design} disabled={disabled}/>
+    {doc.cloudExperts && <Experts item={item} editor={editor} design={design} disabled={disabled}/>}
     <strong>本地指令 · 当前选择 · {layerNames[layer]}</strong>
     <small>本地指令免费，不学习偏好。支持改字、放大和改色。对话仅留在本页。</small>
     <div role="log" ref={log} className="md-chat-log">{chat.turns.map(({request,reply},i)=>

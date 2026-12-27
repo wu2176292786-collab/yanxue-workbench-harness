@@ -153,6 +153,8 @@ function unknownSlotError(template: any, unknown: string[]): Error {
 export function apply(ctx: Context, config: Config): void {
   if (!config?.studyApiBase) throw new Error('dsh-study-material-design: config.studyApiBase is required')
   resolveTenantToken() // 启动时先校验，工作台长时间运行时凭据会轮换。
+  const expertEnabled=!!process.env.YX_INSTANCE_ID &&
+    process.env.YX_INSTANCE_ID===process.env.YX_DESK_EXPERT_INSTANCE
   const consultTickets=permissionPool()
   let inConsult=false
   const api = new StudyApi({ baseUrl: config.studyApiBase, tenantToken: resolveTenantToken })
@@ -692,7 +694,7 @@ export function apply(ctx: Context, config: Config): void {
         const ask=/^\/study\/api\/projects\/(p_[A-Za-z0-9_-]{1,90})\/studio\/desk\/consult$/.exec(url.pathname)
         if(ask){
           res.setHeader('cache-control','private, no-store')
-          if(req.method!=='POST'||req.headers['sec-fetch-site']!=='same-origin'||
+          if(!expertEnabled||req.method!=='POST'||req.headers['sec-fetch-site']!=='same-origin'||
             !consultTickets.take(ask[1],String(req.headers['x-desk-consult']??''))){
             json(res,403,{message:'请从有编辑权的当前项目重新发起'});return
           }
@@ -743,7 +745,7 @@ export function apply(ctx: Context, config: Config): void {
           const retrieval=/^\/study\/api\/projects\/(p_[A-Za-z0-9_-]{1,90})\/studio\/sheet$/.exec(url.pathname)
           if(retrieval&&upstream.ok&&method==='GET'&&req.headers['x-designer-result']){
             res.setHeader('cache-control','private, no-store')
-            if(!headers['x-yx-browser-proof']||req.headers['sec-fetch-site']!=='same-origin'){
+            if(!expertEnabled||!headers['x-yx-browser-proof']||req.headers['sec-fetch-site']!=='same-origin'){
               json(res,403,{message:'请从工作台打开'});return
             }
             const item=JSON.parse(payload.toString('utf8')).items.find((i:any)=>i.rowId===req.headers['x-designer-result'])
@@ -754,7 +756,7 @@ export function apply(ctx: Context, config: Config): void {
           const drawing=/^\/study\/api\/projects\/(p_[A-Za-z0-9_-]{1,90})\/studio\/sheet\/items\/([a-zA-Z0-9_-]{1,110})\/prompt$/.exec(url.pathname)
           if(drawing&&upstream.ok&&body&&method==='POST'&&req.headers['x-material-designer']==='draw'){
             res.setHeader('cache-control','private, no-store')
-            if(!headers['x-yx-browser-proof']||req.headers['sec-fetch-site']!=='same-origin'){
+            if(!expertEnabled||!headers['x-yx-browser-proof']||req.headers['sec-fetch-site']!=='same-origin'){
               json(res,403,{message:'需本人在工作台中确认'});return
             }
             try{
@@ -780,7 +782,12 @@ export function apply(ctx: Context, config: Config): void {
             'content-type': upstreamType,
           }
           const reading=/^\/study\/api\/projects\/(p_[A-Za-z0-9_-]{1,90})\/studio\/desk$/.exec(url.pathname)
-          if(reading && method==='GET' && upstream.ok && headers['x-yx-browser-proof'] &&
+          if(expertEnabled && reading && upstream.ok && headers['x-yx-browser-proof']){
+            const doc=JSON.parse(payload.toString('utf8'))
+            if(doc.projectId===reading[1] && doc.access?.canWrite===true)
+              payload=Buffer.from(JSON.stringify({...doc,cloudExperts:true}))
+          }
+          if(expertEnabled && reading && method==='GET' && upstream.ok && headers['x-yx-browser-proof'] &&
              req.headers['x-consult-ticket']==='request' && req.headers['sec-fetch-site']==='same-origin'){
             const doc=JSON.parse(payload.toString('utf8'))
             if(doc.projectId===reading[1] && doc.access?.canWrite===true)
