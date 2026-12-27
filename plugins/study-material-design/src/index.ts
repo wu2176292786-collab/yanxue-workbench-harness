@@ -1,3 +1,5 @@
+import {deskImage,readArt} from './desk-image.ts'
+import {permissionPool,consult} from './desk-consult.ts'
 /**
  * 研学物料设计 Host 插件。
  *
@@ -151,6 +153,8 @@ function unknownSlotError(template: any, unknown: string[]): Error {
 export function apply(ctx: Context, config: Config): void {
   if (!config?.studyApiBase) throw new Error('dsh-study-material-design: config.studyApiBase is required')
   resolveTenantToken() // 启动时先校验，工作台长时间运行时凭据会轮换。
+  const consultTickets=permissionPool()
+  let inConsult=false
   const api = new StudyApi({ baseUrl: config.studyApiBase, tenantToken: resolveTenantToken })
 
   const background = installBackground(ctx, api)
@@ -685,6 +689,22 @@ export function apply(ctx: Context, config: Config): void {
           res.end(Buffer.from(await upstream.arrayBuffer()))
           return
         }
+        const ask=/^\/study\/api\/projects\/(p_[A-Za-z0-9_-]{1,90})\/studio\/desk\/consult$/.exec(url.pathname)
+        if(ask){
+          res.setHeader('cache-control','private, no-store')
+          if(req.method!=='POST'||req.headers['sec-fetch-site']!=='same-origin'||
+            !consultTickets.take(ask[1],String(req.headers['x-desk-consult']??''))){
+            json(res,403,{message:'请从有编辑权的当前项目重新发起'});return
+          }
+          if(inConsult){json(res,409,{message:'已有专家在回复，请稍候'});return}
+          inConsult=true
+          try{
+            const input=JSON.parse((await readRaw(req,6144)).toString('utf8'))
+            json(res,200,await consult(input))
+          }catch{json(res,502,{message:'请检查是否包含隐私信息或模型服务异常。没有修改画布，不会自动重试。'})}
+          finally{inConsult=false}
+          return
+        }
         const routeKey = `${req.method} ${url.pathname.replace(/^\/study\/api\//, '')}`
         const route = routes[routeKey]
         if (!route && PASSTHROUGH_PREFIX.test(url.pathname)) {
@@ -720,6 +740,30 @@ export function apply(ctx: Context, config: Config): void {
             return
           }
           let payload = Buffer.from(await upstream.arrayBuffer())
+          const retrieval=/^\/study\/api\/projects\/(p_[A-Za-z0-9_-]{1,90})\/studio\/sheet$/.exec(url.pathname)
+          if(retrieval&&upstream.ok&&method==='GET'&&req.headers['x-designer-result']){
+            res.setHeader('cache-control','private, no-store')
+            if(!headers['x-yx-browser-proof']||req.headers['sec-fetch-site']!=='same-origin'){
+              json(res,403,{message:'请从工作台打开'});return
+            }
+            const item=JSON.parse(payload.toString('utf8')).items.find((i:any)=>i.rowId===req.headers['x-designer-result'])
+            try{json(res,200,await readArt(retrieval[1],item.rowId,item.revision))}
+            catch{json(res,404,{message:'没有对应版本的底稿'})}
+            return
+          }
+          const drawing=/^\/study\/api\/projects\/(p_[A-Za-z0-9_-]{1,90})\/studio\/sheet\/items\/([a-zA-Z0-9_-]{1,110})\/prompt$/.exec(url.pathname)
+          if(drawing&&upstream.ok&&body&&method==='POST'&&req.headers['x-material-designer']==='draw'){
+            res.setHeader('cache-control','private, no-store')
+            if(!headers['x-yx-browser-proof']||req.headers['sec-fetch-site']!=='same-origin'){
+              json(res,403,{message:'需本人在工作台中确认'});return
+            }
+            try{
+              const proof=JSON.parse(payload.toString('utf8'))
+              const result=await deskImage(drawing[1],drawing[2],JSON.parse(body.toString('utf8')),proof)
+              json(res,200,{...result,revision:proof.item.revision})
+            }catch{json(res,502,{message:'本行未能确认出图，请查积分和物料状态。未自动重试。'})}
+            return
+          }
           const deleted = method === 'DELETE' && upstream.ok && /^\/study\/api\/projects\/(p_[A-Za-z0-9]+)$/.exec(url.pathname)
           if (deleted) {
             // 删除已提交。即使本地缓存暂时不可写，也不能让界面把它当作删除失败再试一次。
@@ -734,6 +778,13 @@ export function apply(ctx: Context, config: Config): void {
           }
           const responseHeaders: Record<string, string> = {
             'content-type': upstreamType,
+          }
+          const reading=/^\/study\/api\/projects\/(p_[A-Za-z0-9_-]{1,90})\/studio\/desk$/.exec(url.pathname)
+          if(reading && method==='GET' && upstream.ok && headers['x-yx-browser-proof'] &&
+             req.headers['x-consult-ticket']==='request' && req.headers['sec-fetch-site']==='same-origin'){
+            const doc=JSON.parse(payload.toString('utf8'))
+            if(doc.projectId===reading[1] && doc.access?.canWrite===true)
+              responseHeaders['x-desk-consult']=consultTickets.issue(doc.projectId)
           }
           const disposition = upstream.headers.get('content-disposition')
           if (disposition) responseHeaders['content-disposition'] = disposition
