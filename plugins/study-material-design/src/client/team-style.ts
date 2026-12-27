@@ -31,4 +31,59 @@ dialog.yx-team{margin:auto;padding:0;background:#f8f6ee;color:#203d35;width:min(
 .yx-team .yt-pass{color:#1f634e;margin:8px 0}
 .yx-team [role=alert]{color:#9c331d}
 @media(max-width:720px){dialog.yx-team{width:100vw;height:100dvh;border-radius:0}.yx-team .yt-split{display:block}.yx-team section{margin-bottom:18px}.yx-team .yt-body,.yx-team header,.yx-team footer{padding:10px 12px}.yx-team footer{padding-bottom:max(10px,env(safe-area-inset-bottom))}.yx-team textarea,.yx-team select{font-size:16px}.yx-team button{min-height:42px}}
+dialog.yx-team{width:min(1150px,96vw);height:min(920px,96dvh);border-radius:12px;background:#f7f5ec}
+.yx-team header{background:linear-gradient(90deg,#f8f6eb 5%,#faf8eeeb 34%,#f7f5ea35 77%,#faf9f3a8),url(/study/team-ink/bridge.jpg) right 50% / 74% auto no-repeat;padding:17px 26px}
+.yx-team h2,.yx-team h3,.yx-team .yt-volumes button,.yx-team .yt-modes button{font-family:'Xuanhe Shoujin','STKaiti','Kaiti SC','KaiTi','Songti SC',serif}
+.yx-team header h2{font-size:29px;display:flex;align-items:center;gap:12px}
+.yx-team header i{font:normal 12px/1.25 'STKaiti',serif;color:#fff9e9;background:#a8402b;padding:3px;writing-mode:vertical-rl;transform:rotate(-5deg);box-shadow:0 0 0 1px #a8402b;border:1px solid #f3e6d2;border-radius:3px}
+.yx-team .yt-modes{padding:0 18px;border-bottom:1px solid #d8dece;display:flex;gap:8px;background:#fffdf7}
+.yx-team .yt-modes button{border:0;border-bottom:3px solid transparent;border-radius:0;font-size:17px;background:none;padding:10px 14px}
+.yx-team .yt-modes [aria-pressed=true]{border-color:#296052;color:#183b32;font-weight:700}
+.yx-team .yt-modes button:nth-child(3){margin-left:auto;font:13px system-ui}
+.yx-team .yt-send{display:block;margin:12px 0 4px;color:#205344;background:#edf2e8}
+.yx-team .yt-volumes{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
+.yx-team .yt-volumes button{display:flex;align-items:center;justify-content:center;gap:6px;font-size:17px;padding:8px 2px;text-align:left}
+.yx-team .yt-volumes img{width:clamp(35px,4.3vw,62px);height:auto}
+.yx-team .yt-volumes small{display:block;color:#91442b;letter-spacing:.18em}
+.yx-team .yt-volumes [aria-pressed=true]{background:linear-gradient(130deg,#e9f0e4,#d7e7dc);box-shadow:inset 0 -3px #245346}
+.yx-team .yt-tasks{display:flex;gap:5px;flex-wrap:wrap}
+.yx-team .yt-review{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:14px;align-items:start;overflow-wrap:anywhere}
+.yx-team .yt-review article{padding:20px;box-shadow:0 5px 15px #314a3b07}
+.yx-team .yt-by{display:flex;align-items:center;gap:14px;border-bottom:1px solid #e0e1d6;padding-bottom:10px;margin-bottom:12px}
+.yx-team .yt-by img{width:84px;height:84px}
+.yx-team .yt-by h3{font-size:22px}
+.yx-team .yt-scroll-note{background:linear-gradient(#fffdf6fa,#f5f2e7);line-height:1.85}
+.yx-team .yt-field{margin-top:10px}
+.yx-team .yt-field input{display:block;width:100%;font:inherit;padding:7px 10px;border:1px solid #bfcec2;background:#fffef9;color:inherit;min-width:0;border-radius:7px}
+.yx-team .yt-before,.yx-team .yt-after{white-space:pre-wrap;padding:8px 10px;margin-top:5px;background:#f2efe8;color:#685e50;border-left:2px solid #c4ae8a}
+.yx-team .yt-after{background:#e6efe5;color:#194535;border-color:#386653}
+.yx-team .yt-alert{padding:10px 12px;border-left:2px solid #b37543;background:#fcf1de;color:#7a471b}
+.yx-team .yt-save .yt-line{margin:0}
+.yx-team .yt-v{padding:7px 0;border-top:1px solid #dfdfd5}
+.yx-team .yt-route button{font-family:'STKaiti','KaiTi','Songti SC',serif}
+.yx-team :focus-visible{outline:2px solid #946832;outline-offset:2px}
+@media(prefers-reduced-motion:no-preference){
+.yx-team .yt-by img,.yx-team .yt-volumes [aria-pressed=true] img{animation:yt-ink .38s ease-out}
+.yx-team .yt-review article,.yx-team .yt-brief{animation:yt-paper .28s ease-out}
+@keyframes yt-ink{from{opacity:.2;transform:translateX(-5px) rotate(-6deg)}}
+@keyframes yt-paper{from{opacity:.2;transform:translateY(5px)}}
+}
+@media(max-width:920px){.yx-team .yt-volumes{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}.yx-team .yt-volumes button{padding:4px 0}}
+@media(max-width:720px){
+dialog.yx-team{width:100vw;height:100dvh;border-radius:0}
+.yx-team header{padding:8px 12px;background-size:auto,auto 100%}
+.yx-team header h2{font-size:22px}
+.yx-team .yt-modes{padding:0 5px;gap:0}
+.yx-team .yt-modes button{font-size:16px;padding:6px 10px}
+.yx-team .yt-review{grid-template-columns:minmax(0,1fr);gap:0}
+.yx-team .yt-review article{padding:12px}
+.yx-team .yt-volumes button{font-size:14px;gap:2px}
+.yx-team .yt-volumes img{width:33px}
+.yx-team .yt-by img{width:60px;height:60px}
+.yx-team .yt-field input{font-size:16px}
+.yx-team .yt-save button{padding:6px 9px}
+.yx-team .yt-save .yt-line{gap:5px}
+.yx-team .yt-save small{display:none}
+.yx-team .yt-save{max-height:34dvh;overflow:auto}
+}
 `

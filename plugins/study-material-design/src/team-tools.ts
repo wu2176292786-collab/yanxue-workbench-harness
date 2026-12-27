@@ -1,3 +1,4 @@
+import {promptFor,suggestions} from './team-suggestions.ts'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {randomUUID,createHash} from 'node:crypto'
@@ -66,7 +67,7 @@ export async function answer(t:ReturnType<typeof task>,context:Context,id:string
   const response=await send(base+'/v1/chat/completions',{method:'POST',redirect:'error',signal:AbortSignal.timeout(180000),
     headers:{authorization:'Bearer '+env.YX_GATEWAY_VIRTUAL_KEY,'content-type':'application/json','idempotency-key':id},
     body:JSON.stringify({model:defaultModel,max_tokens:8192,temperature:0.2,stream:false,messages:[
-      {role:'system',content:system},{role:'user',content:JSON.stringify({...context,brief:describe(context.brief),岗位资料:t.facts})}
+      {role:'system',content:system+promptFor(t.index)},{role:'user',content:JSON.stringify({...context,brief:describe(context.brief),岗位资料:t.facts})}
     ]})})
   if(!response.ok)throw new Guard('模型网关返回 '+response.status)
   const data=await response.json() as any
@@ -84,5 +85,5 @@ export async function answer(t:ReturnType<typeof task>,context:Context,id:string
   if(t.index===1&&Number.isInteger(row.stations)&&row.stations>0&&row.stations<=12)pass.stations=row.stations
   if(t.index===2&&Number.isInteger(row.groups)&&row.groups>0&&row.groups<=40)pass.groups=row.groups
   if(t.index===4&&Number.isInteger(row.pages)&&row.pages>0&&row.pages<=100)pass.pages=row.pages
-  return {reply:row.reply.trim(),pass,tool:t.tool,version:t.pack?.version,revision:t.revision}
+  return {reply:row.reply.trim(),draft:suggestions(t.index,row.draft),pass,tool:t.tool,version:t.pack?.version,revision:t.revision}
 }

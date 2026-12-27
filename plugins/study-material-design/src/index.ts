@@ -1,3 +1,4 @@
+declare const __TEAM_INK__:Record<string,string>
 import {TeamStore} from './team-store.ts'
 import {admit,access as teamAccess, stamp as teamStamp,task as teamTask,type Access} from './team-tools.ts'
 import {deskImage,readArt} from './desk-image.ts'
@@ -656,6 +657,12 @@ export function apply(ctx: Context, config: Config): void {
     handler: async (req: IncomingMessage, res: ServerResponse) => {
       const url = new URL(req.url ?? '/', 'http://localhost')
       try {
+        const ink=/^\/study\/team-ink\/(bridge\.jpg|p[0-6]\.png|s[0-5]\.png)$/.exec(url.pathname)
+        if(expertEnabled && ink && req.method==='GET'){
+          res.writeHead(200,{'content-type':ink[1].endsWith('jpg')?'image/jpeg':'image/png','cache-control':'private, max-age=86400'})
+          res.end(Buffer.from(__TEAM_INK__[ink[1]],'base64'))
+          return
+        }
         // 模板中心灵感参考图（P14 + 平台共享层）：
         // 本地开发优先读仓库根 template-refs/；用户实例镜像不携带这些图，
         // 回落到共享研学后端的 /api/template-refs/*（内网可达、只读、全租户一致）。

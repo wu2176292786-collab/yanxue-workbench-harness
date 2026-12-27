@@ -2,6 +2,8 @@ import {useEffect,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
 import {defaultModel} from '../desk-roles.ts'
 import {team,describe,type Room} from '../team.ts'
+import {PlanReview,portrait} from './PlanReview.tsx'
+import {routes} from './plan-transfer.ts'
 import {teamStyle} from './team-style.ts'
 
 type Props={project:string,session:string,name:string}
@@ -23,7 +25,10 @@ function TeamRoom({project,session,name,close}:Props & {close:()=>void}){
   const dialog=useRef<HTMLDialogElement>(null)
   const running=useRef(false),alive=useRef(true),stop=useRef(false)
   const [room,setRoom]=useState<Room>(),[busy,setBusy]=useState(''),[error,warn]=useState('')
-  const [avatars,avatarsSet]=useState<Record<string,string>>({})
+  const [review,reviewing]=useState<{start:number,source?:string}>()
+  const [writing,lock]=useState(false)
+  const unsaved=useRef(false)
+  const leave=()=>!writing&&(!unsaved.current||window.confirm('未写入的编辑将丢失，确定离开？'))
   const [note,setNote]=useState(''),[goal,setGoal]=useState('按项目资料完成一日研学协作草案，逐岗列明缺项和下一步。')
   const [role,select]=useState(team[0].role as string),[question,ask]=useState('')
   const [checked,check]=useState(''),[paused,pause]=useState(false)
@@ -47,9 +52,6 @@ function TeamRoom({project,session,name,close}:Props & {close:()=>void}){
   useEffect(()=>{
     alive.current=true
     dialog.current?.showModal()
-    call('/study-experts/catalog',{}).then(rows=>{
-      if(alive.current)avatarsSet(Object.fromEntries(rows.filter((r:any)=>r.avatar?.startsWith('data:image/webp;base64,')).map((r:any)=>[r.id,r.avatar])))
-    }).catch(()=>{})
     sync()
     return ()=>{alive.current=false;stop.current=true}
   },[])
@@ -89,14 +91,20 @@ function TeamRoom({project,session,name,close}:Props & {close:()=>void}){
   }
   const resume=hasRun&&next&&!room?.stale
   const canRun=!locked&&!dirty
-  return <dialog className="yx-team" ref={dialog} aria-label="专家协同" onCancel={close}>
+  return <dialog className="yx-team" ref={dialog} aria-label="专家协同" onCancel={e=>{if(!leave())e.preventDefault();else close()}}>
     <style>{teamStyle}</style>
-    <header><div><h2>专家协同</h2><span>{name}</span></div>
-      <button disabled={!!busy} onClick={()=>sync()}>同步记录</button>
-      <button onClick={()=>{stop.current=true;close()}} aria-label="关闭专家协同">关闭</button></header>
+    <header><div><h2>江湖会卷 <i>研学</i></h2><span>{name}</span></div>
+      <button disabled={writing} onClick={()=>{if(leave()){stop.current=true;close()}}} aria-label="关闭专家协同">关闭</button></header>
+    <div className="yt-modes">
+      <button disabled={writing} aria-pressed={!review} onClick={()=>{if(leave())reviewing(undefined)}}>专家对话</button>
+      <button disabled={!room||!!busy||writing||last?.state==='running'} aria-pressed={!!review} onClick={()=>{if(!review)reviewing({start:0})}}>六卷审稿</button>
+      {!review&&
+      <button disabled={!!busy} onClick={()=>sync()}>同步记录</button>}
+    </div>
+    {review&&room?<PlanReview unsaved={unsaved} project={project} room={room} {...review} read={read} refresh={()=>sync(true)} unlock={lock} cancel={()=>reviewing(undefined)}/>:<>
     <div className="yt-body">
       <div className="yt-route">{team.map((t,i)=><button key={t.role} aria-pressed={role===t.role}
-        onClick={()=>select(t.role)}><b>{!room?.stale&&room&&i<room.next?'✓':'0'+(i+1)}</b>{t.stage}</button>)}</div>
+        onClick={()=>select(t.role)}><b>{!room?.stale&&room&&i<room.next?'✓':'0'+(i+1)}</b>{t.name}</button>)}</div>
       <div className="yt-split">
         <section>
           <h3>七岗接力</h3>
@@ -121,13 +129,14 @@ function TeamRoom({project,session,name,close}:Props & {close:()=>void}){
           <h3>{status}</h3>
           {room?.goal&&<p>本轮目标 · {room.goal}</p>}
           {room&&describe(room.brief)&&<p className="yt-brief">{describe(room.brief)}</p>}
-          {!room?.history.length&&<p>从方案策划师开始，逐岗查阅资料，最后由安全审查员列出待复核项。这里只生成协同草案，不自动审批、写回策划或出图。</p>}
+          {!room?.history.length&&<p>从方案策划师开始，逐岗查阅资料，最后由安全审查员列出待复核项。在「六卷审稿」中修改并确认写入，阶段审批和出图需另行操作。</p>}
           {room?.history.slice().reverse().map(e=>{
             const i=team.findIndex(t=>t.role===e.role)
-            return <article key={e.id}><div className="yt-line"><strong>{avatars[e.role]&&<img style={{width:32,height:32,verticalAlign:'middle',marginRight:8}} src={avatars[e.role]} alt=""/>}{team[i]?.name}</strong><small>{e.stamp!==room.stamp?'历史版本 · ':''}{e.chain?'接力':'追问'} · {new Date(e.at).toLocaleTimeString()}</small></div>
+            return <article key={e.id}><div className="yt-line"><strong><img style={{width:48,height:48,verticalAlign:'middle',marginRight:8}} src={portrait(i)} alt=""/>{team[i]?.name}</strong><small>{e.stamp!==room.stamp?'历史版本 · ':''}{e.chain?'接力':'追问'} · {new Date(e.at).toLocaleTimeString()}</small></div>
               <small>{e.question}</small>
               {e.result?<><p>{e.result.reply}</p>
                 {e.chain&&<div className="yt-pass">{describe(e.result.pass)} {i===6?'交回用户复核':' → '+team[i+1]?.name}</div>}
+                <button className="yt-send" disabled={!!busy||last?.state==='running'} onClick={()=>reviewing({start:routes.findIndex(m=>m.job===i),source:e.id})}>送入策划 · 预览修改</button>
                 <small>{e.result.tool} · 策划 v{e.result.revision} · 岗位 v{e.result.version}</small></>:<p>{e.state==='running'?'处理中，请稍候':(e.reason??'结果未确认')+'，未推进下一岗'}</p>}
             </article>
           })}
@@ -139,6 +148,6 @@ function TeamRoom({project,session,name,close}:Props & {close:()=>void}){
       {uncertain&&<label><input type="checkbox" checked={checked===last.id} onChange={e=>check(e.target.checked?last.id:'')}/> 已核对上一笔积分流水，重新调用可能另计费</label>}
       {busy&&<div className="yt-line">{busy}{running.current&&<button onClick={()=>{stop.current=true;pause(true)}}>{paused?'本岗结束后暂停':'暂停交接'}</button>}</div>}
       <small style={{display:"block"}}>{defaultModel} · 文本按实际用量计费 · 关闭后不再派发新任务{dirty?' · 请先保存记忆':''}</small>
-    </footer>
+    </footer></>}
   </dialog>
 }

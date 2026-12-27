@@ -9,7 +9,7 @@ export const team=[
   {role:roles[5][0],name:roles[5][1],stage:'质检交付',job:'独立核查风险和系统阻断，按优先级列补件和责任人。不得宣告安全达标或批准出行。'}
 ]
 export type Brief={direction?:string,stations?:number,groups?:number,pages?:number,unpriced?:boolean,materials?:number,checks?:number}
-export type Entry={id:string,role:string,question:string,stamp:string,at:number,chain:boolean,reason?:string,state:'running'|'done'|'uncertain',result?:{reply:string,pass:Brief,tool:string,version?:string,revision:number}}
+export type Entry={id:string,role:string,question:string,stamp:string,at:number,chain:boolean,reason?:string,state:'running'|'done'|'uncertain',run?:string,result?:{reply:string,draft?:Record<string,string>,pass:Brief,tool:string,version?:string,revision:number}}
 export type Room={version:number,stamp:string,note:string,goal:string,next:number,stale:boolean,history:Entry[],brief:Brief}
 export const labels:Record<string,string>={direction:'探究方向',stations:'建议站数',groups:'建议组数',pages:'建议页数',unpriced:'费用待核',materials:'在册物料行',checks:'系统检查提示'}
 export function describe(b:Brief){
