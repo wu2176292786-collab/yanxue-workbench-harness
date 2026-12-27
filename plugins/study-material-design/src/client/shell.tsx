@@ -1,3 +1,4 @@
+import {TeamButton} from './TeamRoom.tsx'
 import { deskVisible } from './desk/api.ts'
 /** 研学外壳：左栏、顶栏、右侧项目数据工作区。数据全部来自 /study/api。 */
 import { BRAND_MARK, BRAND_WORDMARK } from './brand-assets.ts'
@@ -23,6 +24,7 @@ try {
 
 export interface WorkspaceMaterial { materialId: string; quantity: number; name?: string; note?: string }
 export interface Workspace {
+  teamEnabled?:boolean
   projectId: string | null
   facts: Record<string, any> | null
   materials: WorkspaceMaterial[]
@@ -466,6 +468,7 @@ export function StudyTopBar({ select, back, openWorkspace, useSessionList, openS
     </div>
     <div className="st-tabbar st-tabbar--dense">
       <div className="st-tab-actions">
+        {ws?.teamEnabled&&ws.projectId&&sessionId&&<TeamButton key={ws.projectId+sessionId} project={ws.projectId} session={sessionId} name={name}/>}
         <NewChatButton onCreate={newSession} />
         <RecentSessionsMenu useSessionList={useSessionList} currentId={sessionId} onOpen={id => { select(null); openSession(id) }} />
       </div>

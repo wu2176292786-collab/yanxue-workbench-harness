@@ -36,6 +36,7 @@ export class DeskJournal {
     this.db.exec(`
       PRAGMA busy_timeout=3500;
       PRAGMA synchronous=FULL;
+      CREATE TABLE IF NOT EXISTS project_team(scope TEXT PRIMARY KEY, version INTEGER, data TEXT);
       CREATE TABLE IF NOT EXISTS preferences(scope TEXT PRIMARY KEY, note TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS requests(
         id TEXT PRIMARY KEY, thread TEXT NOT NULL, at INTEGER NOT NULL, state TEXT NOT NULL,
@@ -68,7 +69,9 @@ export class DeskJournal {
     const {role}=input,question=input.question.trim()
     const now=Date.now(),thread=s.item
     const memory=this.read(s)
-    const key=digest(thread,s.version,s.layer,role,question,memory.note,s.facts)
+    const room=role==='material-designer'?this.db.prepare('SELECT data FROM project_team WHERE scope=?').get(s.scope):null
+    const teamNote=room?JSON.parse(String(room.data)).note:''
+    const key=teamNote?digest(thread,s.version,s.layer,role,question,memory.note,s.facts,teamNote):digest(thread,s.version,s.layer,role,question,memory.note,s.facts)
     const prior=this.db.prepare('SELECT state,result FROM requests WHERE id=?').get(key)
     if(prior?.state==='done')return {turn:JSON.parse(String(prior.result)) as Turn,reused:true}
     if(prior)throw new Guard('此请求已提交，结果待核对。请同步记录，不会再次扣费发起')
@@ -77,7 +80,7 @@ export class DeskJournal {
       throw new Guard('此物料正在处理问题，请同步记录')
     try{
       const context=role==='material-designer'?{
-        project:s.facts,preference:memory.note,canvas:s.canvas,version:s.version,
+        project:s.facts,...(teamNote?{teamNote}:{}),preference:memory.note,canvas:s.canvas,version:s.version,
         recent:memory.history.filter(h=>h.role===role).slice(-6).map(({question,reply,edits,change,layer,version})=>
           ({question,reply:reply.slice(0,240),edits,change,layer,version}))
       }:undefined

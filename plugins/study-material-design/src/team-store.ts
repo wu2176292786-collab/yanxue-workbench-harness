@@ -1,0 +1,77 @@
+import {randomUUID} from 'node:crypto'
+import type {DatabaseSync} from 'node:sqlite'
+import {Guard} from './desk-journal.ts'
+import {permitted} from './desk-consult.ts'
+import {team,type Entry,type Room} from './team.ts'
+import {answer,type task} from './team-tools.ts'
+
+type RecordState=Omit<Room,'stale'|'history'> & {run:string,history:(Entry & {run:string})[]}
+const stale=()=>new Guard('记录或项目版本有变化，请同步后再操作')
+export class TeamStore{
+  db:DatabaseSync
+  constructor(db:DatabaseSync){this.db=db}
+  private get(key:string):RecordState{
+    const r=this.db.prepare('SELECT data FROM project_team WHERE scope=?').get(key)
+    return r?JSON.parse(String(r.data)):{version:0,stamp:'',note:'',goal:'',run:'',next:0,brief:{},history:[]}
+  }
+  private commit(key:string,state:RecordState){
+    const previous=state.version++
+    const changed=previous===0?
+      this.db.prepare('INSERT OR IGNORE INTO project_team VALUES(?,?,?)').run(key,state.version,JSON.stringify(state)):
+      this.db.prepare('UPDATE project_team SET version=?,data=? WHERE scope=? AND version=?').run(state.version,JSON.stringify(state),key,previous)
+    if(!changed.changes)throw stale()
+  }
+  read(key:string,stamp:string):Room{
+    const {run,...room}=this.get(key)
+    const head=room.history.at(-1)
+    if(head?.state==='running'&&Date.now()-head.at>120000)head.state='uncertain'
+    return {...room,stamp,stale:!!run&&stamp!==room.stamp}
+  }
+  async submit(key:string,stamp:string,input:any,t?:ReturnType<typeof task>,invoke=answer){
+    const state=this.get(key)
+    if(input.version!==state.version||input.stamp!==stamp)throw stale()
+    const last=state.history.at(-1)
+    if(last?.state==='running'&&Date.now()-last.at<=120000)throw new Guard('本项目仍在执行，请稍后同步')
+    if(last&&last.state!=='done'&&input.checked!==last.id)throw new Guard('上一笔结果未明，请先核对积分流水')
+    if(input.action==='remember'){
+      if(!permitted(input.note,240))throw new Guard('请去掉私人信息或缩短备注')
+      state.note=input.note.trim()
+      this.commit(key,state)
+      return this.read(key,stamp)
+    }
+    if(!t||input.consent!=='bill-text'||!['begin','next','ask'].includes(input.action))throw new Guard('请确认本次文本调用')
+    const chain=input.action!=='ask'
+    if(input.action==='begin'){
+      if(!permitted(input.goal,420)||!input.goal.trim())throw new Guard('请填写不含个人隐私的协同目标')
+      state.goal=input.goal.trim()
+      state.run=randomUUID()
+      state.stamp=stamp
+      state.next=0
+      state.brief={}
+    }
+    if(chain&&(!state.run||state.stamp!==stamp||state.next!==t.index))throw stale()
+    const role=team[t.index].role
+    const question=chain?team[t.index].job:input.question
+    if(!permitted(question,420)||!question.trim())throw new Guard('请检查问题长度和隐私信息')
+    const history=state.history.filter(e=>e.role===role&&e.result&&e.stamp===stamp&&
+      e.run===state.run).slice(-6).map(e=>({question:e.question,reply:e.result!.reply}))
+    const entry:Entry & {run:string}={id:randomUUID(),role,run:state.run,at:Date.now(),question,stamp,state:'running',chain}
+    state.history=[...state.history.slice(-79),entry]
+    this.commit(key,state)
+    try{
+      const current=state.stamp===stamp
+      entry.result=await invoke(t,{question,history,note:state.note,goal:current?state.goal:'',brief:current?state.brief:{}},entry.id)
+      entry.state='done'
+      if(chain){
+        state.next++
+        Object.assign(state.brief,entry.result.pass)
+      }
+    }catch{
+      entry.state='uncertain'
+      this.commit(key,state)
+      throw new Guard('本次结果未确认，已停止交接。请先核对积分，再决定是否重新调用')
+    }
+    this.commit(key,state)
+    return this.read(key,stamp)
+  }
+}

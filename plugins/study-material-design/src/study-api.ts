@@ -357,6 +357,10 @@ export class StudyApi {
     return facts
   }
 
+  async teamPlan(projectId:string):Promise<any>{
+    return this.call('GET','/api/projects/'+encodeURIComponent(projectId)+'/planning',undefined,AbortSignal.timeout(10000))
+  }
+
   async project(projectId: string, signal?: AbortSignal): Promise<ProjectDetail> {
     return await this.call('GET', `/api/projects/${encodeURIComponent(projectId)}`, undefined, signal)
   }

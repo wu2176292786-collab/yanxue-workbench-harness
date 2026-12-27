@@ -1,3 +1,5 @@
+import {TeamStore} from './team-store.ts'
+import {admit,access as teamAccess, stamp as teamStamp,task as teamTask,type Access} from './team-tools.ts'
 import {deskImage,readArt} from './desk-image.ts'
 import {DeskJournal,Guard,snapshot,type Snapshot} from './desk-journal.ts'
 import {permissionPool} from './desk-consult.ts'
@@ -156,6 +158,7 @@ export function apply(ctx: Context, config: Config): void {
   resolveTenantToken() // 启动时先校验，工作台长时间运行时凭据会轮换。
   const expertEnabled=!!process.env.YX_INSTANCE_ID &&
     process.env.YX_INSTANCE_ID===process.env.YX_DESK_EXPERT_INSTANCE
+  const teamTickets=permissionPool<Access>()
   const consultTickets=permissionPool<Snapshot>()
   let journal:DeskJournal|undefined
   function logbook(){
@@ -617,7 +620,7 @@ export function apply(ctx: Context, config: Config): void {
         if (!detail) return { projectId: null, facts: null, materials: [], materialNames: {}, total: 0 }
         return {
           projectId: detail.project.projectId,
-          facts: detail.project,
+          teamEnabled:expertEnabled, facts: detail.project,
           materials: detail.materials.map(m => ({ materialId: m.materialId, quantity: m.quantity, name: names[m.materialId] ?? m.materialId, note: m.specs?.note })),
           materialNames: names,
           total: detail.materials.length,
@@ -694,6 +697,28 @@ export function apply(ctx: Context, config: Config): void {
           const upstream = await api.file(url.pathname.slice('/study/files'.length), undefined, authHeaders(req, resolveTenantToken()))
           res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream', 'cache-control': 'private, max-age=300' })
           res.end(Buffer.from(await upstream.arrayBuffer()))
+          return
+        }
+        const relay=/^\/study\/api\/projects\/(p_[A-Za-z0-9_-]{1,90})\/studio\/desk\/team$/.exec(url.pathname)
+        if(relay){
+          res.setHeader('cache-control','private, no-store')
+          const pid=relay[1]
+          const s=teamTickets.take(pid,String(req.headers['x-team-ticket']??''))
+          if(!s||!expertEnabled||req.method!=='POST'||req.headers['sec-fetch-site']!=='same-origin'||
+             !req.headers['x-yx-browser-proof']||boundProject(readState(),s.session)!==pid){
+            json(res,403,{message:'关联失效，请从项目列表重新进入'});return
+          }
+          try{
+            const input=JSON.parse((await readRaw(req,6144)).toString('utf8'))
+            const pack=input.action==='remember'?undefined:admit(join(here,'../../study-experts/packs'),input.role,s.session,
+              rpcId=>ctx.bail('study-experts/validate',{sessionId:s.session,rpcId}))
+            const plan=await api.teamPlan(pid)
+            const detail=input.role==='material-designer'?await api.project(pid,AbortSignal.timeout(10000)):undefined
+            if(boundProject(readState(),s.session)!==pid||plan.projectId!==pid)throw new Guard('项目已切换，请重新进入')
+            const job=input.action==='remember'?undefined:teamTask(s,input.role,pid,plan,detail,pack)
+            const room=await new TeamStore(logbook().db).submit(s.key,teamStamp(s,plan),input,job)
+            json(res,200,room)
+          }catch(e){json(res,409,{message:e instanceof Guard?e.message:'请同步记录并核对状态，未自动重试'})}
           return
         }
         const ask=/^\/study\/api\/projects\/(p_[A-Za-z0-9_-]{1,90})\/studio\/desk\/consult$/.exec(url.pathname)
@@ -814,6 +839,21 @@ export function apply(ctx: Context, config: Config): void {
             'content-type': upstreamType,
           }
           const reading=/^\/study\/api\/projects\/(p_[A-Za-z0-9_-]{1,90})\/studio\/desk$/.exec(url.pathname)
+          if(reading && method==='GET' && req.headers['x-team-session']){
+            res.setHeader('cache-control','private, no-store')
+            if(!expertEnabled||!upstream.ok||!headers['x-yx-browser-proof']||req.headers['sec-fetch-site']!=='same-origin'){
+              json(res,403,{message:'当前项目未开通协同或无权查看'});return
+            }
+            try{
+              const session=String(req.headers['x-team-session'])
+              const a=teamAccess(JSON.parse(payload.toString('utf8')),reading[1],session,boundProject(readState(),session))
+              const plan=await api.teamPlan(a.project)
+              if(plan.projectId!==a.project||boundProject(readState(),session)!==a.project)throw new Guard('项目已切换')
+              const room=new TeamStore(logbook().db).read(a.key,teamStamp(a,plan))
+              json(res,200,{room,ticket:teamTickets.issue(a.project,a)})
+            }catch(e){json(res,409,{message:e instanceof Guard?e.message:'读取协同资料失败，请稍后同步'})}
+            return
+          }
           if(expertEnabled && reading && upstream.ok && headers['x-yx-browser-proof']){
             const doc=JSON.parse(payload.toString('utf8'))
             if(doc.projectId===reading[1] && doc.access?.canWrite===true)

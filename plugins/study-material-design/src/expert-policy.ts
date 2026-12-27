@@ -10,6 +10,7 @@ interface ToolRequest {
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
+    'study-experts/validate'(request: {sessionId: string; rpcId: string}): true
     'study-experts/active-role'(request: { agent: object }): string | undefined
     'study-experts/authorize-tool'(request: ToolRequest): true | string
     'study-experts/attachment-access'(request: { sessionId: string; projectId: string; signal: AbortSignal }): Promise<boolean>
