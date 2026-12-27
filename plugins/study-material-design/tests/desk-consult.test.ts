@@ -59,3 +59,11 @@ test('模型只使用已确认清单的提示词，拒绝只读、错版、错�
   assert.equal(calls,1)
  }finally{await rm(home,{recursive:true,force:true})}
 })
+import {bannerCrop} from '../src/client/desk/proofPaper.ts'
+test('按净尺寸取景，不能用超出 16 倍放大限制的小图',()=>{
+ assert.deepEqual(bannerCrop(1536,530,50),{top:198,crop:134})
+ assert.deepEqual(bannerCrop(1536,530,100),{top:396,crop:134})
+ assert.throws(()=>bannerCrop(1024,683,50))
+ assert.throws(()=>bannerCrop(1536,124,50))
+ assert.throws(()=>bannerCrop(1536,530,-1))
+})

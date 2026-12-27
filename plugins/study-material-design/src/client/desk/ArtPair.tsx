@@ -6,9 +6,9 @@ import {unitPrice} from '../studio/batch.ts'
 import {addSheetItems, getSheet, type SheetItem} from '../studio/sheet-api.ts'
 import {previewPrint,queuePress,type PrintProof} from '../studio/print-api.ts'
 import {PressStatus} from '../studio/PressJob.tsx'
-import {asPrintInput} from '../studio/print-quick.ts'
+import {proofPaper} from './proofPaper.ts'
 
-type Receipt={row:SheetItem;image:string;revision:number;proof?:PrintProof}
+type Receipt={row:SheetItem;image:string;revision:number;proof?:PrintProof;ink?:boolean;position?:number}
 export async function drawOnce(project:string,row:SheetItem,price:number,signal:AbortSignal){
  const banner=row.materialId==='banner'
  if(!row.revision||!row.confirmed||row.assetId||row.run||(!banner&&row.materialId!=='poster'))throw Error('请先核对清单及版本')
@@ -63,7 +63,7 @@ export function ArtPair({design,disabled}:{design:Design;disabled:boolean}){
  function approvedInvalid(){return !ready||paid!==stamp||price===undefined||price>10||disabled}
  async function proof(o:Receipt,signal:AbortSignal){
   const raw=await (await fetch(o.image)).blob()
-  const result=await previewPrint({projectId:id,rowId:o.row.rowId,revision:o.revision},await asPrintInput(raw),'standard',signal)
+  const result=await previewPrint({projectId:id,rowId:o.row.rowId,revision:o.revision},await proofPaper(raw,o.row.materialId==='banner',o.ink!==false,o.position??50),'standard',signal)
   check('');show(all=>all.map(v=>v===o?{...v,proof:result}:v))
  }
  async function reload(){
@@ -100,19 +100,31 @@ export function ArtPair({design,disabled}:{design:Design;disabled:boolean}){
   {outputs.map(o=><article key={o.row.rowId}>
    <b>{o.row.name}</b>
    <a href={o.image} download={o.row.name+'-插画.png'}><img alt={o.row.name} src={o.image}/>下载底图</a>
-   {!o.proof?<button disabled={busy} onClick={()=>work(s=>proof(o,s))}>排版并预览</button>:<>
+   {!o.row.press&&<>
+    <label><input type="checkbox" checked={o.ink!==false} disabled={busy} onChange={e=>{
+      const ink=e.target.checked
+      check('');show(all=>all.map(v=>v===o?{...v,ink,proof:undefined}:v))
+    }}/>墨色衬底 · 增强白字对比</label>
+    {o.row.materialId==='banner'&&<label>上下取景 · {o.position??50}%
+     <input type="range" min="0" max="100" disabled={busy} value={o.position??50} onChange={e=>{
+      const position=Number(e.target.value)
+      check('');show(all=>all.map(v=>v===o?{...v,position,proof:undefined}:v))
+     }}/>
+    </label>}
+   </>}
+   {!o.proof?!o.row.press&&<button disabled={busy} onClick={()=>work(s=>proof(o,s))}>排版并预览</button>:<>
    <Preview proof={o.proof}/>
    {!o.proof.pressAvailable&&<p>制版服务离线，请保留底图。</p>}
    {o.proof.pressAvailable&&!o.row.press&&<>
-   <p>标准超分 · {o.proof.print.minimum} PPI · 出血 3 mm。条幅按 1∶10 制版，输出需放大十倍。{o.proof.baseScan!=='clean'?'需人工排查底图残字。':''}</p>
+   <p>标准超分 · {o.proof.print.minimum} PPI · 出血 3 mm。{o.row.materialId==='banner'?'条幅按 1∶10 制版，输出需放大十倍。':'海报按原尺寸制版。'}{o.proof.baseScan!=='clean'?'需人工排查底图残字。':''}</p>
    <label><input type="checkbox" checked={ok===o.proof.proofId} onChange={e=>check(e.target.checked?o.proof!.proofId:'')}/>已核对文字、两端插画及裁切</label>
    <button disabled={busy||ok!==o.proof.proofId||disabled} onClick={()=>work(async s=>{
     check('')
     const press=await queuePress(o.proof!,3,s)
     show(all=>all.map(v=>v===o?{...o,row:{...o.row,press}}:v))
    })}>超分并制作 PDF</button></>}
-   {o.row.press&&<><PressStatus projectId={id} row={o.row} reload={reload}/><button disabled={busy} onClick={()=>work(reload)}>刷新制版进度</button></>}
    </>}
+   {o.row.press&&<><PressStatus projectId={id} row={o.row} reload={reload}/><button disabled={busy} onClick={()=>work(reload)}>刷新制版进度</button></>}
   </article>)}
  </div></details>
 }
