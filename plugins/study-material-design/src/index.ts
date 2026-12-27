@@ -1,5 +1,6 @@
 import {deskImage,readArt} from './desk-image.ts'
-import {permissionPool,consult} from './desk-consult.ts'
+import {DeskJournal,Guard,snapshot,type Snapshot} from './desk-journal.ts'
+import {permissionPool} from './desk-consult.ts'
 /**
  * 研学物料设计 Host 插件。
  *
@@ -155,8 +156,12 @@ export function apply(ctx: Context, config: Config): void {
   resolveTenantToken() // 启动时先校验，工作台长时间运行时凭据会轮换。
   const expertEnabled=!!process.env.YX_INSTANCE_ID &&
     process.env.YX_INSTANCE_ID===process.env.YX_DESK_EXPERT_INSTANCE
-  const consultTickets=permissionPool()
-  let inConsult=false
+  const consultTickets=permissionPool<Snapshot>()
+  let journal:DeskJournal|undefined
+  function logbook(){
+    if(!expertEnabled||!process.env.DSH_HOME)throw new Guard('设计师未开通')
+    return journal??=new DeskJournal(process.env.DSH_HOME)
+  }
   const api = new StudyApi({ baseUrl: config.studyApiBase, tenantToken: resolveTenantToken })
 
   const background = installBackground(ctx, api)
@@ -694,17 +699,20 @@ export function apply(ctx: Context, config: Config): void {
         const ask=/^\/study\/api\/projects\/(p_[A-Za-z0-9_-]{1,90})\/studio\/desk\/consult$/.exec(url.pathname)
         if(ask){
           res.setHeader('cache-control','private, no-store')
-          if(!expertEnabled||req.method!=='POST'||req.headers['sec-fetch-site']!=='same-origin'||
-            !consultTickets.take(ask[1],String(req.headers['x-desk-consult']??''))){
+          const scope=consultTickets.take(ask[1],String(req.headers['x-desk-consult']??''))
+          if(!scope||!expertEnabled||req.method!=='POST'||req.headers['sec-fetch-site']!=='same-origin'||
+             !req.headers['x-yx-browser-proof']){
             json(res,403,{message:'请从有编辑权的当前项目重新发起'});return
           }
-          if(inConsult){json(res,409,{message:'已有专家在回复，请稍候'});return}
-          inConsult=true
           try{
             const input=JSON.parse((await readRaw(req,6144)).toString('utf8'))
-            json(res,200,await consult(input))
-          }catch{json(res,502,{message:'请检查是否包含隐私信息或模型服务异常。没有修改画布，不会自动重试。'})}
-          finally{inConsult=false}
+            if(scope.revision!==input.revision||scope.version!==input.version)throw new Guard('项目或版本已变，请刷新')
+            const store=logbook()
+            if(input.action==='remember')json(res,200,store.remember(scope,input.note,input.previous))
+            else json(res,200,await store.ask(scope,input))
+          }catch(e){
+            json(res,409,{message:e instanceof Guard?e.message:'连接异常，请同步记录并核对账单，未自动重试'})
+          }
           return
         }
         const routeKey = `${req.method} ${url.pathname.replace(/^\/study\/api\//, '')}`
@@ -730,6 +738,24 @@ export function apply(ctx: Context, config: Config): void {
             if (typeof proof === 'string' && /^\d{10}\.[A-Za-z0-9_-]{2,128}\.[a-f0-9]{64}$/.test(proof))
               headers['x-yx-a5-browser-proof'] = proof
           }
+          const drawing=/^\/study\/api\/projects\/(p_[A-Za-z0-9_-]{1,90})\/studio\/sheet\/items\/([a-zA-Z0-9_-]{1,110})\/prompt$/.exec(url.pathname)
+          const batch=/^\/study\/api\/projects\/(p_[A-Za-z0-9_-]{1,90})\/studio\/sheet\/items$/.exec(url.pathname)
+          let batchId:string|undefined
+          const op=req.headers['x-material-designer']
+          if(method==='POST'&&body&&((batch&&op==='pair')||(drawing&&op==='draw'))){
+            if(!expertEnabled||!headers['x-yx-browser-proof']||req.headers['sec-fetch-site']!=='same-origin'){
+              json(res,403,{message:'请从工作台确认'});return
+            }
+            try{
+              const data=JSON.parse(body.toString('utf8'))
+              if(batch)batchId=logbook().reserve(batch[1],data)
+              if(drawing){
+                if(data.consent!=='single-paid-flare'||data.model!=='gpt-image-2.6-flare'||
+                   !Number.isFinite(data.price)||data.price<=0||data.price>10)throw new Guard('请重新核价')
+                logbook().claim(drawing[1],drawing[2],data)
+              }
+            }catch(e){json(res,409,{message:e instanceof Guard?e.message:'批次检查失败，未发起生图'});return}
+          }
           const upstream = await fetch(new URL(upstreamPath, config.studyApiBase), { method, headers, body: body as unknown as BodyInit })
           const pressPath = /^\/study\/api\/projects\/[^/]+\/studio\/sheet\/items\/[^/]+\/press\//.test(url.pathname)
           if(pressPath && method==='GET' && upstream.ok && upstream.body){
@@ -742,18 +768,24 @@ export function apply(ctx: Context, config: Config): void {
             return
           }
           let payload = Buffer.from(await upstream.arrayBuffer())
+          if(batchId&&upstream.ok)logbook().bind(batchId,JSON.parse(payload.toString('utf8')).added)
           const retrieval=/^\/study\/api\/projects\/(p_[A-Za-z0-9_-]{1,90})\/studio\/sheet$/.exec(url.pathname)
           if(retrieval&&upstream.ok&&method==='GET'&&req.headers['x-designer-result']){
             res.setHeader('cache-control','private, no-store')
             if(!expertEnabled||!headers['x-yx-browser-proof']||req.headers['sec-fetch-site']!=='same-origin'){
               json(res,403,{message:'请从工作台打开'});return
             }
+            if(req.headers['x-designer-result']==='pending'){
+              const rows=JSON.parse(payload.toString('utf8')).items
+              const open=logbook().resumable(retrieval[1])
+              json(res,200,rows.filter((r:any)=>r.state==='ready'&&open.some(o=>o.rowId===r.rowId&&o.revision===r.revision)))
+              return
+            }
             const item=JSON.parse(payload.toString('utf8')).items.find((i:any)=>i.rowId===req.headers['x-designer-result'])
             try{json(res,200,await readArt(retrieval[1],item.rowId,item.revision))}
             catch{json(res,404,{message:'没有对应版本的底稿'})}
             return
           }
-          const drawing=/^\/study\/api\/projects\/(p_[A-Za-z0-9_-]{1,90})\/studio\/sheet\/items\/([a-zA-Z0-9_-]{1,110})\/prompt$/.exec(url.pathname)
           if(drawing&&upstream.ok&&body&&method==='POST'&&req.headers['x-material-designer']==='draw'){
             res.setHeader('cache-control','private, no-store')
             if(!expertEnabled||!headers['x-yx-browser-proof']||req.headers['sec-fetch-site']!=='same-origin'){
@@ -790,8 +822,14 @@ export function apply(ctx: Context, config: Config): void {
           if(expertEnabled && reading && method==='GET' && upstream.ok && headers['x-yx-browser-proof'] &&
              req.headers['x-consult-ticket']==='request' && req.headers['sec-fetch-site']==='same-origin'){
             const doc=JSON.parse(payload.toString('utf8'))
-            if(doc.projectId===reading[1] && doc.access?.canWrite===true)
-              responseHeaders['x-desk-consult']=consultTickets.issue(doc.projectId)
+            if(doc.projectId===reading[1] && doc.access?.canWrite===true){
+              try{
+                const scope=snapshot(doc,String(req.headers['x-desk-item']),String(req.headers['x-desk-layer']))
+                responseHeaders['x-desk-consult']=consultTickets.issue(doc.projectId,scope)
+                payload=Buffer.from(JSON.stringify({projectId:doc.projectId,revision:doc.revision,
+                  version:scope.version,journal:logbook().read(scope)}))
+              }catch{json(res,409,{message:'请检查物料权限、版本或存储状态'});return}
+            }
           }
           const disposition = upstream.headers.get('content-disposition')
           if (disposition) responseHeaders['content-disposition'] = disposition

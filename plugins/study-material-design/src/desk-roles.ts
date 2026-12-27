@@ -10,4 +10,10 @@ export const roles = [
 export const defaultModel='MiniMax-M3.1-Flash'
 export const imageModel='gpt-image-2.6-flare'
 export const changes=['title','subtitle','body','activity','date','color','size'] as const
-export type Advice={reply:string;change?:{field:typeof changes[number];value:string};role:string;model:string}
+export type Advice={edits?:Edit[];reply:string;change?:{field:typeof changes[number];value:string};role:string;model:string}
+
+export const textKeys=['title','subtitle','body','activity','date'] as const
+export type TextKey=typeof textKeys[number]
+export type Edit={target:TextKey,property:'text'|'color'|'size'|'font'|'x'|'y'|'align',value:string}
+export type Turn=Advice & {question:string;key:string;version:number;layer:string;at:number}
+export type Journal={note:string;history:Turn[];pending?:{question:string;at:number;state:string}}

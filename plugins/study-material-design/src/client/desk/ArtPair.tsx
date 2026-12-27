@@ -31,6 +31,8 @@ export function ArtPair({design,disabled}:{design:Design;disabled:boolean}){
  const [price,setPrice]=useState<number>(),[outputs,show]=useState<Receipt[]>([]),[message,note]=useState('')
  const [busy,wait]=useState(false),[paid,approve]=useState(''),[ok,check]=useState('')
  const [started,begin]=useState(false)
+ const [available,listRows]=useState<SheetItem[]>([])
+ const [resume,confirmRow]=useState('')
  const op=useRef<AbortController|null>(null)
  useEffect(()=>()=>op.current?.abort(),[])
  const org=doc.project.school||'',date=doc.project.activityDate||''
@@ -50,13 +52,17 @@ export function ArtPair({design,disabled}:{design:Design;disabled:boolean}){
   begin(true);approve('')
   const {added}=await addSheetItems(id,[
    {materialId:'poster',sizeIndex:0,extra:prompt,values:text,style:'青绿水墨，标题及下方信息区留白'},
-   {materialId:'banner',sizeIndex:7,extra:prompt,values:{...text,organization:org}}],signal)
+   {materialId:'banner',sizeIndex:7,extra:prompt,values:{...text,organization:org}}],signal,(url,init)=>{
+     const headers=new Headers(init?.headers)
+     headers.set('x-material-designer','pair')
+     return fetch(url,{...init,headers})
+   })
   if(added.length!==2||added[0].materialId!=='poster'||added[1].materialId!=='banner')throw Error('清单不一致，请检查')
   for(const row of added){
    if(await unitPrice(imageModel,signal)!==price)throw Error('报价已变化，停止余下任务')
    note('生成中 · '+row.name+'。请保留面板，离开不会退回已发生的费用。')
    const out=await drawOnce(id,row,price,signal)
-   show(list=>[...list,out])
+   show(list=>[...list.filter(v=>v.row.rowId!==row.rowId),out])
   }
   note('两张底稿已返回。请逐张排版核对，成图请及时下载。')
  }
@@ -72,6 +78,11 @@ export function ArtPair({design,disabled}:{design:Design;disabled:boolean}){
  }
  async function recover(signal:AbortSignal){
   const sheet=await getSheet(id,signal)
+  const pending=await fetch('/study/api/projects/'+encodeURIComponent(id)+'/studio/sheet',{headers:{'x-designer-result':'pending'},signal,cache:'no-store'})
+  if(!pending.ok)throw Error('无法核对未发起任务')
+  const rows:SheetItem[]=await pending.json()
+  listRows(rows);confirmRow('')
+  if(rows.length)setPrice(await unitPrice(imageModel,signal))
   let found=0
   for(const row of sheet.items.filter(i=>i.confirmed&&['poster','banner'].includes(i.materialId??'')&&!i.assetId&&i.revision).slice(-12)){
    const r=await fetch('/study/api/projects/'+encodeURIComponent(id)+'/studio/sheet',{headers:{'x-designer-result':row.rowId},signal,cache:'no-store'})
@@ -83,7 +94,16 @@ export function ArtPair({design,disabled}:{design:Design;disabled:boolean}){
     show(all=>all.some(o=>o.row.rowId===row.rowId)?all:[...all,{row,image:out.image,revision:out.revision}])
    }
   }
-  note('找到 '+found+' 张当前版本底图，未发起生图。')
+  note('找到 '+found+' 张当前版本底图，未发起生图。未返回的已发起任务请先查账。')
+ }
+ async function continueRow(row:SheetItem,signal:AbortSignal){
+  if(disabled||!price||price>10||resume!==row.rowId||await unitPrice(imageModel,signal)!==price)throw Error('请重新核对单价与清单')
+  confirmRow('')
+  listRows(list=>list.filter(v=>v.rowId!==row.rowId))
+  note('正在生成 '+row.name+'，未重新提交其他物料')
+  const out=await drawOnce(id,row,price,signal)
+  show(list=>[...list.filter(v=>v.row.rowId!==row.rowId),out])
+  note('已完成本件，其他物料保持不变')
  }
  return <details><summary>设计师配图 · 海报与 8 米条幅</summary>
   <div className="press">
@@ -97,6 +117,14 @@ export function ArtPair({design,disabled}:{design:Design;disabled:boolean}){
    <label><input type="checkbox" disabled={busy} checked={paid===stamp} onChange={e=>approve(e.target.checked?stamp:'')}/>确认海报和条幅各 1 张，共 {price*2} 积分</label>
    <button className="jade" disabled={approvedInvalid()||busy} onClick={()=>work(run)}>确认付费并生成两张</button></>)}</>}
   <span role="status">{message}</span>
+  {started&&!busy&&<button onClick={()=>{begin(false);approve('');setPrice(undefined)}}>编辑新批次 · 相同内容不重复生成</button>}
+  {available.map(row=><article key={'resume-'+row.rowId}>
+    <b>未发起 · {row.name}</b>
+    <p>{row.values?.title}　{row.extra}</p>
+    {price!==undefined&&price>0&&price<=10&&<>
+    <label><input type="checkbox" checked={resume===row.rowId} disabled={busy||disabled} onChange={e=>confirmRow(e.target.checked?row.rowId:'')}/>仅生成此件 · {price} 积分</label>
+    <button disabled={busy||disabled||resume!==row.rowId} onClick={()=>work(s=>continueRow(row,s))}>确认续做此件</button></>}
+  </article>)}
   {outputs.map(o=><article key={o.row.rowId}>
    <b>{o.row.name}</b>
    <a href={o.image} download={o.row.name+'-插画.png'}><img alt={o.row.name} src={o.image}/>下载底图</a>
