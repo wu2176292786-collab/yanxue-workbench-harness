@@ -10,12 +10,14 @@ const specs=[
   'name 物料名、capacity 建议用量、note 规格说明、preparation 不含内部信息的活动准备',
   'summary 风险摘要、problem 一条具体风险、fix 对应整改意见'
 ]
+function keys(i:number):string[]{return specs[i]?.match(/\b[a-z][A-Za-z]+\b/g)??[]}
 export function promptFor(i:number){
-  return '另提供 draft 对象，字段为中文内容字符串，每项不超过180字，未知项省略。只允许 '+specs[i]+'。'
+  const draft=Object.fromEntries(keys(i).map(key=>[key,'']))
+  return '仅写一份最简草稿，不展开多套方案或整册。draft 必须是一个对象，结构为 '+JSON.stringify({reply:'',draft})+'。draft 中各值使用简短的中文字符串。'+specs[i]+'。未知留空。'
 }
 export function suggestions(i:number,value:unknown):Record<string,string>{
   if(!value||typeof value!=='object'||Array.isArray(value)||!specs[i])return {}
-  const allowed:string[]=specs[i].match(/\b[a-z][A-Za-z]+\b/g)??[]
+  const allowed=keys(i)
   return Object.fromEntries(Object.entries(value).filter(([k,v])=>allowed.includes(k)&&permitted(v,300)&&v.trim()&&
     (!k.endsWith('At')||/^([01]\d|2[0-3]):[0-5]\d$/.test(v))).map(([k,v])=>[k,v.trim()]))
 }

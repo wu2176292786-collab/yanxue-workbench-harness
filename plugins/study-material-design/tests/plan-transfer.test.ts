@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {team} from '../src/team.ts'
-import {suggestions} from '../src/team-suggestions.ts'
+import {promptFor,suggestions} from '../src/team-suggestions.ts'
 import {alternatives,routes,formFor,payload,writePlan} from '../src/client/plan-transfer.ts'
 
 function setup(){
@@ -21,6 +21,7 @@ test('六卷覆盖七岗，仅投影目标字段，旧对话也可入稿',()=>{
   assert.throws(()=>formFor(d,0,source(1)),/对应专家/)
 })
 test('无权附带价格、审批、行号、其它岗字段、隐私信息及无效时间',()=>{
+  assert.match(promptFor(4),/"draft":\{"tasks":"","intro":""\}/)
   assert.deepEqual(suggestions(1,{activity:' 纸桥 ',title:'电话13812345678',startAt:'25:60',approve:true,role:'other',itemId:'it_1',note:'不准入'}),{activity:'纸桥'})
   assert.deepEqual(suggestions(3,{unitPrice:30,unit:'份',name:'印刷',status:'confirmed'}),{unit:'份',name:'印刷'})
 })
