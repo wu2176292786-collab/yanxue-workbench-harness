@@ -110,3 +110,12 @@ test('模型输出不能注入工具、联系人或其他岗位交接字段',asy
   assert.equal(a.tool,'study_planning_get')
   await assert.rejects(invoke({reply:'13812345678'}))
 })
+test('网关达到长度上限时不接收部分结果，不自行重发',async()=>{
+  let calls=0
+  await assert.rejects(answer(job(1),{goal:'',question:'',note:'',brief:{},history:[]},'test',async(_,init)=>{
+    calls++
+    assert.equal(JSON.parse(String(init?.body)).max_tokens,8192)
+    return Response.json({model:defaultModel,choices:[{finish_reason:'length',message:{content:'{"reply":"部分内容"}'}}]})
+  },{YX_GATEWAY_BASE_URL:'https://gateway.invalid',YX_GATEWAY_VIRTUAL_KEY:'test'}),/达到上限/)
+  assert.equal(calls,1)
+})

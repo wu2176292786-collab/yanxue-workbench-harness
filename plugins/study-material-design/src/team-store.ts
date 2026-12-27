@@ -24,14 +24,14 @@ export class TeamStore{
   read(key:string,stamp:string):Room{
     const {run,...room}=this.get(key)
     const head=room.history.at(-1)
-    if(head?.state==='running'&&Date.now()-head.at>120000)head.state='uncertain'
+    if(head?.state==='running'&&Date.now()-head.at>215000)head.state='uncertain'
     return {...room,stamp,stale:!!run&&stamp!==room.stamp}
   }
   async submit(key:string,stamp:string,input:any,t?:ReturnType<typeof task>,invoke=answer){
     const state=this.get(key)
     if(input.version!==state.version||input.stamp!==stamp)throw stale()
     const last=state.history.at(-1)
-    if(last?.state==='running'&&Date.now()-last.at<=120000)throw new Guard('本项目仍在执行，请稍后同步')
+    if(last?.state==='running'&&Date.now()-last.at<=215000)throw new Guard('本项目仍在执行，请稍后同步')
     if(last&&last.state!=='done'&&input.checked!==last.id)throw new Guard('上一笔结果未明，请先核对积分流水')
     if(input.action==='remember'){
       if(!permitted(input.note,240))throw new Guard('请去掉私人信息或缩短备注')
@@ -66,10 +66,11 @@ export class TeamStore{
         state.next++
         Object.assign(state.brief,entry.result.pass)
       }
-    }catch{
+    }catch(e){
       entry.state='uncertain'
+      entry.reason=e instanceof Guard?e.message:'连接异常，结果未确认'
       this.commit(key,state)
-      throw new Guard('本次结果未确认，已停止交接。请先核对积分，再决定是否重新调用')
+      throw new Guard(entry.reason+'。已停止交接，请核对积分后再决定是否重新调用')
     }
     this.commit(key,state)
     return this.read(key,stamp)

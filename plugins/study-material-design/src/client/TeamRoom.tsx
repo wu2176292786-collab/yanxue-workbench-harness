@@ -13,7 +13,7 @@ export function TeamButton(props:Props){
 
 async function call(url:string,headers:Record<string,string>,body?:object){
   const res=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{...headers,...(body?{'content-type':'application/json'}:{})},
-    ...(body?{method:'POST',body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(body?120000:20000)})
+    ...(body?{method:'POST',body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(body?210000:20000)})
   const data=await res.json()
   if(!res.ok)throw new Error(data.message||'请同步后重试')
   return data
@@ -83,7 +83,7 @@ function TeamRoom({project,session,name,close}:Props & {close:()=>void}){
         action='next'
       }
     }catch(e){
-      warn(e instanceof Error?e.message:'连接中断，已停止')
+      warn(e instanceof TypeError?'网络中断，已暂停，请同步核对进度':e instanceof Error?e.message:'连接中断，已停止')
       try{if(alive.current)setRoom((await read()).room)}catch{warn('连接中断，请同步记录。不要重复提交')}
     }finally{running.current=false;setBusy('')}
   }
@@ -128,7 +128,7 @@ function TeamRoom({project,session,name,close}:Props & {close:()=>void}){
               <small>{e.question}</small>
               {e.result?<><p>{e.result.reply}</p>
                 {e.chain&&<div className="yt-pass">{describe(e.result.pass)} {i===6?'交回用户复核':' → '+team[i+1]?.name}</div>}
-                <small>{e.result.tool} · 策划 v{e.result.revision} · 岗位 v{e.result.version}</small></>:<p>{e.state==='running'?'处理中，请稍候':'结果未确认，未推进下一岗'}</p>}
+                <small>{e.result.tool} · 策划 v{e.result.revision} · 岗位 v{e.result.version}</small></>:<p>{e.state==='running'?'处理中，请稍候':(e.reason??'结果未确认')+'，未推进下一岗'}</p>}
             </article>
           })}
         </section>
@@ -138,7 +138,7 @@ function TeamRoom({project,session,name,close}:Props & {close:()=>void}){
       {error&&<div role="alert">{error}</div>}
       {uncertain&&<label><input type="checkbox" checked={checked===last.id} onChange={e=>check(e.target.checked?last.id:'')}/> 已核对上一笔积分流水，重新调用可能另计费</label>}
       {busy&&<div className="yt-line">{busy}{running.current&&<button onClick={()=>{stop.current=true;pause(true)}}>{paused?'本岗结束后暂停':'暂停交接'}</button>}</div>}
-      <small>{defaultModel} · 文本按实际用量计费 · 关闭后不再派发新任务{dirty?' · 请先保存记忆':''}</small>
+      <small style={{display:"block"}}>{defaultModel} · 文本按实际用量计费 · 关闭后不再派发新任务{dirty?' · 请先保存记忆':''}</small>
     </footer>
   </dialog>
 }
