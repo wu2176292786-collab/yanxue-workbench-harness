@@ -56,19 +56,32 @@ export function DesignSlot() {
   useEffect(()=>rememberView({projectId:doc.projectId,intent,itemId:activeId}),[doc.projectId,intent,activeId])
   const openQuote = (selection:QuotePreset)=>{setIntent('overview');setPreset(selection)}
   const editor = useDesignEditor(active,draft,openQuote)
+  const designArea = useRef<HTMLElement>(null)
+  useLayoutEffect(()=>{
+    if(intent!=='assistant')return
+    if(active){
+      editor.setRight(true)
+      editor.setChat({...editor.chat,open:true})
+    }
+    setIntent(active?'single':'brief')
+  },[intent,active,editor,setIntent])
   const [zoom,setZoom] = useState(100)
   const focus = useRef<HTMLButtonElement>(null)
+  const previous = useRef(intent)
   const selectedRow = useRef<HTMLButtonElement>(null)
   useLayoutEffect(()=>{
     if (intent==='single') selectedRow.current?.scrollIntoView({block:'nearest',inline:'nearest'})
+    if (intent==='single'&&previous.current==='assistant') {
+      designArea.current?.querySelector('.md-inspector')?.scrollIntoView({block:'nearest'})
+    }
   },[intent,active?.id,editor.left])
   const board = useRef<HTMLElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const [directionOpen,setDirectionOpen]=useState(false)
   const position = useRef({page:0,board:0,list:0,summary:0})
-  const previous = useRef(intent)
   useLayoutEffect(()=>{
     if (intent!=='overview') setPreset(undefined)
+    const fromPreparation=previous.current==='brief'||previous.current==='add'
     const returning=previous.current!=='overview'
     previous.current = intent
     const page=board.current?.closest<HTMLElement>('.md-entry')
@@ -78,7 +91,11 @@ export function DesignSlot() {
       board.current?.scrollTo(0,saved.board)
       list.current?.scrollTo(0,saved.list)
       summaryRef.current?.scrollTo(0,saved.summary)
-      page.scrollTo(0,saved.page)
+      if(fromPreparation && page.querySelector('.inkAtelier')){
+        const target=designArea.current?.querySelector('.md-next')??designArea.current
+        target?.scrollIntoView({block:'start'})
+        saved.page=page.scrollTop
+      }else page.scrollTo(0,saved.page)
       focus.current?.focus({preventScroll:true})
     }
     const remember=()=>{saved.page=page.scrollTop}
@@ -130,7 +147,7 @@ export function DesignSlot() {
     </div>}
     <QuotePanel preset={preset} dirty={draft.changes}/>
   </section>
-  return <section className="md-design">
+  return <section className="md-design" ref={designArea}>
     <style>{designCss}</style>
     {overview && <NextTask draft={draft} frozen={frozen} choose={choose} review={openReview}
       delivery={()=>{setFilter('');setDelivery(true)}} facts={target=>{

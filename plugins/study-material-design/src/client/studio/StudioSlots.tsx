@@ -124,7 +124,27 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
   const search = useRef<HTMLInputElement>(null)
   const [closed, setClosed] = useState<Set<string>>(new Set())
   const [layout, setLayout] = useState<Layout>('wide')
-  const narrow = layout !== 'wide'
+  // 嵌入式图像台与专业画布共用同一份项目状态，切换视图不卸载编辑器。
+  const inkPanel = inkEnabled && !!scope?.projectId
+  const narrow = inkPanel || layout !== 'wide'
+  const [section, setSection] = useState<'list'|'edit'|'spec'>(api.selected || api.generating ? 'edit' : 'list')
+  const picker = useRef<HTMLDialogElement>(null)
+  const pickerButton = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    setSection(api.generating || (api.selected && api.selected.projectId===scope?.projectId) ? 'edit' : 'list')
+    setMenu(false)
+    picker.current?.close()
+  }, [scope?.epoch])
+  const openPicker=()=>{
+    if (picker.current && !picker.current.open) picker.current.showModal()
+    search.current?.focus()
+  }
+  const showForm=()=>{
+    picker.current?.close()
+    update({query:'',view:'settings'})
+    setSection('edit')
+    api.openPanel()
+  }
   const [menu, setMenu] = useState(false)
   const sections = useMemo(() => materialsByGroup(s.query), [s.query])
   const current = s.materialId ? MATERIAL_BY_ID.get(s.materialId) : undefined
@@ -195,11 +215,11 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
     setSelection([])
   }
   const batchBar = selection.length > 0 && <div className="yx-b-bar">
-    <button type="button" className="yx-b-primary" disabled={api.generating} onClick={() => { setMenu(false); setReview(true) }}>
+    <button type="button" className="yx-b-primary" disabled={api.generating} onClick={() => { picker.current?.close(); setMenu(false); setReview(true) }}>
       批量生成 · {selection.length} 项
     </button>
     {handable.length > 0 && <button type="button" title="批准后逐行发送确认指令，每行一张，可停止未派发的行"
-      onClick={() => { setHandNote(''); setHandover(true) }}>{`交给助手生成 · ${handable.length} 张`}</button>}
+      onClick={() => { picker.current?.close(); setHandNote(''); setHandover(true) }}>{`交给助手生成 · ${handable.length} 张`}</button>}
     <button type="button" className="yx-ms-icon-btn" aria-label="清空勾选" title="清空勾选" onClick={() => setSelection([])}><X size={15} /></button>
     {handNote && <p className="yx-ms-error" role="alert">{handNote}</p>}
   </div>
@@ -212,7 +232,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
       if (active && selection.some(e => e.row?.rowId === active.rowId)) sheets.open(null)
       void sheets.reload()
     }}
-    onClose={clear => { setReview(false); if (clear) setSelection([]); else if (narrow) setMenu(true) }} />
+    onClose={clear => { setReview(false); if (clear) setSelection([]); else if (narrow&&!inkPanel) setMenu(true) }} />
   const sheetBlock = (onPicked?: () => void) => <SheetBlock onLocate={deskAvailable ? openDesk : undefined} store={sheets} snap={sheetSnap} checkbox={row => eligible(row) ? checkbox(MATERIAL_BY_ID.get(row.materialId!)!, row) : null} icons={MATERIAL_ICON} onOpen={item => openRow(item, onPicked)} />
 
   // 切换项目时清空旧预览，不中断已发出的任务；旧任务回来的图同样不能挂到新项目。
@@ -244,11 +264,11 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
     const grid = root.current?.parentElement
     if (!grid) return
     grid.dataset.yxNarrow = narrow ? '1' : '0'
-    grid.dataset.yxLayout = layout
+    grid.dataset.yxLayout = inkPanel ? 'tabs' : layout
     grid.dataset.yxView = s.view
     grid.dataset.yxMode = s.materialId ? 'material' : 'custom'
     return () => { delete grid.dataset.yxNarrow; delete grid.dataset.yxLayout; delete grid.dataset.yxView; delete grid.dataset.yxMode }
-  }, [narrow, layout, s.view, s.materialId])
+  }, [narrow, layout, s.view, s.materialId, inkPanel, scope?.epoch])
 
   // 打开工作台：默认进预览画布并展开设置面板。用户自己切到过无限画布的，尊重他的选择。
   useEffect(() => { if (scope && !s.preferInfinite) { api.showPreview(); api.openPanel() } }, [scope])  // eslint-disable-line react-hooks/exhaustive-deps
@@ -271,6 +291,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
     // 错误信息比「生成结束」晚一拍才到，所以看的是「出现了新的错误」，不是结束那一刻。
     else if (now.error && now.error !== prev.current.error && !now.generating) update({ view: 'settings' })
     else if (now.selected && now.selected !== prev.current.selected && s.view === 'history') update({ view: 'canvas' })
+    if (now.generating && !prev.current.generating || now.selected && now.selected!==prev.current.selected || now.error && now.error!==prev.current.error) setSection('edit')
     prev.current = now
   }, [api.generating, api.selected?.id, api.error])
 
@@ -282,11 +303,11 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
       if (target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return
       if (!root.current?.isConnected || root.current.offsetParent === null) return
       event.preventDefault()
-      if (narrow) setMenu(true); else { if (!workspace.getSnapshot().state.libraryOpen) update({ libraryOpen: true }); requestAnimationFrame(() => search.current?.focus()) }
+      if (inkPanel) openPicker(); else if (narrow) setMenu(true); else { if (!workspace.getSnapshot().state.libraryOpen) update({ libraryOpen: true }); requestAnimationFrame(() => search.current?.focus()) }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [narrow])
+  }, [narrow, inkPanel])
 
   const item = (m: MaterialSpec, onPicked?: () => void) => <div key={m.id} className="yx-b-pick">
     {checkbox(m)}
@@ -332,6 +353,55 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
     {deskLink}
   </div>
   if (!scope) return <aside ref={root} className="yx-ms-library" aria-busy="true" />
+  if (inkPanel && scope.projectId) {
+    const synced=sheetSnap.projectId===scope.projectId
+    const empty=synced && !!sheetSnap.sheet && !sheetSnap.loading && !sheetSnap.error && sheetSnap.sheet.items.length===0
+    const show=(view:StudioState['view'])=>{
+      setSection('edit')
+      update({view})
+      if(view==='settings') api.openPanel()
+      if(view==='history') api.expandRecent()
+    }
+    return <aside ref={root} className="yx-ms-library is-topbar inkArt39" aria-label="研学物料" data-section={section}>
+      {dialog}{handoverDialog}
+      <nav aria-label="图像工作台操作" className="artModes39">
+        <button ref={pickerButton} type="button" aria-haspopup="dialog" onClick={openPicker}>＋ 选择物料</button>
+        <button type="button" aria-pressed={section==='list'} onClick={()=>setSection('list')}>物料清单</button>
+        <button type="button" aria-pressed={section==='edit'&&s.view==='settings'} onClick={()=>show('settings')}>规格与内容</button>
+        <button type="button" aria-pressed={section==='spec'} onClick={()=>{
+          if(!s.materialId)pickMaterial(api,'poster')
+          api.openPanel()
+          update({view:'settings'})
+          setSection('spec')
+          requestAnimationFrame(()=>root.current?.parentElement?.querySelector('.yx-ms-panel-scroll')?.scrollTo(0,0))
+        }}>视觉规范</button>
+        {deskLink}
+      </nav>
+      {section==='list' ? <div className="artSheet39">
+        <header><h2>项目物料</h2>
+          {deskAvailable&&<div className="md-entry"><CustomPlan key={scope.projectId} projectId={scope.projectId} refresh={async()=>{await sheets.reload()}}/></div>}
+        </header>
+        {empty ? <div className="artEmpty39">
+          <img src={samples.poster} alt=""/>
+          <h3>从一张宣传海报开始</h3>
+          <p>选择物料和尺寸，项目资料会自动带入。</p>
+          <button type="button" onClick={openPicker}>选择物料</button>
+        </div>:synced ? sheetBlock(showForm) : <p role="status">正在读取项目物料…</p>}
+        {batchBar}
+      </div> : <div className="artViews39">
+        <button type="button" onClick={openPicker}>{current?.name??'自定义创建'} ﹀</button>
+        {section==='spec'&&<button type="button" onClick={()=>show('settings')}>返回规格</button>}
+        <button type="button" aria-pressed={s.view==='canvas'} onClick={()=>show('canvas')}>画布</button>
+        <button type="button" aria-pressed={s.view==='history'} onClick={()=>show('history')}>历史</button>
+      </div>}
+      <dialog className="artPicker39" ref={picker} aria-label="选择物料" onClose={()=>{update({query:''});pickerButton.current?.focus()}}>
+        <header><h2>选择物料</h2><button type="button" aria-label="关闭" onClick={()=>picker.current?.close()}>×</button></header>
+        {searchBox}
+        <div className="artPicks39">{groups(showForm)}</div>
+        {batchBar}{customButton(showForm)}
+      </dialog>
+    </aside>
+  }
   if (narrow) {
     const tab = (view: StudioState['view'], label: string) => <button type="button" role="tab" aria-selected={s.view === view} className={s.view === view ? 'is-active' : ''} onClick={() => update({ view })}>{label}</button>
     return <aside ref={root} className="yx-ms-library is-topbar" aria-label="研学物料">
@@ -836,6 +906,7 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
   const projectName = projectId && typeof facts?.name === 'string' ? facts.name : null
 
   return <div className="yx-ms-panel" data-mode="material" onKeyDown={e => {
+    if(e.currentTarget.closest('.dsh-ig-workbench-grid')?.querySelector('.inkArt39[data-section=spec]'))return
     if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey)) return
     e.stopPropagation()
     if (e.nativeEvent.isComposing) return
@@ -843,11 +914,13 @@ function ProjectPanel({ api, scope, s }: { api: StudioApi; scope: ProjectScope; 
     if (!e.repeat && !e.altKey && !editingSpec && !(e.target as HTMLElement).closest('button, .yx-ms-fix')) void run()
   }}>
     <div className="yx-ms-panel-scroll" ref={form}>
+      <div className="artVisual39" style={{display:'contents'}}>
       {editingSpec && projectSpec
         ? <SpecEditor spec={projectSpec} busy={specBusy || busy || visualLoading} error={specError} onSave={editSpec} onCancel={() => { setEditingSpec(false); setSpecError(null) }} />
         : <ProjectHeader projectName={projectName} spec={projectSpec} busy={specBusy || busy || visualLoading} onEdit={() => { setSpecError(null); setEditingSpec(true) }} onCreate={createSpec} />}
       {specError && !editingSpec && <p className="yx-ms-error" role="alert">{specError}</p>}
 
+      </div>
       {projectId && id==='banner' && !activeRow && <p className="yx-ms-hint">要用 GPT Image 2.6 独立排字并制作印刷 PDF，请先加入物料清单。</p>}
       {projectId && id==='banner' && activeRow?.artworkEnabled && !activeRow.assetId &&
         <BannerStudio key={activeRow.rowId} projectId={projectId} row={activeRow} api={api} signal={signal}
