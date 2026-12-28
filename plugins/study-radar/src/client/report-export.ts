@@ -50,8 +50,10 @@ export function bidSheets(d:Report):Sheet[]{
   span('仅有明确且未到期的投标截止时间才列为进行中。项目沿革保留已合并的早期公告。电话仅取自核对过的公开采购联系栏。',2,41)
   span('检索线索须点开原文再确认。采集日志覆盖整次检索，命中数在跨来源去重前计算。未完成的来源不代表当地无项目。',2,41)
   return [{name:week?'速报看板':'汇总看板',widths:[25,15,14,14,24,15,23,23],rows,merges,heights,freeze:5},
-    grid(list,[9,17,24,54,15,30,17,16,21,18,18,15,44,28,15,39,21,41],['序号','发布日期','截止日期','项目名称','公告类型','采购人','省市','区域','项目类别','金额（万元）','金额口径','状态','规模与要点','信息来源','原文链接','公开联系电话','核实状态','行动建议'],
-      bids.map((v,i)=>[i+1,date(v.row.published),date(v.deadline),v.row.title,v.row.kind,v.buyer,v.row.province,v.zone,v.category,price(v),v.basis,v.status,v.summary,v.row.source,link(v.row),v.phone,v.proof,v.action])),...appendix(d)]
+    grid(list,[9,17,24,54,15,30,17,16,21,18,18,15,44,28,15,39,21,41,25,44],['序号','发布日期','截止日期','项目名称','公告类型','采购人','省市','区域','项目类别','金额（万元）','金额口径','状态','规模与要点','信息来源','原文链接','公开联系电话','核实状态','行动建议','电话出处','关联线索（非本条公告电话）'],
+      bids.map((v,i)=>[i+1,date(v.row.published),date(v.deadline),v.row.title,v.row.kind,v.buyer,v.row.province,v.zone,v.category,price(v),v.basis,v.status,v.summary,v.row.source,link(v.row),v.phone,v.proof,v.action,
+        v.reference?link(v.reference.source,'核对关联公告'):v.row.detail?.contactSource?{value:v.row.detail.contactSource.label,link:v.row.detail.contactSource.url}:v.phone?link(v.row,'本项目原文'):'',
+        v.reference?v.reference.label+'\n'+v.reference.phone:''])),...appendix(d)]
 }
 export function newsSheets(d:Report):Sheet[]{
   const rows:Cell[][]=[],merges:string[]=[],heights:number[]=[]

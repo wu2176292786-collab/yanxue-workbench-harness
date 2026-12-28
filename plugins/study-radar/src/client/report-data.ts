@@ -63,15 +63,52 @@ function line(row:RecordRow,now:number,history:RecordRow[]=[]){
   const price=amount&&amount>0?Math.round(amount*100)/1e6:null
   const basis=detail?.amountBasis||(price?'预算':'')
   const contacts=verified(row)?rankedContacts(row):[]
-  const phone=contacts.map(c=>[ROLES[c.role],c.person,c.phone].filter(Boolean).join(' ')).join('\n')
+  const phone=contacts.map(c=>[c.purpose||ROLES[c.role],c.person,c.phone].filter(Boolean).join(' ')).join('\n')
   const deadline=detail?.deadline||''
   const notes=[detail?.scale,detail?.grade,detail?.signup&&'报名截止 '+detail.signup,detail?.documentsUntil&&'领文件至 '+detail.documentsUntil,detail?.documentsRule,detail?.project&&'编号 '+detail.project].filter(Boolean)
   const summary=notes.join(' · ')||(!lead(row)&&!bid&&!row.summary?.startsWith('关注点')?row.summary:'')||''
   const priority=lead(row)?'待核':status==='进行中'||kind==='安全警示'||status==='采购意向'||kind==='政策风向'?'高':inactive(row)||status==='已截止'?'一般':'中'
-  const proof=(verified(row)?'已核原文':lead(row)?'检索待核':row.detail?.status==='unavailable'?'原文暂不可达':row.detail?.status==='review'?'原文待复核':'来源列表')+(row.retainedAt?' · 沿用 '+new Date(Date.parse(row.retainedAt)+28800000).toISOString().slice(11,16):'')
-  return {row,kind,status,zone:zone(row.province),category:bid?category(row):kind,price,basis,phone,contacts,deadline,summary,priority,proof,action:action(row,status,!!phone),buyer:detail?.buyer||'',history}
+  const proof=(verified(row)?detail?.contactSource?.label||'已核原文':lead(row)?'检索待核':row.detail?.status==='unavailable'?'原文暂不可达':row.detail?.status==='review'?'原文待复核':'来源列表')+(row.retainedAt?' · 沿用 '+new Date(Date.parse(row.retainedAt)+28800000).toISOString().slice(11,16):'')
+  return {row,kind,status,zone:zone(row.province),category:bid?category(row):kind,price,basis,phone,contacts,deadline,summary,priority,proof,action:action(row,status,!!phone),buyer:detail?.buyer||'',history,
+    reference:undefined as {label:string; phone:string; source:RecordRow}|undefined}
 }
 export type Entry=ReturnType<typeof line>
+// 关联来源只在独立提示/导出列显示，不改变原公告的核验状态、电话数或截止日期。
+function addReferences(bids:Entry[]){
+  const byUnit=new Map<string,Entry[]>()
+  const unitKey=(r:RecordRow)=>{
+    const unit=r.detail?.schoolUnit
+    if(!verified(r)||!unit||!r.school||!safeUrl(r.url))return ''
+    return [new URL(r.url).hostname,r.province,unit.name,unit.stage].join('|')
+  }
+  for(const e of bids){
+    const key=unitKey(e.row)
+    if(key){if(!byUnit.has(key))byUnit.set(key,[]);byUnit.get(key)!.push(e)}
+  }
+  for(const e of bids){
+    if(e.phone)continue
+    const r=e.row
+    const prior=e.history.filter(h=>h.kind==='招标采购'&&verified(h)&&rankedContacts(h).length>0)
+    if(prior.length===1){
+      const h=prior[0]!
+      e.reference={label:'历史招标 · 请复核',source:h,phone:rankedContacts(h).map(c=>[c.purpose||ROLES[c.role],c.person,c.phone].filter(Boolean).join(' ')).join('\n')}
+      continue
+    }
+    if(r.kind!=='招标采购'||!/研学/.test(r.title))continue
+    const group=byUnit.get(unitKey(r))||[]
+    const within=(a:RecordRow,b:RecordRow)=>{
+      const gap=Date.parse(b.published)-Date.parse(a.published)
+      return gap>=0&&gap<=14*86400000
+    }
+    const candidates=group.filter(x=>x.row.kind==='中标成交'&&/研学/.test(x.row.title)&&within(r,x.row))
+    if(candidates.length!==1)continue
+    const candidate=candidates[0]!,s=candidate.row
+    if(group.filter(x=>x.row.kind==='招标采购'&&within(x.row,s)).length!==1)continue
+    if(r.detail?.project&&s.detail?.project&&r.detail.project!==s.detail.project)continue
+    const contacts=candidate.contacts.filter(c=>c.purpose==='公示经办人')
+    if(contacts.length)e.reference={label:'同校同学段公示 · 仅供核对',source:s,phone:contacts.map(c=>[c.person,c.phone].filter(Boolean).join(' ')).join('\n')}
+  }
+}
 export const money=(n:number|null)=>n==null?'—':n.toLocaleString('zh-CN',{maximumFractionDigits:n<0.01?6:2})
 export const total=(a:Entry[])=>a.some(v=>v.price!=null)?Math.round(a.reduce((s,v)=>s+(v.price||0),0)*1e6)/1e6:null
 export function tally(a:Entry[],key:'zone'|'category'|'status'|'kind'|'province'|'month'){
@@ -119,6 +156,7 @@ export function reportData(scan:SearchResult,rows:RecordRow[],now:number,week=fa
     bids.push(v)
   }
   const rank=(v:Entry)=>Number(v.status==='进行中')*12+Number(/学校研学服务|区域研学服务|学校实践教学|课程开发/.test(v.category))*6+Number(!!v.phone)*2-Number(lead(v.row))*3-Number(inactive(v.row)||v.status==='已截止')*5
+  addReferences(bids)
   bids.sort((a,b)=>rank(b)-rank(a)||b.row.published.localeCompare(a.row.published))
   const active=bids.filter(v=>v.status==='进行中')
   const urgent=[...active].sort((a,b)=>rank(b)-rank(a)||a.deadline.localeCompare(b.deadline))

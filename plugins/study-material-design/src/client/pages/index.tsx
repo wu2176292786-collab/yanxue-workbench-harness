@@ -8,12 +8,12 @@ import { AssetsPage } from './Assets.tsx'
 import { ProjectsPage } from './Projects.tsx'
 import { SettingsPage, type SettingsPageProps } from './Settings.tsx'
 
-export function StudyTemplatesPage({ onHandoff }: { onHandoff?: (prompt: string) => void }) {
-  return <PageFrame id="templates"><TemplatesPage onHandoff={onHandoff} /></PageFrame>
+export function StudyTemplatesPage({ onHandoff,select }: { select?:(id:string|null)=>void; onHandoff?: (prompt: string) => void }) {
+  return <PageFrame id="templates" select={select}><TemplatesPage onHandoff={onHandoff} /></PageFrame>
 }
 
 export function StudyAssetsPage({ select }: { select?: (id: string | null) => void }) {
-  return <PageFrame id="assets"><AssetsPage select={select} /></PageFrame>
+  return <PageFrame id="assets" select={select}><AssetsPage select={select} /></PageFrame>
 }
 
 export function StudyProjectsPage({ select, openProject, useSessionList }: { select?: (id: string | null) => void; openProject: OpenProject; useSessionList: Parameters<typeof useProjectIndex>[0] }) {
@@ -23,7 +23,7 @@ export function StudyProjectsPage({ select, openProject, useSessionList }: { sel
     const latest = projectConversations(links[id], existing)[0]
     openProject(id, name, latest)
   }
-  return <PageFrame id="projects"><ProjectsPage select={select} openChat={openChat} /></PageFrame>
+  return <PageFrame id="projects" select={select}><ProjectsPage select={select} openChat={openChat} /></PageFrame>
 }
 
 export function StudySettingsPage(props: SettingsPageProps) {
