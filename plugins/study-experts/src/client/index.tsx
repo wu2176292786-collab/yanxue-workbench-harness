@@ -1,5 +1,6 @@
+import { InkPicker,pickerCSS } from './InkPicker.tsx'
 import { ExampleDialog, exampleCss } from './ExampleDialog.tsx'
-import {TaskCard,taskCss,instruction} from './TaskCard.tsx'
+import {ExpertLink,instruction} from './TaskCard.tsx'
 import {createFlight,roles,expertKeys} from './flight.js'
 import {FILM_STYLE} from './filmStyle.ts'
 import {portrait} from './portraits.ts'
@@ -102,7 +103,7 @@ export function apply(c: any) {
   })
   c.effect(() => {
     const style = document.createElement('style')
-    style.textContent = styles+(useInk?FILM_STYLE+taskCss+exampleCss:'')
+    style.textContent = styles+(useInk?FILM_STYLE+exampleCss+pickerCSS:'')
     const stageChange=(e:Event)=>{
       const {stage,projectId,rev,preview}=(e as CustomEvent).detail??{}
       if(!Number.isInteger(stage)||stage<0||stage>5||!projectId)return
@@ -242,12 +243,42 @@ export function apply(c: any) {
       })}</div>
     </section>
   }
-  function Dock({sessionId}: {sessionId: string}) {
+  function Dock(props:{sessionId?:string;session?:{sessionId?:string}}) {
+    const sessionId=props.sessionId??props.session?.sessionId??current()??''
     const selected = useSyncExternalStore(subscribe, () => wb.selected(sessionId), () => undefined)
-    const card=selected&&'id' in selected?catalog.cards.find(card=>card.id===selected.id):undefined
+    const {cards,status}=useSyncExternalStore(subscribe,snapshot,snapshot)
+    const card=selected&&'id' in selected?cards.find(card=>card.id===selected.id):undefined
+    function choose(key:string){
+      if(!sessionId||current()!==sessionId)throw Error('当前会话已切换，请重新选择')
+      const from=card?expertKeys.indexOf(card.id):-1,to=expertKeys.indexOf(key)
+      // Explicit selection stays in this composer and never sends or opens the task board.
+      wb.summon(key,0,undefined,true)
+      requested.delete(sessionId)
+      invoked.set(sessionId,key)
+      update()
+      if(from>=0&&to>=0&&from!==to){
+        cancel()
+        film().send(Math.max(0,roles.indexOf(from)),{},{from,to})
+      }
+    }
+    function action(key:string){
+      const owner=wb.selected(sessionId)
+      if(!card||current()!==sessionId||!owner||!('id' in owner)||owner.id!==card.id)throw Error('请重新选择当前会话的专家')
+      if(key==='fill'){
+        const state=input(sessionId)?.state.getSnapshot()
+        if(!state||state.draft.trim()||state.attachmentIds?.length||(state.phase&&state.phase!=='plain'))throw Error('输入框已有内容，请先处理草稿。')
+        void wb.summon(card.id,0,instruction(card.id))
+      }else if(key==='results'){
+        const unhandled=window.dispatchEvent(new CustomEvent('study:open-expert-result',{cancelable:true,detail:{id:sessionId,role:card.id}}))
+        if(unhandled)throw Error('项目服务未就绪，请稍后再试。')
+      }else{
+        window.dispatchEvent(new CustomEvent('study:task-pane',{detail:{sessionId,view:key}}))
+      }
+    }
     return <div className="sx-dock">
-      <button type="button" onClick={() => c.layout.selectPanel(panel)} title={selected?.name??'选择专家'}>{useInk&&card&&<img alt="" src={portrait(card.id,card.avatar)}/>}<span>{useInk&&card?card.name.replace(/^研学/,''):selected?.name??'＋ 选择专家'}</span></button>
-      {selected && <button type="button" aria-label="移除专家" onClick={() => { wb.remove(sessionId); update() }}>×</button>}
+      {useInk&&sessionId?<InkPicker key={sessionId} card={card} cards={cards} status={status} choose={choose} action={action} catalog={()=>c.layout.selectPanel(panel)}/>:
+        <button type="button" onClick={()=>c.layout.selectPanel(panel)} title={selected?.name??'选择专家'}><span>{selected?.name??'＋ 选择专家'}</span></button>}
+      {selected && <button type="button" aria-label="移除专家" onClick={() => { wb.remove(sessionId); invoked.delete(sessionId); requested.delete(sessionId); update() }}>×</button>}
     </div>
   }
   function Mission(props:{sessionId?:string;session?:{sessionId?:string};input?:{draft?:string}}){
@@ -259,24 +290,14 @@ export function apply(c: any) {
     const card=catalog.cards.find(c=>c.id===selected.id)
     if(!card)return null
     const active=()=>{const owner=wb.selected(id);return current()===id&&!!owner&&'id' in owner&&owner.id===selected.id}
-    return <TaskCard key={id+':'+selected.id} id={id} card={card} attach={invokedId===selected.id}
+    return <ExpertLink key={id+':'+selected.id} id={id} card={card} attach={invokedId===selected.id}
       sequence={request?.sequence}
       autoOpen={consume=>{
         if(!request||request.role!==selected.id||requested.get(id)!==request)return false
         if(consume)requested.delete(id)
         return true
       }}
-      peers={catalog.cards} relay={key=>{
-        const from=expertKeys.indexOf(card.id),to=expertKeys.indexOf(key)
-        if(from<0||to<0||!active()||!wb.handoff(id,key))return false
-        invoked.set(id,key)
-        update()
-        cancel()
-        film().send(Math.max(0,roles.indexOf(from)),{},{from,to})
-        return true
-      }}
-      read={()=>input(id)} draft={props.input?.draft} active={active}
-      fill={()=>{if(active())void wb.summon(card.id,0,instruction(card.id))}}/>
+      active={active}/>
   }
   if(useInk)c.slots.inject('conversation.input.dock',()=>c.slots.register({
     name:'conversation.input.dock',id:'study-expert-mission',order:5,

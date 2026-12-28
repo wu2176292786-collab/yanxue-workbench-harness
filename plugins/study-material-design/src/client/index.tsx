@@ -1,3 +1,5 @@
+import { DIALOGUE_CSS, InkBrand } from './InkDialogue.tsx'
+import { installWriting } from './inkWriting.ts'
 import { watchDeck } from './deckSkin.ts'
 import { inkEnabled, INK_CSS } from './ink.ts'
 /** 研学实践宝 Client 插件：研学外壳（左栏、顶栏页签、右侧项目数据面板）、品牌主题与数据页面。 */
@@ -44,11 +46,12 @@ export function apply(ctx: Context): void {
   ctx.effect(() => {
     const style = document.createElement('style')
     style.dataset.studyShellCss = ''
-    style.textContent = FRAMEWORK_LEAK_CSS + SHELL_CSS + PAGE_CSS + CONTEXT_HUB_CARDS_CSS + IMAGEGEN_CSS + EXECUTION_CANVAS_CSS + CREDITS_CSS + MATERIAL_STUDIO_CSS + (inkEnabled ? INK_CSS : '')
+    style.textContent = FRAMEWORK_LEAK_CSS + SHELL_CSS + PAGE_CSS + CONTEXT_HUB_CARDS_CSS + IMAGEGEN_CSS + EXECUTION_CANVAS_CSS + CREDITS_CSS + MATERIAL_STUDIO_CSS + (inkEnabled ? INK_CSS + DIALOGUE_CSS : '')
     document.head.appendChild(style)
     return () => style.remove()
   }, 'study: shell stylesheet')
 
+  if (inkEnabled) ctx.effect(installWriting, 'study: live ink')
   if (inkEnabled) ctx.effect(watchDeck, 'study: deck editor theme')
 
   // 浏览器标题由宿主按会话维护，这里只把其中的框架名换成产品名。
@@ -292,7 +295,7 @@ export function apply(ctx: Context): void {
     yield c.slots.register({ name: 'sidebar.brand.mark' }, BrandMark)
     yield c.slots.register({ name: 'sidebar.brand.name' }, BrandName)
   }))
-  c.slots.inject('conversation.hero.brand.mark', () => c.slots.register({ name: 'conversation.hero.brand.mark' }, HeroBrand))
+  c.slots.inject('conversation.hero.brand.mark', () => c.slots.register({ name: 'conversation.hero.brand.mark' }, inkEnabled ? InkBrand : HeroBrand))
 
   // 主区页面。物料设计台可切回图像插件提供的工作台。
   const page = (key: string, component: unknown, extra: Record<string, unknown> = {}) => c.slots.inject('main', () => c.slots.register({ name: 'main', key, inject: () => ({ select, ...extra }) }, component))
