@@ -1,6 +1,7 @@
 /** 正式工作台默认启用。使用 ?ink=0 重新加载可回旧版。没有独立账号、数据缓存或 API 代理。 */
 export const inkEnabled = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('ink') !== '0'
 
+import {DETAIL_CSS} from './detail.ts'
 import {SCENE_CSS} from './scenes.ts'
 import {PARITY_CSS} from './parity.ts'
 export const INK_CSS = `
@@ -473,4 +474,4 @@ html body [data-study-pages] .ws-shell .ws-top .ws-ink-find input{box-sizing:bor
  html body [data-study-pages] .ws-shell .ws-welcome h1{font-size:22px}
  html body [data-study-pages] .ws-shell .ws-welcome .hero27actions button{padding:7px 9px;min-height:38px}
 }
-` + SCENE_CSS + PARITY_CSS
+` + SCENE_CSS + PARITY_CSS + DETAIL_CSS

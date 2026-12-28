@@ -1,3 +1,4 @@
+import {inkEnabled} from '../ink.ts'
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react'
 import { isoOfDate, todayIso } from './data.ts'
@@ -114,7 +115,7 @@ export function ProjectCalendar({ status, items, onOpenProject }: Props) {
   return <section className="ws-card ws-panel ws-cal" aria-labelledby="ws-cal-title">
     <header className="ws-panel-head ws-cal-head">
       <span className="ws-panel-ic tone-blue" aria-hidden><CalendarDays size={17} /></span>
-      <h2 id="ws-cal-title">项目日程</h2>
+      <h2 id="ws-cal-title">{inkEnabled?'项目日历':'项目日程'}</h2>
       <div className="ws-cal-nav">
         <button type="button" className="ws-icon-btn" aria-label="上一段" onClick={() => move(-1)}><ChevronLeft size={15} /></button>
         <button type="button" className="ws-cal-today" onClick={reset}>今天</button>
