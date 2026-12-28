@@ -37,6 +37,7 @@ import { getMaterial, type MaterialId } from './materials.ts';
 import { ContextHubCards } from './ContextHubCards.tsx';
 import { deskEnabled } from '../desk/api.ts';
 import { openDesk } from '../desk/entry.ts';
+import { inkEnabled } from '../ink.ts';
 import { Dropdown, IconDots, Menu, Modal, toast } from './kit.tsx';
 import type { MenuItem } from './kit.tsx';
 import {
@@ -1041,10 +1042,10 @@ export function CreateProjectModal({
       open
       onClose={() => { if (!submitting.current) onClose(); }}
       title={initial ? '编辑项目资料' : '新建项目'}
-      subtitle={initial ? '修改项目资料后，已生成的物料保持原样。' : '填写项目名称即可创建。'}
+      subtitle={initial ? '修改项目资料后，已生成的物料保持原样。' : inkEnabled ? '只需填写项目名称，其余资料可在立项后补充。' : '填写项目名称即可创建。'}
       width={680}
     >
-      <div className="pj-form">
+      <div className="pj-form" data-project-brief={inkEnabled || undefined}>
         <FormField
           id="pj-name"
           label="项目名称"
@@ -1052,6 +1053,7 @@ export function CreateProjectModal({
         >
           <input
             id="pj-name"
+            aria-required="true"
             className="pj-input"
             onKeyDown={e => {
               if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); }
@@ -1070,7 +1072,7 @@ export function CreateProjectModal({
           {nameError && <div className="pj-field-error" role="alert">{nameError}</div>}
         </FormField>
 
-        {!initial && parseAvailable === false && <p role="status">自动解析暂不可用，请手动填写。</p>}
+        {!initial && parseAvailable === false && <p className="pj-import-status" role="status">自动解析暂不可用，请手动填写。</p>}
         {parseAvailable === false && text && <FormField id="pj-plan-source" label="原方案（请在创建前复制留档）">
           <textarea id="pj-plan-source" readOnly value={text} onFocus={event => event.currentTarget.select()} />
         </FormField>}
@@ -1177,8 +1179,8 @@ export function CreateProjectModal({
           )}
         </div>
 
-        <button type="button" className="pj-more-toggle" onClick={() => setShowFields((v) => !v)}>
-          {showFields ? '收起项目信息' : '手动填写项目信息（学校 / 主题 / 日期…）'}
+        <button type="button" className="pj-more-toggle" aria-expanded={showFields} onClick={() => setShowFields((v) => !v)}>
+          {inkEnabled ? '活动信息（选填）' : showFields ? '收起项目信息' : '手动填写项目信息（学校 / 主题 / 日期…）'}
         </button>
 
         {showFields && (
@@ -1256,8 +1258,10 @@ export function CreateProjectModal({
                 placeholder="湿地生态导览、候鸟望远镜观察、自然笔记创作"
               />
             </FormField>
+            {inkEnabled && <h4 className="pj-subsection">项目标识与备注</h4>}
             <div className="pj-brand-fields">
               <FormField id="pj-brand" label="品牌色">
+                {inkEnabled && <input className="pj-color" type="color" aria-label="选择品牌色" value={/^#[0-9a-f]{6}$/i.test(brand)?brand:'#215342'} onChange={e=>setBrand(e.target.value)}/>}
                 <input className="pj-input" id="pj-brand" value={brand} maxLength={7} placeholder="#215342" onChange={e=>setBrand(e.target.value)} />
               </FormField>
               <FormField id="pj-logo" label={initial?.logoUploadId ? '更换校徽或机构标志' : '校徽或机构标志'}>
@@ -1283,7 +1287,7 @@ export function CreateProjectModal({
         <span className="pj-foot-note">
           {initial ? '' : withSuggestions && suggestions.length > 0
             ? `将同时创建 ${suggestions.length} 个物料行`
-            : '创建后可在项目详情中投产物料'}
+            : inkEnabled ? '创建后可继续策划或设计物料' : '创建后可在项目详情中投产物料'}
         </span>
         <div className="pj-foot-actions">
           <button type="button" className="mini-btn" onClick={onClose} disabled={creating}>

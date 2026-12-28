@@ -192,6 +192,14 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
   const total = useMemo(() => Object.values(typeCounts).reduce((a, b) => a + b, 0), [typeCounts])
   const stat = (value: number | undefined) => unavailable || value === undefined ? null : value
 
+  const sortControl = <div className="rd-sortrow">
+            <select className="rd-select" aria-label="排序" value={sort} onChange={e => setSort(e.target.value as Sort)}>
+              <option value="published">最新发布</option>
+              <option value="deadline">截止时间最近</option>
+              <option value="budget">预算从高到低</option>
+            </select>
+          </div>
+
   return <div data-radar="">
     {ink&&<InkRadar scan={scan} />}
     <div className="rd-page">
@@ -232,14 +240,10 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
             <span className="rd-spacer" />
             <label className="rd-search"><Search size={14} /><input value={query} placeholder="搜索标题、采购单位、编号" aria-label="搜索商机" onChange={e => setQuery(e.target.value)} /></label>
             <label className="rd-search" style={{ minWidth: 120 }}><MapPin size={14} /><input value={region} placeholder="全部地区" aria-label="按地区筛选" onChange={e => setRegion(e.target.value)} /></label>
+            {ink && sortControl}
           </div>
-          <div className="rd-sortrow">
-            <select className="rd-select" aria-label="排序" value={sort} onChange={e => setSort(e.target.value as Sort)}>
-              <option value="published">最新发布</option>
-              <option value="deadline">截止时间最近</option>
-              <option value="budget">预算从高到低</option>
-            </select>
-          </div>
+          {!ink && sortControl}
+          <div className={ink?"rd-results":undefined} key={JSON.stringify([page,tab,q,region,sort,type,closing,today])} role="region" aria-label="商机结果" tabIndex={0}>
           <OpportunityTable
             page={list.data}
             loading={list.loading}
@@ -254,6 +258,7 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
             onCreate={() => setEditing('new')}
             onRetry={() => void list.reload()}
           />
+          </div>
           {list.data && list.data.total > 0 && <Pager total={list.data.total} page={page} pageSize={PAGE} onPage={setPage} />}
         </section>
 
@@ -360,6 +365,7 @@ function OpportunityTable({ page, loading, error, hasRules, filtered, providerCo
             <td onClick={e => e.stopPropagation()}>{item.hidden
               ? <button type="button" className="rd-btn" onClick={() => onDismiss(item)}>恢复</button>
               : <div className="rd-ops">
+              {ink&&<button type="button" className="rd-btn" onClick={()=>onOpen(item.noticeId)}>查看公告</button>}
               {item.adoptedAt && <span className="rd-tag green" title="已解锁，完整内容免费查看">{item.detailStale ? '待刷新' : '已解锁'}</span>}
               <button type="button" className={`rd-iconbtn${item.starred ? ' on' : ''}`} aria-label={item.starred ? '取消收藏' : '收藏'} aria-pressed={item.starred} onClick={() => onStar(item)}>
                 {item.starred ? <BookmarkCheck size={18} /> : <Bookmark size={18} />}</button>

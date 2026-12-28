@@ -1,3 +1,4 @@
+import { ExampleDialog, exampleCss } from './ExampleDialog.tsx'
 import {TaskCard,taskCss,instruction} from './TaskCard.tsx'
 import {createFlight,roles,expertKeys} from './flight.js'
 import {FILM_STYLE} from './filmStyle.ts'
@@ -99,7 +100,7 @@ export function apply(c: any) {
   })
   c.effect(() => {
     const style = document.createElement('style')
-    style.textContent = styles+(useInk?FILM_STYLE+taskCss:'')
+    style.textContent = styles+(useInk?FILM_STYLE+taskCss+exampleCss:'')
     const stageChange=(e:Event)=>{
       const {stage,projectId,rev,preview}=(e as CustomEvent).detail??{}
       if(!Number.isInteger(stage)||stage<0||stage>5||!projectId)return
@@ -177,15 +178,15 @@ export function apply(c: any) {
     const [verb,desc]=tasks[c.id]||[c.category,c.description]
     const open=detail===c.id, toggle=()=>setDetail(open?undefined:c.id)
     return <article key={c.id} className={'gcard '+(c.id==='planning-designer'?'lead':'')} data-id={c.id}>
-     <button className="gtop" aria-expanded={open} onClick={toggle}>
+     <button className="gtop" aria-haspopup="dialog" aria-expanded={open} onClick={toggle}>
       <img src={portrait(c.id,c.avatar)} alt=""/>
       <span><small>{verb}</small><strong>{c.name}</strong></span>
      </button>
      <p>{desc}</p>
      <div className="gtags">{c.tags.map(t=><span key={t}>{t}</span>)}</div>
-     <div className="gfoot"><button aria-expanded={open} onClick={toggle}>{open?'收起示例':'查看示例'} <i/></button>
+     <div className="gfoot"><button aria-haspopup="dialog" aria-expanded={open} onClick={toggle}>{open?'收起示例':'查看示例'} <i/></button>
      <button className="gcta sx-go" aria-label={'开始对话 · '+c.name} onClick={()=>summon(c.id)}>开始对话 <span aria-hidden="true">↗</span></button></div>
-     {open&&<div className="gprompts"><b>选一句带入对话，发送前可以修改</b>{c.quickPrompts.map((s,i)=><button key={s} className="sx-example" onClick={()=>summon(c.id,i)}>{s}</button>)}</div>}
+     {open&&<ExampleDialog card={c} dismiss={()=>setDetail(undefined)} pick={i=>void summon(c.id,i)}/>}
     </article>
    })}</div>
   </div>

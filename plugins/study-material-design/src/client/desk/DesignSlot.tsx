@@ -24,7 +24,10 @@ import { designCss } from './designCss.ts'
 
 export function hasRecent(doc: DeskDoc) { return !!recent(doc) }
 
-export function DesignSlot({portfolio=false}:{portfolio?:boolean}) {
+export function DesignSlot({portfolio=false,home}:{
+  portfolio?:boolean
+  home?:(open:(item:DeskItem)=>void)=>import('react').ReactNode
+}) {
   const {doc, intent, setIntent, run} = useDesk()
   const all = items(doc)
   const [filter,setFilter] = useState('')
@@ -131,6 +134,7 @@ export function DesignSlot({portfolio=false}:{portfolio?:boolean}) {
     if ((current(active).version || draft.dirty) && !window.confirm('从总览移除这一件？未保存的修改将丢失，已保存的历史仍保留。'+notice)) return
     void command('removeItem', { itemId: active.id, version: current(active).version })
   }
+  if (home) return home(choose)
   if (intent === 'brief' || (intent==='overview' && !all.length && !(doc.state.items as DeskItem[])?.length)) return null
   if (intent === 'add') return <Preparation onCreated={choose}/>
   const overview = intent === 'overview'

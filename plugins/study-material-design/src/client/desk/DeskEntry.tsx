@@ -1,6 +1,6 @@
 import {inkEnabled} from '../ink.ts'
 import { GenerationJobs } from './GenerationJobs.tsx'
-import { ArrowLeft, Maximize, Minimize, Moon, Send, Sun } from 'lucide-react'
+import { ArrowLeft, Maximize, Minimize, Moon, Send, Sun, Images, ClipboardList, Package } from 'lucide-react'
 import { useLayoutEffect, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError } from '../pages/api.ts'
 import { deskEnabled, focusDesk, loadDesk, saveDesk, type DeskDoc } from './api.ts'
@@ -18,6 +18,7 @@ export function DeskEntry({ select, children }: Props) {
   const gallery=useRef<HTMLDialogElement>(null)
   const [mode, setMode] = useState<'loading' | 'legacy' | 'studio' | 'desk' | 'failed'>('loading')
   const [data, setData] = useState<Snapshot | null>(null)
+  const direct = useRef(false)
   const proposal = useRef<string | undefined>(undefined)
   const selected = useRef<string | undefined>(undefined)
   const session = useRef<AbortController | null>(null)
@@ -59,7 +60,8 @@ export function DeskEntry({ select, children }: Props) {
     setData(null)
   }
   const fail = () => { clear(); setMode('failed') }
-  const enter = async (target?: string, rowId?: string) => {
+  const enter = async (target?: string, rowId?: string, directed = !!target) => {
+    direct.current = directed
     proposal.current = rowId
     clear()
     selected.current = target
@@ -188,12 +190,17 @@ export function DeskEntry({ select, children }: Props) {
       if (!signal.aborted) setReturnError(err instanceof Error ? err.message : '原项目暂时无法访问，请重试')
     } finally {setReturning(false)}
   }
+  const viewTools=()=> <>
+      <button type="button" title={dark?'切换浅色':'切换深色'} aria-label={dark?'切换浅色':'切换深色'} onClick={()=>setDark(!dark)}>{dark?<Sun size={16}/>:<Moon size={16}/>}{inkEnabled&&<span className="modeLabel">{dark?'浅色':'深色'}</span>}</button>
+      <button ref={focusButton} type="button" title={focus?'退出专注':'进入专注'} aria-label={focus?'退出专注':'进入专注'} onClick={()=>setFocus(!focus)}>{focus?<Minimize size={16}/>:<Maximize size={16}/>}{inkEnabled&&<span className="modeLabel">{focus?'退出专注':'进入专注'}</span>}</button>
+      <button type="button" onClick={openStudio}>{inkEnabled?'图像工作台':'原图像工作台'}</button>
+  </>
   const toolbar=(show:(intent:DeskIntent)=>void, overview:boolean)=><>
     {inkEnabled&&doc&&<div className="ribbon39">
       <button type="button" onClick={()=>select(null)}><ArrowLeft size={15}/>返回 Agent</button>
       <span>{doc.project.name}　·　丹青阁</span>
-      <button type="button" onClick={()=>gallery.current?.showModal()}>项目图库</button>
-      {overview&&<button type="button" onClick={()=>show('brief')}>物料清单</button>}
+      <button type="button" onClick={()=>gallery.current?.showModal()}><Images size={15}/>项目图库</button>
+      {overview&&<button type="button" onClick={()=>show('brief')}><ClipboardList size={15}/>物料清单</button>}
       <dialog className="inkPick" ref={gallery} aria-label="项目图库">
         <div className="inkRow"><h3>项目图库</h3><button type="button" aria-label="关闭" onClick={()=>gallery.current?.close()}>×</button></div>
         {doc.assets.length?<section className="gallery39">{doc.assets.map(a=>
@@ -204,18 +211,16 @@ export function DeskEntry({ select, children }: Props) {
     </div>}
     <header className="md-head">
       <strong>{!inkEnabled&&<Send size={17}/>}物料设计台{inkEnabled&&<span className="atelierName">丹青阁</span>}</strong>
-      {doc && <select aria-label="切换项目" value={doc.projectId} onChange={e => void enter(e.target.value)}>
+      {doc && <select aria-label="切换项目" value={doc.projectId} onChange={e => { void enter(e.target.value,undefined,false) }}>
         {data.projects.map(p => <option key={p.projectId} value={p.projectId}>{p.name}
           {p.deskUpdatedAt ? ' · 最近编辑 ' + new Date(p.deskUpdatedAt).toLocaleDateString('zh-CN') : ''}</option>)}
       </select>}
       {inkEnabled&&doc&&overview&&<div className="deskActions39">
-        {!items(doc).length&&<button type="button" onClick={()=>show(items(doc).length?'assistant':'brief')}
-          title={items(doc).length?'与设计助手修改当前稿件':'先与设计师核对项目清单'}><img alt="" width={34} src={examples[0]}/>问设计师</button>}
-        <button type="button" disabled={!items(doc).length} onClick={()=>show('delivery')}>交付中心</button>
+        <button type="button" onClick={()=>show(items(doc).length?'assistant':'brief')}
+          title={items(doc).length?'与设计助手修改当前稿件':'先与设计师核对项目清单'}><img alt="" width={34} src={examples[0]}/>问设计师</button>
+        <button type="button" disabled={!items(doc).length} onClick={()=>show('delivery')}><Package size={16}/>交付中心</button>
       </div>}
-      <button type="button" title={dark?'切换浅色':'切换深色'} aria-label={dark?'切换浅色':'切换深色'} onClick={()=>setDark(!dark)}>{dark?<Sun size={16}/>:<Moon size={16}/>}</button>
-      <button ref={focusButton} type="button" title={focus?'退出专注':'进入专注'} aria-label={focus?'退出专注':'进入专注'} onClick={()=>setFocus(!focus)}>{focus?<Minimize size={16}/>:<Maximize size={16}/>}</button>
-      <button type="button" onClick={openStudio}>{inkEnabled?'图像工作台':'原图像工作台'}</button>
+      {inkEnabled && overview ? <details className="inkOptions"><summary aria-label="设计台选项">☰</summary><div>{viewTools()}</div></details> : viewTools()}
       {(!inkEnabled||!doc)&&<button type="button" onClick={() => select(null)}><ArrowLeft size={15}/>返回对话</button>}
     </header>
   </>
@@ -229,7 +234,7 @@ export function DeskEntry({ select, children }: Props) {
   </div>}
   <section className="md-entry" data-focus={focus} data-night={dark} aria-label="物料设计台" ref={root} style={{display:mode==='studio'?'none':undefined,visibility: checking ? 'hidden' : 'visible'}}>
     <style>{deskCss}</style>
-    {doc ? <ProjectDesk toolbar={toolbar} proposalRowId={proposal.current} key={JSON.stringify([doc.projectId, doc.access.actorId])} doc={doc} run={run} reload={reload} openStudio={openStudio}/>
+    {doc ? <ProjectDesk direct={direct.current} toolbar={toolbar} proposalRowId={proposal.current} key={JSON.stringify([doc.projectId, doc.access.actorId])} doc={doc} run={run} reload={reload} openStudio={openStudio}/>
       : <>{toolbar(()=>{},false)}<div className="md-home">
         <h2>还没有可用项目</h2>
         <p>先创建研学项目，或在原图像工作台自由创作。</p>
