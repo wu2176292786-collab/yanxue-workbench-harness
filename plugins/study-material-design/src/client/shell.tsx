@@ -1,3 +1,4 @@
+import {ConversationLink} from './ConversationLink.tsx'
 import { inkEnabled } from './ink.ts'
 import { deskVisible } from './desk/api.ts'
 /** 研学外壳：左栏、顶栏、右侧项目数据工作区。数据全部来自 /study/api。 */
@@ -461,18 +462,18 @@ export function StudyTopBar({ select, back, openWorkspace, useSessionList, openS
   useEffect(() => { try { openWorkspace(sessionId) } catch (e) { console.warn('study: open workspace failed', e) } }, [openWorkspace, sessionId])
   const name = String(ws?.facts?.name ?? '新的研学项目')
   const status = !ws?.projectId ? '待开始' : '已立项'
-  return <div data-study-shell="" style={{ width: '100%' }}>
-    {inkEnabled&&<div className="inkProjectName" title={name}>{name}</div>}
+  return <div data-study-shell="" className={inkEnabled?"inkDialogue":undefined} style={{ width: '100%' }}>
+    {inkEnabled&&<div className="inkProjectName"><span title={name}>{name}</span><AvatarMenu /></div>}
     <div className="st-top">
       {inkEnabled&&<strong className="inkTalk">专家对话</strong>}
       <button type="button" className="st-iconbtn" aria-label="返回工作看板" onClick={back}>{Icon.back}</button>
       {!inkEnabled&&<span className="st-proj" aria-hidden>{Icon.folder}</span>}
       <ProjectSwitcher currentId={ws?.projectId ?? null} name={name} useSessionList={useSessionList} onPick={openProject} onCurrentDeleted={onCurrentDeleted} onManage={() => select('study-projects')} />
-      <span className={`st-chip${status === '已立项' ? ' done' : ''}`}>{status}</span>
+      {inkEnabled&&sessionId&&ws?.projectId?<ConversationLink key={JSON.stringify([sessionId,ws.projectId])} id={sessionId} project={ws.projectId}/>:<span className={`st-chip${status === '已立项' ? ' done' : ''}`}>{status}</span>}
       <span style={{ flex: 1 }} />
-      <button type="button" className="st-btn" title="展开右侧工作区" onClick={() => openWorkspace()}>{Icon.folder}<span className="st-lbl">{inkEnabled?'执行进度':'项目数据'}</span></button>
+      <button type="button" className="st-btn" aria-label="展开右侧工作区" title="展开右侧工作区" onClick={() => openWorkspace()}>{Icon.folder}<span className="st-lbl">{inkEnabled?'执行进度':'项目数据'}</span></button>
       <CreditsPill />
-      <AvatarMenu />
+      {!inkEnabled&&<AvatarMenu />}
     </div>
     <div className="st-tabbar st-tabbar--dense">
       <div className="st-tab-actions">

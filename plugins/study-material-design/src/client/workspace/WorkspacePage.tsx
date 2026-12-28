@@ -96,8 +96,8 @@ export function WorkspacePage({ useSessionList, openProject, openSession, newSes
       <div className="ws-grid">
         <main className="ws-main">
           {inkEnabled?<section className="ws-welcome">
- <div className="ws-welcome-copy"><h1>{latestInk?.name||'开始新的研学活动'}</h1>
- <p className="meta27">{[latestInk?.school,latestInk?.activityDate,latestInk?.headcount?latestInk.headcount+" 名学生":null].filter(Boolean).join('　·　')}</p>
+ <div className="ws-welcome-copy"><span className="ws-kicker">{latestInk?"最近项目":"研学活动"}</span><h1>{latestInk?.name||'开始新的研学活动'}</h1>
+ <p className="meta27">{[latestInk?.school,latestInk?.activityDate,latestInk?.headcount?latestInk.headcount+" 名学生":null].filter(Boolean).map((text,i)=><span key={i}>{text}</span>)}</p>
  <div className="hero27actions">{latestInk?.projectId&&<button className="mainBtn" onClick={()=>openWithSession(latestInk.projectId,latestInk.name)}>{({plan:'继续策划',material:'继续设计',executing:'查看执行',done:'查看项目',archived:'查看项目'})[latestInk.stage] || '继续工作'} →</button>}
  {!latestInk?.projectId&&<button className="ws-btn" onClick={()=>setCreating(true)}>新建活动</button>}
  <button className="ws-btn" onClick={()=>showSection('ws-agent-title')}>执行进度</button>{caps.templates&&<button className="ws-btn" onClick={()=>select("study-templates")}>模板中心</button>}</div></div></section>:<WelcomeBanner onStart={() => startPrompt(START_PROMPT)} />}

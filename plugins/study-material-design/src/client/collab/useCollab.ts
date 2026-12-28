@@ -1,3 +1,4 @@
+import {currentSpace,chooseSpace} from './spaceChoice.ts'
 /**
  * 团队协作页的数据装配：工作空间 → 成员 → 共享素材。
  *
@@ -93,10 +94,7 @@ export function useCollab(): CollabController {
       const wanted = activeIdRef.current
       // 默认落在第一个团队空间：团队协作页的主角是团队；没有团队时才回到
       // 个人空间（后端契约里个人空间排在列表第一位）。
-      const next = list.find(w => w.id === wanted)
-        ?? list.find(w => w.kind === 'team')
-        ?? list[0]
-        ?? null
+      const next = currentSpace(list,wanted)
       activeIdRef.current = next?.id ?? null
       setActiveId(next?.id ?? null)
       if (!next) {
@@ -143,7 +141,8 @@ export function useCollab(): CollabController {
   const reload = useCallback(() => { void load(workspacesRef.current.length > 0) }, [load])
 
   const selectWorkspace = useCallback(async (id: string) => {
-    if (id === activeIdRef.current) return
+    if (id === activeIdRef.current || !workspacesRef.current.some(w=>w.id===id)) return
+    chooseSpace(id)
     activeIdRef.current = id
     setActiveId(id)
     const token = ++epoch.current
@@ -202,6 +201,7 @@ export function useCollab(): CollabController {
     const created = await collabApi.createWorkspace({ name, brandColor })
     applyWorkspaces([...workspacesRef.current, created])
     activeIdRef.current = created.id
+    chooseSpace(created.id)
     setActiveId(created.id)
     setMembers([])
     setInvites([])
