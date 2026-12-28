@@ -93,10 +93,10 @@ export function apply(ctx: Context): void {
       }
     },
     async read() {
-      const [{ links, recorded }, { projectId }] = await Promise.all([
-        api<{ links: Record<string, string[]>; recorded?: Record<string, string[]> }>('project-sessions'), api<{ projectId: string | null }>('workspace'),
+      const [{ links, recorded }, { projectId, facts }] = await Promise.all([
+        api<{ links: Record<string, string[]>; recorded?: Record<string, string[]> }>('project-sessions'), api<{ projectId: string | null; facts?: { name?:string; school?:string; activityDate?:string; headcount?:number } }>('workspace'),
       ])
-      return { links, recorded, projectId }
+      return { links, recorded, projectId, facts }
     },
     async focus(projectId, sessionId) {
       await api('workspace-focus', sessionId ? { projectId, sessionId } : { projectId })
@@ -116,8 +116,23 @@ export function apply(ctx: Context): void {
         void api<{plugins:{name:string}[]}>('plugins').then(({plugins})=>select(plugins.some(p=>p.name==='dsh-study-context-hub')?to:'study-org'),()=>select('study-org'))
       }else select(to)
     }
+    const verify=(id:string,active:()=>boolean,attach:boolean,expected?:string)=>
+      navigation.expertProject(id,()=>active() && c.sessions.list.getSnapshot().byId[id]?.retainedBy?.mainView>0,attach,expected)
+    const host=window as Window & {__studyExpertProject?:typeof verify}
+    host.__studyExpertProject=verify
+    const pane=(event:Event)=>{
+      const {sessionId,view}=(event as CustomEvent).detail??{}
+      if(!sessionId || !(c.sessions.list.getSnapshot().byId[sessionId]?.retainedBy?.mainView>0))return
+      c.sidebarRight.openTab(view==='plan'?'study-planning':TAB_KIND)
+      if(!c.sidebarRight.isExpanded())c.sidebarRight.toggleExpanded()
+    }
+    window.addEventListener('study:task-pane',pane)
     window.addEventListener('study:ink-guild',go)
-    return ()=>window.removeEventListener('study:ink-guild',go)
+    return ()=>{
+      if(host.__studyExpertProject===verify)delete host.__studyExpertProject
+      window.removeEventListener('study:task-pane',pane)
+      window.removeEventListener('study:ink-guild',go)
+    }
   }, 'study: ink guild navigation')
   const openFromPage: OpenProject = (id, name, sessionId) => {
     void openProject(id, name, sessionId).catch(error => toast(error instanceof Error ? error.message : '项目打开失败', { tone: 'error' }))
@@ -315,7 +330,7 @@ export function apply(ctx: Context): void {
 
   // 右侧栏里的「项目数据」标签页。
   ctx.effect(() => c.sidebarRightTabs.register({
-    id: TAB_ID, kind: TAB_KIND, priority: 'extension', title: () => '项目数据',
+    id: TAB_ID, kind: TAB_KIND, priority: 'extension', title: () => inkEnabled?'执行进度':'项目数据',
     guide: [{ id: 'study-projects', order: 1, title: () => t('panel'), description: () => t('panelGuide'), icon: ProjectsIcon }],
   }), 'study: project tab type')
   c.slots.inject('sidebar.right.pane.tab', () => c.slots.register({ name: 'sidebar.right.pane.tab', key: TAB_ID }, () => StudyWorkspace({ canShow: true, select })))

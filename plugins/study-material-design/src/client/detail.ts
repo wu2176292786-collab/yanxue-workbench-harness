@@ -238,4 +238,17 @@ html body .sp-root .sp-body :is(input,select,textarea,button):focus-visible{outl
 html body .inkArt39 .artSheet39 .artEmpty39 button{background:#1e513e;color:#fff;border-color:#1e513e}
 html body .dsh-ig-page-in-sidebar :is(.dsh-ig-studio-tab-btn,.dsh-ig-rail-tab,button[role=tab]):is(.is-active,[aria-selected=true]){background:#e5ecdf;color:#204f3e}
 html body .dsh-ig-page-in-sidebar :is(.dsh-ig-studio-tab-btn,.dsh-ig-rail-tab).is-active svg{color:inherit}
+
+html body .md-entry .md-portfolio40 .md-work[data-overview=true]{display:block;height:auto;overflow:visible}
+html body .md-entry .md-portfolio40 .md-summary{max-height:none;height:auto;width:100%;overflow:visible;border-top:1px solid #ddd5c3}
+html body .md-entry .md-portfolio40 .md-board{width:100%;height:auto;overflow:visible;padding:clamp(10px,2cqw,24px)}
+html body .md-entry .md-portfolio40 .md-art-grid>button{background:#fffdf6;color:#214637;border-radius:10px;padding:12px;border:1px solid #dad8c7;transition:box-shadow .2s}
+html body .md-entry .md-portfolio40 .md-art-grid>button:hover{box-shadow:0 5px 18px #594b2524;border-color:#547564}
+html body .md-entry .md-portfolio40 .md-art-grid>button>span{font-size:15px;line-height:1.6}
+html body .md-entry .md-home[data-intro=false]>.md-paths{position:static;transform:none;max-width:100%;overflow:auto;flex-shrink:0;flex-wrap:nowrap;justify-content:safe center;gap:4px;padding:4px 8px}
+html body .md-entry .md-home[data-intro=false]>.md-paths button{white-space:nowrap}
+html body .md-entry .md-portfolio40 .md-summary:has(.md-counts){margin-top:12px}
+html body .md-entry .md-portfolio40 .md-art-grid>button{min-height:180px}
+html body .md-entry .md-paths>button{flex-shrink:0}
+@container(max-width:680px){html body .md-entry .md-paths{flex-wrap:nowrap}html body .md-entry .md-paths>button{min-height:40px}}
 `

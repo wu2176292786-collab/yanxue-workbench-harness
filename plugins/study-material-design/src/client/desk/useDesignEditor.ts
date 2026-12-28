@@ -1,8 +1,9 @@
+import {inkEnabled} from '../ink.ts'
 import type {QuotePreset} from './quotes.ts'
 import type {AssistantIntent} from './assistant.ts'
 import {useState} from 'react'
 import {useDesk} from './context.tsx'
-import {current, designAvailable, type Design, type DeskItem} from './items.ts'
+import {items,current, designAvailable, type Design, type DeskItem} from './items.ts'
 import type {Layer} from './layout.ts'
 import type {Draft} from './useDraft.ts'
 import {canonical} from './draftRecovery.ts'
@@ -20,7 +21,7 @@ const initial:Session = {layer:'title',zoom:100,before:[],after:[]}
 export function useDesignEditor(item:DeskItem|undefined,draft:Draft,openQuote:(preset:QuotePreset)=>void) {
   const {doc} = useDesk()
   const [sessions,setSessions] = useState<Record<string,Session>>({})
-  const [left,setLeft] = useState(true)
+  const [left,setLeft] = useState(()=>!inkEnabled||items(doc).length!==1)
   const [right,setRight] = useState(true)
   const [safe,setSafe] = useState(false)
   const id = item?.id ?? ''
