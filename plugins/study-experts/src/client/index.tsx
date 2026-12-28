@@ -1,3 +1,4 @@
+import {TaskCard,taskCss,instruction} from './TaskCard.tsx'
 import {createFlight,roles,expertKeys} from './flight.js'
 import {FILM_STYLE} from './filmStyle.ts'
 import {portrait} from './portraits.ts'
@@ -72,6 +73,7 @@ export function apply(c: any) {
     update()
   }
   const useInk=typeof window!=='undefined' && !!window.location && new URLSearchParams(window.location.search).get('ink')!=='0'
+  const invoked = new Map<string,string>()
   let movie:ReturnType<typeof createFlight>|undefined
   let pendingFlight:number|undefined
   const cancel=()=>{if(pendingFlight!==undefined)window.clearTimeout(pendingFlight);movie?.destroy();movie=undefined}
@@ -97,7 +99,7 @@ export function apply(c: any) {
   })
   c.effect(() => {
     const style = document.createElement('style')
-    style.textContent = styles+(useInk?FILM_STYLE:'')
+    style.textContent = styles+(useInk?FILM_STYLE+taskCss:'')
     const stageChange=(e:Event)=>{
       const {stage,projectId,rev,preview}=(e as CustomEvent).detail??{}
       if(!Number.isInteger(stage)||stage<0||stage>5||!projectId)return
@@ -107,6 +109,7 @@ export function apply(c: any) {
       if(preview){ film().preview(stage,{rev});return }
       const target=expertKeys[roles[stage+1]!]
       if(!session || (target&&!wb.handoff(session,target)))return
+      if(target)invoked.set(session,target)
       update()
       pendingFlight=window.setTimeout(()=>{
         if(current()===session&&document.querySelector('.sp-root')?.getAttribute('data-ink-project')===projectId&&!document.hidden)film().send(stage,{rev})
@@ -144,12 +147,14 @@ export function apply(c: any) {
       [card.name, card.category, card.profession, card.description, ...card.tags,...(ink && tasks[card.id]||[])].some(text =>
         text.toLowerCase().includes(query.trim().toLowerCase())))
     const [error, setError] = useState('')
-    async function summon(id: string, example = 0) {
+    async function summon(id: string, example?:number) {
       try {
         const session=current()
         const prev=session&&wb.selected(session)
         const from=prev && typeof prev==='object' && 'id' in prev?expertKeys.indexOf(String(prev.id)):-1
-        await wb.summon(id, example)
+        await wb.summon(id, example, useInk&&example===undefined?instruction(id):undefined)
+        const active=current()
+        if(active&&useInk){invoked.set(active,id);update()}
         const to=expertKeys.indexOf(id)
         if(useInk&&session===current()&&from>=0&&to>=0&&from!==to){
           cancel()
@@ -227,6 +232,30 @@ export function apply(c: any) {
       {selected && <button type="button" aria-label="移除专家" onClick={() => { wb.remove(sessionId); update() }}>×</button>}
     </div>
   }
+  function Mission(props:{sessionId?:string;session?:{sessionId?:string};input?:{draft?:string}}){
+    const id=props.sessionId??props.session?.sessionId??current()??''
+    const selected=useSyncExternalStore(subscribe,()=>wb.selected(id),()=>undefined)
+    const invokedId=useSyncExternalStore(subscribe,()=>invoked.get(id),()=>undefined)
+    if(!id||!selected||!('id' in selected))return null
+    const card=catalog.cards.find(c=>c.id===selected.id)
+    if(!card)return null
+    const active=()=>{const owner=wb.selected(id);return current()===id&&!!owner&&'id' in owner&&owner.id===selected.id}
+    return <TaskCard key={id+':'+selected.id} id={id} card={card} attach={invokedId===selected.id}
+      peers={catalog.cards} relay={key=>{
+        const from=expertKeys.indexOf(card.id),to=expertKeys.indexOf(key)
+        if(from<0||to<0||!active()||!wb.handoff(id,key))return false
+        invoked.set(id,key)
+        update()
+        cancel()
+        film().send(Math.max(0,roles.indexOf(from)),{},{from,to})
+        return true
+      }}
+      read={()=>input(id)} draft={props.input?.draft} active={active}
+      fill={()=>{if(active())void wb.summon(card.id,0,instruction(card.id))}}/>
+  }
+  if(useInk)c.slots.inject('conversation.input.dock',()=>c.slots.register({
+    name:'conversation.input.dock',id:'study-expert-mission',order:5,
+  },Mission))
   c.slots.inject('main', () => c.slots.register({name:'main', key:panel}, Center))
   c.slots.inject('conversation.input.left', () => c.slots.register({
     name:'conversation.input.left', id:'study-expert-picker', order:1,

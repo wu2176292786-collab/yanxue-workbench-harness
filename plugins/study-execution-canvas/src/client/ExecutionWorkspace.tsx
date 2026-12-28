@@ -1,3 +1,5 @@
+import {progressOf} from './progress.ts'
+import {LiveProgress,progressCss} from './LiveProgress.tsx'
 /** Right-hand generation workspace: the Agent Execution Canvas for the current Session. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { StreamWarning } from './conversation.tsx'
@@ -30,12 +32,25 @@ export interface WorkspaceProps {
 type Tab = 'exec' | 'gallery' | 'tools' | 'log' | 'prompts'
 
 export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readAttachment, pendingInteractions, connectionState }: WorkspaceProps) {
+  const ink=typeof window!=='undefined' && !!window.location && new URLSearchParams(window.location.search).get('ink')!=='0'
+  const trace=useRef<HTMLDetailsElement>(null)
+  const [inspect,showTrace]=useState(false)
+  useEffect(()=>{showTrace(false);setTab('exec');setUserFocus(null);setDrawer(null)},[sessionId])
   const requests = useSyncExternalStore(pendingInteractions.subscribe, pendingInteractions.getSnapshot)
   const approval = liveApproval(requests, sessionId)
   const execRaw = useProjection(PROJECTION_KEY) as ExecutionState | null | undefined
-  const exec = execRaw ? backstopExecutionState(execRaw, Date.now()) : execRaw
+  const exec = execRaw && execRaw.sessionId!==sessionId ? undefined :
+    execRaw ? backstopExecutionState(execRaw, Date.now()) : execRaw
   const rootRef = useRef<HTMLDivElement>(null)
   const [tab, setTab] = useState<Tab>('exec')
+  useEffect(()=>{
+    const show=(e:Event)=>{
+      const data=(e as CustomEvent).detail
+      if(data?.sessionId===sessionId&&data?.view==='progress')setTab('exec')
+    }
+    window.addEventListener('study:task-pane',show)
+    return ()=>window.removeEventListener('study:task-pane',show)
+  },[sessionId])
   const [compact, setCompact] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const [userFocus, setUserFocus] = useState<Focus>(null)
@@ -62,7 +77,7 @@ export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readA
     return a.materialId ? ratioOf(catalog[a.materialId]) : null
   }, [exec?.calls, catalog])
   const quality = useQuality(artifacts, urls, expectedRatio)
-  const project = projectEarly
+  const project = projectEarly?.facts?.projectId && projectEarly.facts.projectId!==exec?.projectId ? null : projectEarly
   const registered = useRegisteredTools(sessionId)
   const derived = useMemo(() => derive(exec, artifacts, quality, project ? project.materials.length : null), [exec, artifacts, quality, project])
   // 阶段展开态：默认跟随正在运行/重试中的阶段（其它收起）；用户点过一次后尊重用户的选择。
@@ -164,9 +179,10 @@ export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readA
 
   const facts = project?.facts ?? {}
   const planned = [...new Set((project?.materials ?? []).map(m => m.materialId))]
-  const title = `批量生成全套研学物料（${planned.length || new Set(artifacts.map(a => a.materialId ?? a.id)).size} 项）`
+  const latest=progressOf(exec)
+  const title = ink?'执行进度':`批量生成全套研学物料（${planned.length || new Set(artifacts.map(a => a.materialId ?? a.id)).size} 项）`
   const stepIndex = derived.stages.findIndex(s => s === derived.current)
-  const subtitle = !exec ? '打开一个研学对话后显示执行过程'
+  const subtitle = ink?(approval?'等待你批准':latest.state+(activeCall?' · '+toolMeta(activeCall.name).verb:'')):!exec ? '打开一个研学对话后显示执行过程'
     : derived.running ? (activeCall?.status === 'awaiting_approval' ? `等待你在对话里批准：${activeCall.approval?.reason ?? ''}` : `研学设计 Agent 正在执行第 ${stepIndex + 1} 步：${derived.current?.label ?? ''}${activeCall ? ` · ${toolMeta(activeCall.name).verb}` : ''}`)
     : derived.interrupted ? '上一轮执行被中断，可以点「恢复」让 Agent 继续'
     : derived.current ? `${derived.current.label}：${derived.current.note || '等待处理'}`
@@ -177,7 +193,7 @@ export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readA
   const graphSummary = activeCall ? `${toolMeta(activeCall.name).label} · 开始于 ${formatClock(activeCall.startedAt)}` : derived.current ? `${derived.current.label}` : ''
   const card = drawer ? cards.find(c => c.name === drawer) : undefined
   const materialName = (id: string) => catalog[id]?.name ?? id
-  const focusArtifact = (id: string) => { setUserFocus({ kind: 'artifact', id }); setTab('exec') }
+  const focusArtifact = (id: string) => { showTrace(true); setUserFocus({ kind: 'artifact', id }); setTab('exec') }
   const inspectorProps = { exec, artifacts, urls, quality, catalog, project, expectedRatio, onFocusArtifact: focusArtifact, onFocusCall: (callId: string) => setUserFocus({ kind: 'call', callId }), stages: derived.stages }
 
   const pieces = piecesOf(exec, artifacts, planned, project?.materials, project?.assets)
@@ -194,7 +210,8 @@ export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readA
         }}>{decision === 'allowed-once' ? '允许一次' : '拒绝'}</button>)}
     </section>
 
-  return <div className="xc-root" ref={rootRef} data-study-canvas="" data-maximized={fullscreen || undefined}>
+  return <div className="xc-root" data-ink40={ink||undefined} ref={rootRef} data-study-canvas="" data-maximized={fullscreen || undefined}>
+    {ink&&<style>{progressCss}</style>}
     <StreamWarning sessionId={sessionId} connectionState={connectionState} exec={execRaw} pending={Boolean(requests.get(sessionId ?? ''))} />
     <WorkspaceToolbar title={String(facts.name ? `${facts.name} · ${title}` : title)} subtitle={subtitle} busy={busy}
       canPause={derived.running && Boolean(sessionId)} pauseHint={derived.running ? '中断当前这一轮执行' : 'Agent 没有在执行'}
@@ -204,23 +221,32 @@ export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readA
       onPause={() => void act(() => cancelTurn(sessionId!), '已请求中断当前一轮')}
       onResume={() => void act(() => followup({ action: 'resume' }), '已让 Agent 继续')}
       onToggleLayout={() => setCompact(v => !v)} onRefresh={() => setRefresh(n => n + 1)} onShowLog={() => setTab('log')} />
-    {(tab !== 'exec' || compact) && approvalCard}
-    <WorkflowStepper stages={derived.stages} />
+    {(ink || tab !== 'exec' || compact) && approvalCard}
+    {!ink&&<WorkflowStepper stages={derived.stages} />}
     <GatewayNoticeBanner issue={gatewayIssue} />
     {(notice || taskError) && <div className="xc-notice" role="status">{notice || `研学后端读取失败：${taskError}（会自动重试）`}</div>}
     <div className="xc-tabs" role="tablist" aria-label="工作区视图">
-      {([['exec', 'AI 执行过程'], ['gallery', `设计成果 (${pieces.length})`], ['tools', '工具调用'], ['log', '运行日志'], ['prompts', '提示词（优化后）']] as [Tab, string][]).map(([id, label]) =>
+      {([['exec', ink?'任务进展':'AI 执行过程'], ['gallery', `设计成果 (${pieces.length})`], ['tools', '工具调用'], ['log', '运行日志'], ['prompts', '提示词（优化后）']] as [Tab, string][]).map(([id, label]) =>
         <button key={id} type="button" role="tab" className="xc-tab" aria-selected={tab === id} onClick={() => setTab(id)}>{label}</button>)}
     </div>
     {exec === undefined && sessionId && <div className="xc-card xc-empty"><b>正在读取执行记录…</b></div>}
     {tab === 'exec' && <>
+      {ink&&<LiveProgress exec={exec} sessionId={sessionId} onSelect={callId=>{
+        setUserFocus({kind:'call',callId})
+        showTrace(true)
+        requestAnimationFrame(()=>rootRef.current?.querySelector('.xc-inspector')?.scrollIntoView({block:'nearest'}))
+      }}/>}
+      <details className="xc-trace40" ref={trace} open={!ink||inspect} onToggle={e=>showTrace(e.currentTarget.open)}>
+        {ink&&<summary>详细流程与工具记录</summary>}
+        {ink&&planned.length>0&&<WorkflowStepper stages={derived.stages}/>}
       <AgentExecutionGraph nodes={graph.nodes} edges={graph.edges} urls={urls} selected={focusNodeId} focusId={focusStageId} expandedStageId={expandedStage} orientation={layout.orientation} onSelect={onSelectNode} live={derived.running} summary={graphSummary} />
       {!compact && <div className="xc-split">
-        <AgentActivityTimeline approvalCard={approvalCard} liveCallId={approval?.callId} items={items} selectedCall={focus?.kind === 'call' ? focus.callId : null} onSelect={callId => setUserFocus({ kind: 'call', callId })} />
+        <AgentActivityTimeline approvalCard={ink?null:approvalCard} liveCallId={approval?.callId} items={items} selectedCall={focus?.kind === 'call' ? focus.callId : null} onSelect={callId => setUserFocus({ kind: 'call', callId })} />
         <ToolInvocationPanel cards={cards} selected={drawer} onOpen={setDrawer} descriptions={registered.descriptions} />
       </div>}
       <CurrentTaskInspector focus={focus} {...inspectorProps} />
-      {!compact && <section className="xc-card xc-panel" aria-label="设计成果预览">
+      </details>
+      {(!ink?!compact:artifacts.length>0) && <section className="xc-card xc-panel" aria-label="设计成果预览">
         <div className="xc-row" style={{ marginBottom: 8 }}><h3 className="xc-h xc-grow">设计成果预览 <small>{pieces.length ? `${pieces.length} 项` : ''}</small></h3>
           <button type="button" className="xc-btn ghost" onClick={() => setTab('gallery')}>成果展台 ›</button></div>
         {gallery(true)}
@@ -242,7 +268,7 @@ export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readA
         <PromptComparison artifact={a} templateOutput={a.source === 'attachment' ? (exec?.calls ?? []).filter(c => c.name === 'study_fill_template' && c.status === 'succeeded' && c.startedAt <= a.createdAt).at(-1)?.output ?? null : null} /></div>)}
     </section>}
     {card && <ToolDetailDrawer card={card} description={registered.descriptions[card.name]} onClose={() => setDrawer(null)} materialName={materialName}
-      onFocusCall={callId => { setUserFocus({ kind: 'call', callId }); setTab('exec') }} />}
+      onFocusCall={callId => { setUserFocus({ kind: 'call', callId }); showTrace(true); setTab('exec') }} />}
   </div>
 }
 

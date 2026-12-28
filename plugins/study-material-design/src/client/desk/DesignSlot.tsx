@@ -24,7 +24,7 @@ import { designCss } from './designCss.ts'
 
 export function hasRecent(doc: DeskDoc) { return !!recent(doc) }
 
-export function DesignSlot() {
+export function DesignSlot({portfolio=false}:{portfolio?:boolean}) {
   const {doc, intent, setIntent, run} = useDesk()
   const all = items(doc)
   const [filter,setFilter] = useState('')
@@ -147,7 +147,7 @@ export function DesignSlot() {
     </div>}
     <QuotePanel preset={preset} dirty={draft.changes}/>
   </section>
-  return <section className="md-design" ref={designArea}>
+  return <section className={portfolio?'md-design md-portfolio40':'md-design'} ref={designArea}>
     <style>{designCss}</style>
     {overview && <NextTask draft={draft} frozen={frozen} choose={choose} review={openReview}
       delivery={()=>{setFilter('');setDelivery(true)}} facts={target=>{
@@ -158,6 +158,8 @@ export function DesignSlot() {
     <div className="md-tools md-actions">
       <strong>{overview ? '整套总览' : '单件设计'} · {all.length} 件</strong>
       {overview && !!all.length && <Delivery open={delivery} setOpen={setDelivery} filter={filter} change={setFilter} dirty={draft.changes}/>}
+      {!overview&&!editor.left&&active&&<button type="button" onClick={()=>editor.setLeft(true)}
+        title="展开物料清单与模板">{itemLabel(active)} · 第 {current(active).version} 版</button>}
       <StyleBatch dirty={draft.changes} onQuote={ids=>openQuote({mode:'batch',ids})}/>
       <ReviewPanel id={review} setId={setReview} selectLayer={editor.select} active={overview ? undefined : active} dirty={draft.dirty} frozen={frozen} choose={choose}/>
       {doc.access.canWrite && <button type="button" disabled={frozen} onClick={()=>setIntent('add')}>
@@ -177,7 +179,7 @@ export function DesignSlot() {
         if (e.shiftKey) editor.redo?.()
         else editor.undo?.()
       }}>
-      {(overview || editor.left) && <aside>
+      {!portfolio && (overview || editor.left) && <aside>
         <strong>物料清单 · {visible.length}</strong>
         <div ref={list} className="md-items" onScroll={e=>{if (overview) position.current.list=e.currentTarget.scrollTop}}>
           {visible.map(i=><button key={i.id} ref={i===active?selectedRow:undefined} type="button" disabled={frozen} aria-pressed={i===active} onClick={()=>choose(i)}>
@@ -191,7 +193,7 @@ export function DesignSlot() {
       {overview ? <section ref={board} className="md-board" aria-label="设计画布"
         onScroll={e=>{position.current.board=e.currentTarget.scrollTop}}>
         <div className="md-tools">
-          <strong>设计画布</strong>
+          <strong>{portfolio?'项目设计稿':'设计画布'}</strong>
           <Zoom name="总览" zoom={zoom} setZoom={setZoom}/>
           <button type="button" disabled={frozen || !doc.access.canWrite}
             onClick={()=>void command('setLayout',{layout:doc.state.layout==='list'?'grid':'list'})}>
@@ -206,7 +208,7 @@ export function DesignSlot() {
             aria-pressed={item===active} ref={item===active?focus:undefined}
             onClick={()=>choose(item)} onDoubleClick={()=>choose(item)}>
             <DesignPreview item={item} design={draft.changes[item.id]?.design}/>
-            <span>{itemLabel(item)}<small>{dimensions(item)} · {item.quantity} 份</small></span>
+            <span>{itemLabel(item)}{portfolio&&<small>{statuses[item.status]} · {draft.changes[item.id]?'未保存':'第 '+current(item).version+' 版'}{doc.factChanges?.[item.id]?' · 资料有变更':''}</small>}<small>{dimensions(item)} · {item.quantity} 份</small></span>
             </button>)}
         </div>
       </section> : active && <DesignEditor item={active} editor={editor} draft={draft} remove={remove}/>}

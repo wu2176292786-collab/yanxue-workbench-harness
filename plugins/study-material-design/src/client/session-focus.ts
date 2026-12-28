@@ -52,7 +52,7 @@ export type ReadFallback = () => Promise<Target>
 interface Navigation {
   createSession(): Promise<string>
   openSession(id: string, draft?: string, planning?: boolean): void
-  read(): Promise<{ links: Record<string, string[]>; recorded?: Record<string, string[]>; projectId: string | null }>
+  read(): Promise<{ links: Record<string, string[]>; recorded?: Record<string, string[]>; facts?: { name?: string; school?: string; activityDate?: string; headcount?: number }; projectId: string | null }>
   focus(projectId: string, sessionId?: string): Promise<void>
   changed(): void
 }
@@ -113,6 +113,37 @@ export function createProjectNavigation(nav: Navigation) {
     if (request === serial) nav.changed()
   }
   return {
+    async expertProject(sessionId: string, active: () => boolean, attach = false, expected?: string) {
+      const request = serial
+      const check = () => {
+        if (!sessionId || request !== serial || !active()) throw new Error('对话已切换，请重新核对')
+      }
+      await pending
+      check()
+      let state = await nav.read()
+      check()
+      const id = state.projectId
+      if (!id) throw new Error('请先新建或选择研学项目')
+      if (expected && id !== expected) throw new Error('项目已切换，请重新核对')
+      const owners = (map: Record<string, string[]>) =>
+        Object.keys(map).filter(key => map[key]?.includes(sessionId))
+      if (!state.recorded) throw new Error('暂时无法核实项目归属')
+      const known = owners(state.recorded)
+      if (known.some(other => other !== id) || (!known.length && owners(state.links).some(other => other !== id))) {
+        throw new Error('对话涉及其他项目，请从当前项目新建对话')
+      }
+      if (!known.length && attach) {
+        await focus(request, id, sessionId)
+        check()
+        state = await nav.read()
+        check()
+      }
+      const confirmed = owners(state.recorded ?? {})
+      if (state.projectId !== id || confirmed.length !== 1 || confirmed[0] !== id) {
+        throw new Error('尚未关联，请核对当前项目')
+      }
+      return {projectId:id, name:state.facts?.name || id, facts:state.facts}
+    },
     openProject: (projectId: string, name: string, sessionId?: string) => enter({ project: { projectId, name }, sessionId }, 'menu'),
     openFromPlanning: (resolve: ReadFallback) => enter(resolve, 'planning'),
     onCurrentDeleted: (fallback: ReadFallback) => enter(fallback, 'deleted'),
