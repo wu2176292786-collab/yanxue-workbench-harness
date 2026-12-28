@@ -209,8 +209,8 @@ export function DeskEntry({ select, children }: Props) {
           {p.deskUpdatedAt ? ' · 最近编辑 ' + new Date(p.deskUpdatedAt).toLocaleDateString('zh-CN') : ''}</option>)}
       </select>}
       {inkEnabled&&doc&&overview&&<div className="deskActions39">
-        <button type="button" onClick={()=>show(items(doc).length?'assistant':'brief')}
-          title={items(doc).length?'与设计助手修改当前稿件':'先与设计师核对项目清单'}><img alt="" width={34} src={examples[0]}/>问设计师</button>
+        {!items(doc).length&&<button type="button" onClick={()=>show(items(doc).length?'assistant':'brief')}
+          title={items(doc).length?'与设计助手修改当前稿件':'先与设计师核对项目清单'}><img alt="" width={34} src={examples[0]}/>问设计师</button>}
         <button type="button" disabled={!items(doc).length} onClick={()=>show('delivery')}>交付中心</button>
       </div>}
       <button type="button" title={dark?'切换浅色':'切换深色'} aria-label={dark?'切换浅色':'切换深色'} onClick={()=>setDark(!dark)}>{dark?<Sun size={16}/>:<Moon size={16}/>}</button>

@@ -1,6 +1,6 @@
 import { expertId, type ExpertCard } from '../shared/catalog.ts'
 
-interface Draft { draft: string; draftRev?: number; phase?: string }
+interface Draft { draft: string; draftRev?: number; phase?: string; attachmentIds?: readonly string[] }
 
 interface Workspace {
   cards(): readonly ExpertCard[]
@@ -52,7 +52,7 @@ export function createExpertWorkbench(host: Workspace) {
       const key = selection(id)
       return key ? find(key) ?? unavailable : undefined
     },
-    summon(key: string, example = 0) {
+    summon(key: string, example = 0, task?:string) {
       const id = host.current()
       if (!id && host.openBlank) return host.openBlank(prepare)
       if (!id) throw new Error('请先打开一个工作区')
@@ -60,7 +60,8 @@ export function createExpertWorkbench(host: Workspace) {
       host.showChat()
 
       function prepare(id: string) {
-        const prompt = find(key)?.quickPrompts[example]
+        const card = find(key)
+        const prompt = card && (task ?? card.quickPrompts[example])
         if (!prompt) throw new Error('该专家暂不可用，请重新选择')
         const input = host.input(id)
         if (!input) throw new Error('当前对话不可用，请重新打开工作台')
@@ -78,7 +79,7 @@ export function createExpertWorkbench(host: Workspace) {
       if (!input) return false
       const state=input.state.getSnapshot()
       // 用户已在输入时，禁止把草稿改派给另一位专家。
-      if((state.phase&&state.phase!=='plain') || (state.draft&&!untouched(id,state)))return false
+      if(state.attachmentIds?.length || (state.phase&&state.phase!=='plain') || (state.draft&&!untouched(id,state)))return false
       if(untouched(id,state))input.setDraft('')
       recommended.delete(id)
       choose(id,key)

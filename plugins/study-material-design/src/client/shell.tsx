@@ -470,7 +470,7 @@ export function StudyTopBar({ select, back, openWorkspace, useSessionList, openS
       <ProjectSwitcher currentId={ws?.projectId ?? null} name={name} useSessionList={useSessionList} onPick={openProject} onCurrentDeleted={onCurrentDeleted} onManage={() => select('study-projects')} />
       <span className={`st-chip${status === '已立项' ? ' done' : ''}`}>{status}</span>
       <span style={{ flex: 1 }} />
-      <button type="button" className="st-btn" title="展开右侧项目数据栏" onClick={() => openWorkspace()}>{Icon.folder}<span className="st-lbl">项目数据</span></button>
+      <button type="button" className="st-btn" title="展开右侧工作区" onClick={() => openWorkspace()}>{Icon.folder}<span className="st-lbl">{inkEnabled?'执行进度':'项目数据'}</span></button>
       <CreditsPill />
       <AvatarMenu />
     </div>

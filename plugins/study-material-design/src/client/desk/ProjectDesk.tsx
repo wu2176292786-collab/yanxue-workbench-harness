@@ -20,7 +20,13 @@ export function ProjectDesk(props: Omit<DeskContextValue, 'intent' | 'setIntent'
   const { doc } = props
   const [pickedFormat,choose]=useState<string>()
   const fields = doc.brief?.fields
-  const [intent, setIntent] = useState<DeskIntent>(props.proposalRowId ? 'brief' : resumePreparation(doc) ?? remembered(doc))
+  const count=items(doc).length
+  const [manage,manageView]=useState(false)
+  const [intent, setIntent] = useState<DeskIntent>(()=>{
+    const target=props.proposalRowId ? 'brief' : resumePreparation(doc) ?? remembered(doc)
+    return inkEnabled && count===1 && target==='overview'?'single':target
+  })
+  const portfolio=inkEnabled && count>0 && intent==='overview' && !manage
   useEffect(()=>{if(intent!=='add')choose(undefined)},[intent])
   const empty = !items(doc).length
   const intro = empty && intent==='overview'
@@ -32,11 +38,11 @@ export function ProjectDesk(props: Omit<DeskContextValue, 'intent' | 'setIntent'
   return <DeskContext.Provider value={{...props, pickedFormat, intent, setIntent}}>
     {props.toolbar?.(setIntent,intent==='overview')}
     <div className="md-home" data-intro={intro} data-view={intent}>
-      {inkEnabled&&intent==='overview'&&<Atelier summary={summary} choose={kind=>{choose(kind);setIntent("add")}}/>}
+      {inkEnabled&&intro&&<Atelier summary={summary} choose={kind=>{choose(kind);setIntent("add")}}/>}
       {intro && !inkEnabled && summary}
-      {(!inkEnabled||intent!=='overview')&&<div className="md-paths" role="navigation" aria-label="设计视图">
-        {!intro && <button type="button" aria-pressed={intent==='overview'} onClick={()=>setIntent('overview')}>
-          <LayoutGrid size={16}/>{intent==='overview'?'整套总览':'返回整套总览'}
+      {(!inkEnabled||!intro)&&<div className="md-paths" role="navigation" aria-label="设计视图">
+        {!intro && <button type="button" aria-pressed={intent==='overview'&&!manage} onClick={()=>{manageView(false);setIntent('overview')}}>
+          <LayoutGrid size={16}/>{inkEnabled&&intent==='overview'?'全部设计稿':(intent==='overview'?'整套总览':'返回整套总览')}
         </button>}
         <button type="button" aria-pressed={intent === 'brief'} onClick={() => setIntent('brief')}>
           <Layers size={16}/>整套设计{intro && <small>核对清单，免费预览整套样稿</small>}
@@ -47,11 +53,16 @@ export function ProjectDesk(props: Omit<DeskContextValue, 'intent' | 'setIntent'
         {!empty && <button type="button" disabled={!hasRecent(doc)} onClick={() => setIntent('recent')}>
           <History size={16}/>继续设计
         </button>}
+        {inkEnabled&&!empty&&<>
+          <button type="button" aria-pressed={intent==='overview'&&manage}
+            onClick={()=>{manageView(true);setIntent('overview')}}>管理与交付</button>
+          <button type="button" onClick={()=>setIntent('assistant')}>问设计师</button>
+        </>}
       </div>}
       {intent==='brief' && summary}
       <BriefSlot />
       {intent==='brief' && <VisualSlot />}
-      <DesignSlot />
+      <DesignSlot portfolio={portfolio}/>
     </div>
   </DeskContext.Provider>
 }
