@@ -1,3 +1,5 @@
+import {StartProject} from './StartProject.tsx'
+import {ink} from './project.ts'
 /** 商机详情抽屉：原文来源、项目编号、采购需求、预算、日期、版本历史、收藏与跟进。 */
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -57,7 +59,7 @@ export function NoticeDrawer({ noticeId, listed, provider, onClose, onChanged, o
         }, e => { if (!stop) setError(errText(e)) }).finally(() => { if (!stop) setBusy(false) })
       }
     }, e => { if (!stop) setError(errText(e)) })
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('dialog.rd-ink-form[open]')) onClose() }
     document.addEventListener('keydown', onKey)
     return () => { stop = true; active.current = false; document.removeEventListener('keydown', onKey) }
   }, [noticeId, onClose])
@@ -185,6 +187,7 @@ export function NoticeDrawer({ noticeId, listed, provider, onClose, onChanged, o
         <button type="button" className="rd-btn" disabled={busy} onClick={() => void update({ starred: !n.starred })}>
           {n.starred ? <BookmarkCheck size={15} /> : <Bookmark size={15} />}{n.starred ? '已收藏' : '收藏'}
         </button>
+        {ink && <StartProject key={n.noticeId+':'+n.version} notice={n} disabled={busy}/>}
         <button type="button" className="rd-btn primary" disabled={busy || n.detailStale} onClick={() => void handoff()} title="新建对话并预填这条商机，确认后再发送"><Sparkles size={15} />交给研学 Agent</button>
       </div>}
     </aside>

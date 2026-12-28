@@ -1,3 +1,5 @@
+import {ink} from './project.ts'
+import {InkRadar,flight} from './InkRadar.tsx'
 /**
  * 商机雷达主页面（Study-Radar.md §02）：页头 + 概览 + 商机列表，右栏「我的监测任务 / 最新推送 / 交给研学 Agent」。
  * 所有数字来自平台桥的真实返回；接口失败显示「暂不可用」，不显示 0，不显示 AI 匹配分。
@@ -6,13 +8,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createPortal } from 'react-dom'
 import {
   Bell, Bookmark, BookmarkCheck, Building2, CalendarClock, ChevronRight, Clock3, FilePlus2, Folder, History,
-  MapPin, Plus, RefreshCw, Search, Sparkles, TriangleAlert, Users,
+  MapPin, Plus, RefreshCw, ScanSearch, Search, Sparkles, TriangleAlert, Users,
 } from 'lucide-react'
 import {
   errText, radarApi, type Notification, type Opportunity, type OpportunityPage, type Overview, type Rule, type Run, type Templates,
 } from './api.ts'
 import { RUN_LABEL, unlockCopy, fmtBudget, fmtDateTime, fmtDay, unknownField, fmtRelative, ruleSummary, scheduleLabel, typeTone } from './format.ts'
 import { NoticeDrawer, agentPrompt } from './NoticeDrawer.tsx'
+import { SkillPanel } from './SkillPanel.tsx'
 import { RuleEditor } from './RuleEditor.tsx'
 import { Menu, RadarGlyph, ReasonList, SatelliteDish, useToast } from './parts.tsx'
 
@@ -48,7 +51,28 @@ function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
   return { data, error, loading, reload, setData }
 }
 
+export function RadarHero({ updated, onRefresh, onScan, onCreate,onRun }: {
+  onRun?:()=>void; updated?: string; onRefresh?: () => void; onScan: () => void; onCreate?: () => void
+}) {
+  return <header className="rd-hero">
+        <div className="rd-hero-text">
+          <h1>{ink?'天下情报阁':'商机雷达'}</h1>
+          <p>跟踪中小学出行需求、校方遴选和场馆动态</p>
+          {updated && <span className="rd-hero-updated"><Clock3 size={13} />{updated}</span>}
+        </div>
+        {!ink&&<SatelliteDish />}
+        <div className="rd-hero-actions">
+          {onRefresh && <button type="button" className="rd-hero-refresh" aria-label="刷新" title="刷新" onClick={onRefresh}><RefreshCw size={17} /></button>}
+          <button type="button" className="rd-hero-skill" title="打开中小学研学日报，检索校方需求、场馆与线路" onClick={onScan}><ScanSearch size={17} />研学日报</button>
+          {onRun&&<button type="button" className="rd-hero-skill" onClick={onRun}>立即扫描</button>}
+          <button type="button" className="rd-hero-create" disabled={!onCreate} onClick={onCreate}><Plus size={17} />新建监测</button>
+        </div>
+      </header>
+}
+
 export function RadarPage({ startPrompt }: RadarPageProps) {
+  const [scan,setScan]=useState<{ruleId:string;runId:string}|null>(null)
+  const [skillOpen, setSkillOpen] = useState(false)
   const [tab, setTab] = useState<Tab>('all')
   const [type, setType] = useState<string | null>(null)
   const [today, setToday] = useState(false)
@@ -139,7 +163,8 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
   const ruleAction = async (rule: Rule, action: 'pause' | 'resume' | 'run' | 'delete') => {
     if (action === 'delete' && !window.confirm(`删除监测「${rule.name}」？已发现的商机、收藏和消息会保留。`)) return
     try {
-      await radarApi(`rules/${encodeURIComponent(rule.ruleId)}/${action}`, {})
+      const result=await radarApi<{runId?:string}>(`rules/${encodeURIComponent(rule.ruleId)}/${action}`, {})
+      if(ink&&action==='run'&&result.runId){flight('out');setScan({ruleId:rule.ruleId,runId:result.runId})}
       showToast({ pause: '已暂停，不再发起新的定时任务', resume: '已恢复定时监测', run: '已开始执行，结果稍后出现在列表和推送里', delete: '监测已删除' }[action])
       refreshAll()
     } catch (e) { showToast(errText(e)) }
@@ -155,28 +180,22 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
 
   const handoff = (notice: Opportunity) => {
     setOpenNotice(null)
+    flight('send')
     startPrompt(agentPrompt(notice))
   }
 
   const ruleRows = rules.data?.rules ?? []
+  const enabled=ruleRows.filter(rule=>rule.enabled)
   const typeCounts = list.data?.typeCounts ?? {}
   const total = useMemo(() => Object.values(typeCounts).reduce((a, b) => a + b, 0), [typeCounts])
   const stat = (value: number | undefined) => unavailable || value === undefined ? null : value
 
   return <div data-radar="">
+    {ink&&<InkRadar scan={scan} />}
     <div className="rd-page">
-      <header className="rd-hero">
-        <div className="rd-hero-text">
-          <h1>商机雷达</h1>
-          <p>持续发现适合你的研学业务机会</p>
-          {ov && <span className="rd-hero-updated"><Clock3 size={13} />{ov.provider.lastSuccessAt ? `数据更新于 ${fmtDateTime(ov.provider.lastSuccessAt)}` : '数据源尚未同步'}</span>}
-        </div>
-        <SatelliteDish />
-        <div className="rd-hero-actions">
-          <button type="button" className="rd-hero-refresh" aria-label="刷新" title="刷新" onClick={refreshAll}><RefreshCw size={17} /></button>
-          <button type="button" className="rd-hero-create" disabled={Boolean(unavailable)} onClick={() => setEditing('new')}><Plus size={17} />新建监测</button>
-        </div>
-      </header>
+      {skillOpen ? <SkillPanel onBack={() => setSkillOpen(false)} /> : <>
+      <RadarHero onRun={ink&&enabled.length===1&&!enabled[0]!.running?()=>void ruleAction(enabled[0]!,'run'):undefined} updated={ov ? (ov.provider.lastSuccessAt ? `数据更新于 ${fmtDateTime(ov.provider.lastSuccessAt)}` : '数据源尚未同步') : undefined}
+        onScan={() => setSkillOpen(true)} onRefresh={refreshAll} onCreate={unavailable ? undefined : () => setEditing('new')} />
 
       {unavailable && <div className="rd-banner" role="alert"><TriangleAlert size={16} /><div><b>商机雷达暂不可用。</b>{overview.error}<button type="button" className="rd-link" style={{ marginLeft: 8 }} onClick={refreshAll}>重试</button></div></div>}
       {ov && !ov.provider.configured && <div className="rd-banner"><TriangleAlert size={16} /><div>
@@ -271,6 +290,7 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
         </aside>
       </div>
       <div className="rd-foot">监测由平台后台按北京时间定时执行，与工作台是否在线无关。报名与投标时间均按北京时间显示，请以原公告为准。</div>
+      </>}
     </div>
 
     {openNotice && <NoticeDrawer key={openNotice} noticeId={openNotice} listed={list.data?.items.find(item => item.noticeId === openNotice)}
@@ -404,7 +424,7 @@ function RuleCard({ rule, onEdit, onRuns, onAction }: {
       <span className={`rd-status ${state}`}>{rule.running ? '执行中' : rule.enabled ? '运行中' : '已暂停'}</span>
       <Menu items={[
         { label: '编辑', onClick: onEdit },
-        { label: '立即运行', onClick: () => onAction('run'), disabled: rule.running },
+        { label: ink?'立即扫描':'立即运行', onClick: () => onAction('run'), disabled: rule.running },
         rule.enabled ? { label: '暂停', onClick: () => onAction('pause') } : { label: '恢复', onClick: () => onAction('resume') },
         { label: '执行记录', onClick: onRuns },
         { label: '删除', onClick: () => onAction('delete'), danger: true },
@@ -440,4 +460,3 @@ function RunsDialog({ rule, onClose }: { rule: Rule; onClose: () => void }) {
     </div>
   </div>, document.body)
 }
-

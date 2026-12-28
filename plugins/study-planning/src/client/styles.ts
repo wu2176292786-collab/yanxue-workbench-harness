@@ -407,4 +407,10 @@ textarea.sp-input { resize: vertical; }
 @media (prefers-reduced-motion: reduce) {
   .sp-hub, [data-dockkit-strip]:has(.sp-tab-title) [data-dockkit-tab], .sp-root *, .sp-root *::before, .sp-root *::after { transition: none !important; animation: none !important; }
 }
+.sp-ink-brief {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 14px;
+  background:#faf6ea;color:#234536;border:1px solid #ded6c2;border-radius:9px;margin-block:12px}
+.sp-ink-brief strong {font:600 16px "Songti SC",serif;margin-right:8px}
+.sp-ink-brief span {color:#934326}
+.sp-ink-brief .sp-btn.small {color:#27523e;min-height:34px;border:1px solid #ced8c4;background:#fffef8}
+.sp-ink-brief .sp-btn.small:focus-visible {outline:2px solid #16563c}
 `

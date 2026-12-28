@@ -212,6 +212,9 @@ export interface CourseLock {
 }
 
 export interface Snapshot {
+  studentA5Available?: boolean
+  studentA5ArtAvailable?: boolean
+  studentA5Summary?: unknown
   courseLocks?: Record<string, CourseLock>
   projectId: string
   projectName: string

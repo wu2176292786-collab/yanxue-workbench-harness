@@ -33,6 +33,8 @@ import { PrintQuick } from './PrintQuick.tsx'
 import { ArtworkPanel } from './ArtworkPanel.tsx'
 import { SheetBlock } from './SheetBlock.tsx'
 import { BannerStudio, bannerModel, bannerRatio, type BannerRequest } from './BannerStudio.tsx'
+import { inkEnabled } from '../ink.ts'
+import { CustomPlan } from '../desk/CustomPlan.tsx'
 import { deskEnabled } from '../desk/api.ts'
 import { openDesk } from '../desk/entry.ts'
 import { track } from '../telemetry.ts'
@@ -323,13 +325,18 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
     return () => controller.abort()
   }, [])
   const deskLink = deskAvailable && scope && <button type="button" className="yx-ms-link"
-    onClick={() => { setMenu(false); openDesk(scope.projectId) }}>打开物料设计台</button>
+    onClick={() => { setMenu(false); openDesk(scope.projectId) }}>{inkEnabled?'专业编辑 ↗':'打开物料设计台'}</button>
+  const inkTools = inkEnabled && deskAvailable && scope?.projectId && <div className="md-entry yx-ink-actions">
+    <CustomPlan key={scope.projectId} projectId={scope.projectId} />
+    {deskLink}
+  </div>
   if (!scope) return <aside ref={root} className="yx-ms-library" aria-busy="true" />
   if (narrow) {
     const tab = (view: StudioState['view'], label: string) => <button type="button" role="tab" aria-selected={s.view === view} className={s.view === view ? 'is-active' : ''} onClick={() => update({ view })}>{label}</button>
     return <aside ref={root} className="yx-ms-library is-topbar" aria-label="研学物料">
       {dialog}
       {handoverDialog}
+      {inkTools}
       <div className="yx-ms-topbar">
         <button type="button" className="yx-ms-picker" aria-haspopup="dialog" aria-expanded={menu} onClick={() => setMenu(v => !v)}>
           <span aria-hidden="true">{current ? MATERIAL_ICON[current.id] : '＋'}</span><b>{current ? current.name : '自定义创建'}</b><ChevronDown size={14} />
@@ -341,7 +348,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
       {menu && <>
         <div className="yx-ms-menu-backdrop" onClick={() => setMenu(false)} />
         <div className="yx-ms-menu" role="dialog" aria-label="选择物料">
-          {deskLink}
+          {!inkTools && deskLink}
           {searchBox}
           <div className="yx-ms-menu-scroll">{sheetBlock(() => setMenu(false))}{groups(() => { setMenu(false); update({ query: '' }) })}</div>
           {batchBar}
@@ -366,7 +373,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
       <b>研学物料</b>
       <button type="button" className="yx-ms-icon-btn" title="收起物料库" onClick={() => update({ libraryOpen: false })}><PanelLeftClose size={15} /></button>
     </div>
-    {deskLink}
+    {inkTools || deskLink}
     {searchBox}
     <div className="yx-ms-library-scroll">{sheetBlock()}{groups()}</div>
     {batchBar}

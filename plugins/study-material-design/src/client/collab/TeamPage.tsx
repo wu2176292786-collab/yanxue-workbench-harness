@@ -46,16 +46,26 @@ export function TeamPage({ select }: TeamPageProps) {
   const collab = useCollab()
   const [tab, setTab] = useState<Tab>('assets')
   const [inviteOpen, setInviteOpen] = useState(false)
+  const [editingSpace, editSpace] = useState<string | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [roleTarget, setRoleTarget] = useState<{ member: Member; role: Exclude<Role, 'owner'> } | null>(null)
   const [removeTarget, setRemoveTarget] = useState<Member | null>(null)
   const [myInvites, setMyInvites] = useState<MyInvite[]>([])
   const [accepting, setAccepting] = useState<string | null>(null)
 
-  const user = getAuthUser()
-  const signedIn = hasAuthToken()
-
   const { active, members, invites, assets, status, error, lastSuccessAt, detailLoading } = collab
+  const [user, setUser] = useState(getAuthUser)
+  const localSession = hasAuthToken()
+  const signedIn = !!user || localSession
+  useEffect(() => {
+    if (USE_FIXTURE || status !== 'ready') return
+    let active = true
+    authApi.currentUser().then(me => {
+      if (active) setUser(me)
+    }).catch(() => { if (active) setUser(null) })
+    return () => { active = false }
+  }, [status])
+
   const me = members.find(m => m.isMe) ?? null
   const isPersonal = active?.kind === 'personal'
   const locked = status === 'expired' || status === 'forbidden'
@@ -98,13 +108,13 @@ export function TeamPage({ select }: TeamPageProps) {
 
   // 被邀请人视角：登录后拉取「发给我的待接受邀请」。未登录 / 网络失败时静默降级。
   useEffect(() => {
-    if (!signedIn) { setMyInvites([]); return }
+    if (!signedIn || (!USE_FIXTURE && !user?.phone)) { setMyInvites([]); return }
     let alive = true
     collabApi.listMyInvites()
       .then(list => { if (alive) setMyInvites(list) })
       .catch(() => { /* 401/网络失败不打断空间主页 */ })
     return () => { alive = false }
-  }, [signedIn, status])
+  }, [signedIn, status, user?.id, user?.phone])
 
   const acceptInvite = async (invite: MyInvite) => {
     if (accepting) return
@@ -143,7 +153,7 @@ export function TeamPage({ select }: TeamPageProps) {
 
   if (locked || (hardFail && collab.workspaces.length === 0)) {
     return <div className="cl-page">
-      <TeamHeading active={null} user={signedIn ? user : null} onSignOut={signOut} />
+      <TeamHeading active={null} user={signedIn ? user : null} onSignOut={localSession ? signOut : undefined} />
       <DataFailure status={status} message={error} onRetry={collab.reload} subject="团队协作" />
     </div>
   }
@@ -166,11 +176,12 @@ export function TeamPage({ select }: TeamPageProps) {
   }
 
   return <div className="cl-page">
-    <TeamHeading active={active} user={signedIn ? user : null} onSignOut={signOut} />
+    <TeamHeading active={active} user={signedIn ? user : null} onSignOut={localSession ? signOut : undefined} />
 
     <DemoBanner />
     <StaleBanner status={status} lastSuccessAt={lastSuccessAt} onRetry={collab.reload} />
 
+    {user && !user.phone && !USE_FIXTURE && <p role="status">接收手机号邀请前，请先绑定手机号。现有团队权限不受影响。</p>}
     {myInvites.length > 0 && <MyInvitesPanel invites={myInvites} accepting={accepting} onAccept={acceptInvite} />}
 
     <WorkspaceBar
@@ -201,6 +212,8 @@ export function TeamPage({ select }: TeamPageProps) {
         <div className="cl-stat"><span>模板</span><b>{active.templateCount}</b></div>
       </div>
       <div className="cl-hero-actions">
+        {!isPersonal && !USE_FIXTURE && active.permissions.canManageSettings &&
+          <button type="button" className="mini-btn" onClick={()=>editSpace(active.id)}>空间设置</button>}
         <button type="button" className="mini-btn pj-primary" disabled={!!inviteDisabledReason}
           title={inviteDisabledReason || '邀请成员加入这个空间'}
           onClick={() => setInviteOpen(true)}>
@@ -257,7 +270,7 @@ export function TeamPage({ select }: TeamPageProps) {
             <Avatar name={m.name} role={m.role} me={m.isMe} size={40} />
             <div className="cl-member-id">
               <b>{m.name}{m.isMe && <span className="cl-me">你</span>}</b>
-              <span>{m.phone} · 加入于 {formatDay(m.joinedAt)}</span>
+              <span>{m.phone && m.phone + ' · '}加入于 {formatDay(m.joinedAt)}</span>
             </div>
             <RoleBadge role={m.role} />
             <div className="cl-member-actions">
@@ -303,6 +316,13 @@ export function TeamPage({ select }: TeamPageProps) {
       onClose={() => setRoleTarget(null)} onConfirm={doChangeRole} />
     <RemoveMemberDialog open={!!removeTarget} member={removeTarget}
       onClose={() => setRemoveTarget(null)} onConfirm={doRemove} />
+    {active?.kind==='team' && active.permissions.canManageSettings && editingSpace===active.id &&
+      <CreateWorkspaceDialog open initial={active} onClose={()=>editSpace(null)} onCreate={async(name,color)=>{
+        const updated=await collabApi.updateWorkspace(active.id,{name,brandColor:color})
+        collab.reload()
+        toast('团队空间已更新',{tone:'success'})
+        return updated
+      }} />}
     <CreateWorkspaceDialog open={createOpen} onClose={() => setCreateOpen(false)} onCreate={async (name, color) => {
       const ws = await collab.createWorkspace(name, color)
       toast(`团队空间「${ws.name}」已创建`, { tone: 'success' })

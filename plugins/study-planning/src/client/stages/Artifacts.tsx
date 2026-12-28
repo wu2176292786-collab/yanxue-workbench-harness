@@ -118,7 +118,9 @@ export function ArtifactsStage({ ctx }: { ctx: StudioCtx }) {
     <SectionHead title="研学手册" sub="学生版和教师版分别编辑。保存草稿不生图；请助手制作时先填入对话，发送后才会处理。" />
     {!snap.persisted ? <Empty title="请先保存策划数据">完成项目需求后再来编辑。</Empty> : <>
       <BookEntry key={'editor:'+snap.projectId} snap={snap}/>
-      <StudentA5 key={snap.projectId} ctx={ctx}/>
+      {(snap.studentA5Available === true ||
+        (snap.studentA5Available === undefined && !!snap.studentA5Summary)) &&
+        <StudentA5 key={snap.projectId} ctx={ctx}/>}
       {(['student', 'teacher'] as const).map(audience => <HandbookCard key={snap.projectId + audience} ctx={ctx} audience={audience} />)}
     </>}
   </section>
