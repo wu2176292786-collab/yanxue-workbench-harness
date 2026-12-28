@@ -62,11 +62,19 @@ export function TaskCard({id,card,active,attach,read,fill,draft,relay,peers}:Pro
     }
   }
   useEffect(()=>{
+    const announce=()=>window.dispatchEvent(new CustomEvent('study:task-role',{detail:{id,name:active()?card.name:''}}))
+    announce()
+    window.addEventListener('study:read-task-role',announce)
     void check(attach)
     const refresh=()=>{set(undefined);void check(false)}
     window.addEventListener('study:workspace-changed',refresh)
-    return ()=>{++revision.current;window.removeEventListener('study:workspace-changed',refresh)}
-  },[id,card.id,attach])
+    return ()=>{
+      ++revision.current
+      window.removeEventListener('study:read-task-role',announce)
+      window.removeEventListener('study:workspace-changed',refresh)
+      window.dispatchEvent(new CustomEvent('study:task-role',{detail:{id,name:''}}))
+    }
+  },[id,card.id,card.name,attach])
   const text=draft??read()?.state.getSnapshot().draft??''
   const facts=project?.facts
   return <section aria-label="专家任务卡" className="sx-task40">

@@ -33,9 +33,8 @@ type Tab = 'exec' | 'gallery' | 'tools' | 'log' | 'prompts'
 
 export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readAttachment, pendingInteractions, connectionState }: WorkspaceProps) {
   const ink=typeof window!=='undefined' && !!window.location && new URLSearchParams(window.location.search).get('ink')!=='0'
-  const trace=useRef<HTMLDetailsElement>(null)
+  const [selectedExpert,setExpert]=useState('')
   const [inspect,showTrace]=useState(false)
-  useEffect(()=>{showTrace(false);setTab('exec');setUserFocus(null);setDrawer(null)},[sessionId])
   const requests = useSyncExternalStore(pendingInteractions.subscribe, pendingInteractions.getSnapshot)
   const approval = liveApproval(requests, sessionId)
   const execRaw = useProjection(PROJECTION_KEY) as ExecutionState | null | undefined
@@ -48,8 +47,22 @@ export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readA
       const data=(e as CustomEvent).detail
       if(data?.sessionId===sessionId&&data?.view==='progress')setTab('exec')
     }
+    setExpert('')
+    showTrace(false)
+    setTab('exec')
+    setUserFocus(null)
+    setDrawer(null)
+    const role=(event:Event)=>{
+      const {id,name}=(event as CustomEvent).detail??{}
+      if(id===sessionId&&typeof name==='string')setExpert(name)
+    }
+    window.addEventListener('study:task-role',role)
+    window.dispatchEvent(new Event('study:read-task-role'))
     window.addEventListener('study:task-pane',show)
-    return ()=>window.removeEventListener('study:task-pane',show)
+    return ()=>{
+      window.removeEventListener('study:task-pane',show)
+      window.removeEventListener('study:task-role',role)
+    }
   },[sessionId])
   const [compact, setCompact] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
@@ -182,7 +195,7 @@ export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readA
   const latest=progressOf(exec)
   const title = ink?'执行进度':`批量生成全套研学物料（${planned.length || new Set(artifacts.map(a => a.materialId ?? a.id)).size} 项）`
   const stepIndex = derived.stages.findIndex(s => s === derived.current)
-  const subtitle = ink?(approval?'等待你批准':latest.state+(activeCall?' · '+toolMeta(activeCall.name).verb:'')):!exec ? '打开一个研学对话后显示执行过程'
+  const subtitle = ink?(selectedExpert?'当前选择 · '+selectedExpert+'　':'')+(approval?'等待你批准':latest.state+(activeCall?' · '+toolMeta(activeCall.name).verb:'')):!exec ? '打开一个研学对话后显示执行过程'
     : derived.running ? (activeCall?.status === 'awaiting_approval' ? `等待你在对话里批准：${activeCall.approval?.reason ?? ''}` : `研学设计 Agent 正在执行第 ${stepIndex + 1} 步：${derived.current?.label ?? ''}${activeCall ? ` · ${toolMeta(activeCall.name).verb}` : ''}`)
     : derived.interrupted ? '上一轮执行被中断，可以点「恢复」让 Agent 继续'
     : derived.current ? `${derived.current.label}：${derived.current.note || '等待处理'}`
@@ -236,7 +249,7 @@ export function ExecutionWorkspace({ sessionId, useProjection, cancelTurn, readA
         showTrace(true)
         requestAnimationFrame(()=>rootRef.current?.querySelector('.xc-inspector')?.scrollIntoView({block:'nearest'}))
       }}/>}
-      <details className="xc-trace40" ref={trace} open={!ink||inspect} onToggle={e=>showTrace(e.currentTarget.open)}>
+      <details className="xc-trace40" open={!ink||inspect} onToggle={e=>showTrace(e.currentTarget.open)}>
         {ink&&<summary>详细流程与工具记录</summary>}
         {ink&&planned.length>0&&<WorkflowStepper stages={derived.stages}/>}
       <AgentExecutionGraph nodes={graph.nodes} edges={graph.edges} urls={urls} selected={focusNodeId} focusId={focusStageId} expandedStageId={expandedStage} orientation={layout.orientation} onSelect={onSelectNode} live={derived.running} summary={graphSummary} />
