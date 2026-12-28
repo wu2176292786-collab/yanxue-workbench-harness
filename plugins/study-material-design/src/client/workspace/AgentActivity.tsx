@@ -21,7 +21,7 @@ export function AgentActivity({ useSessionList, onOpenSession }: Props) {
     .filter(row => row && !row.parentSessionId && !row.blank)
     .sort((a, b) => Number(b.running) - Number(a.running) || b.updatedAt - a.updatedAt)
   const running = rows.filter(row => row.running).length
-  const visible = expanded ? rows.slice(0, 12) : rows.slice(0, 3)
+  const visible = expanded ? rows : rows.slice(0, 3)
 
   return <section className="ws-card ws-panel" aria-labelledby="ws-agent-title">
     <header className="ws-panel-head">
@@ -53,7 +53,7 @@ export function AgentActivity({ useSessionList, onOpenSession }: Props) {
       </li>)}
     </ul>}
 
-    {rows.length > 4 && <button type="button" className="ws-more-btn" onClick={() => setExpanded(value => !value)}>
+    {rows.length > 3 && <button type="button" className="ws-more-btn" onClick={() => setExpanded(value => !value)}>
       {expanded ? '收起' : `展开全部 ${rows.length} 个会话`}
     </button>}
 

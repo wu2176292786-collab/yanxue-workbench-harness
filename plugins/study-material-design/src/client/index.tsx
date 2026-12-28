@@ -1,3 +1,4 @@
+import { watchDeck } from './deckSkin.ts'
 import { inkEnabled, INK_CSS } from './ink.ts'
 /** 研学实践宝 Client 插件：研学外壳（左栏、顶栏页签、右侧项目数据面板）、品牌主题与数据页面。 */
 import type { Context } from '@deepseek-ai/cordis'
@@ -47,6 +48,8 @@ export function apply(ctx: Context): void {
     document.head.appendChild(style)
     return () => style.remove()
   }, 'study: shell stylesheet')
+
+  if (inkEnabled) ctx.effect(watchDeck, 'study: deck editor theme')
 
   // 浏览器标题由宿主按会话维护，这里只把其中的框架名换成产品名。
   ctx.effect(() => {
