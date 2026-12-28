@@ -231,3 +231,22 @@ test('调度客户端串起授权、五组七岗与版本回查，切换项目�
   await assert.rejects(api.run(project,current,[0],'古桥',[]),/切换/)
   assert.equal(requests,5)
 })
+
+test('共创校订按权限范围和版本保存，不修改原答复或其他项目',async t=>{
+  const {store}=setup(t)
+  const round={...dispatch([1,2]),thread:'abcd1234-1200-4102-8123-123456789abc'}
+  const {history,version}=await store.dispatch(s.key,'one',round,[job(1),job(2)],fake)
+  const input={stamp:'one',entry:history[0].id,text:'只保留两站',version}
+  assert.throws(()=>store.revise('other','one',input))
+  assert.throws(()=>store.revise(s.key,'two',input))
+  assert.throws(()=>store.revise(s.key,'one',{...input,text:' '}))
+  const updated=store.revise(s.key,'one',input)
+  assert.equal(updated.version,version+1)
+  assert.equal(updated.history[0].thread,round.thread)
+  assert.equal(updated.history[0].result?.reply,'第一站')
+  assert.equal(updated.history[0].correction,input.text)
+  assert.equal(updated.history[1].correction,undefined)
+  assert.throws(()=>store.revise(s.key,'one',input))
+  assert.equal(store.read(s.key,'one').history[0].correction,input.text)
+  assert.deepEqual(recommend('改成半天，60 名学生，5 名老师'),[1,2])
+})

@@ -1,6 +1,10 @@
+declare const __STUDY_DISPATCH_PROJECT__:string
+function enableDispatch(project:string){
+  return !__STUDY_DISPATCH_PROJECT__||teamHash(project)===__STUDY_DISPATCH_PROJECT__
+}
 declare const __TEAM_INK__:Record<string,string>
 import {TeamStore} from './team-store.ts'
-import {admit,access as teamAccess, stamp as teamStamp,task as teamTask,type Access} from './team-tools.ts'
+import {hash as teamHash,admit,access as teamAccess, stamp as teamStamp,task as teamTask,type Access} from './team-tools.ts'
 import {deskImage,readArt} from './desk-image.ts'
 import {DeskJournal,Guard,snapshot,type Snapshot} from './desk-journal.ts'
 import {permissionPool} from './desk-consult.ts'
@@ -716,9 +720,16 @@ export function apply(ctx: Context, config: Config): void {
             json(res,403,{message:'关联失效，请从项目列表重新进入'});return
           }
           try{
-            const input=JSON.parse((await readRaw(req,6144)).toString('utf8'))
+            const input=JSON.parse((await readRaw(req,12288)).toString('utf8'))
             const batch=input.action==='dispatch'
+            if((batch||input.action==='revise')&&!enableDispatch(pid))throw new Guard('当前项目未启用协作调度')
             const items=batch?input.items:[input]
+            if(input.action==='revise'){
+              const plan=await api.teamPlan(pid)
+              if(boundProject(readState(),s.session)!==pid||plan.projectId!==pid)throw new Guard('项目已切换，请重新进入')
+              json(res,200,new TeamStore(logbook().db).revise(s.key,teamStamp(s,plan),input))
+              return
+            }
             if(!Array.isArray(items)||items.length<1||items.length>2)throw new Guard('请核对岗位数量')
             const packs=items.map(item=>input.action==='remember'?undefined:admit(join(here,'../../study-experts/packs'),item.role,s.session,
               rpcId=>ctx.bail('study-experts/validate',{sessionId:s.session,rpcId})))
@@ -862,7 +873,7 @@ export function apply(ctx: Context, config: Config): void {
               if(plan.projectId!==a.project||boundProject(readState(),session)!==a.project)throw new Guard('项目已切换')
               const room=new TeamStore(logbook().db).read(a.key,teamStamp(a,plan))
               const done=Array.isArray(plan.stages)?plan.stages.filter((stage:any)=>stage.status==='done').map((stage:any)=>stage.key):[]
-              json(res,200,{room,ticket:teamTickets.issue(a.project,a),dispatch:1,done})
+              json(res,200,{room,ticket:teamTickets.issue(a.project,a),...(enableDispatch(a.project)?{dispatch:1,revisionEdits:true,done}:{})})
             }catch(e){json(res,409,{message:e instanceof Guard?e.message:'读取协同资料失败，请稍后同步'})}
             return
           }

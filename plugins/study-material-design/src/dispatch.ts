@@ -2,12 +2,12 @@ import {team,type Entry,describe} from './team.ts'
 
 const intents=[
   /策划|方案|路线|行程|需求|主题设计/,
-  /课程|教学|教案|探究|课堂|学习目标/,
-  /调度|计调|车辆|租车|大巴|排车|场地|分组|交通|用餐|转场|住宿|轮转/,
+  /课程|教学|教案|探究|课堂|学习目标|半天|半日|全天|时长/,
+  /调度|计调|车辆|租车|大巴|排车|场地|分组|交通|用餐|转场|住宿|轮转|人数|\d+\s*(?:名学生|名老师|人(?!均))/,
   /费用|成本|报价|价格|预算|核价|单价|人均|每人.{0,6}元/,
   /手册|任务单|学习单|观察记录|学生册|教师册/,
   /物料|海报|展架|横幅|胸牌|易拉宝|条幅|旗帜|徽章|邀请函/,
-  /风险|安全|应急|预案|质检|隐患/
+  /风险|安全|应急|预案|质检|隐患|雨天|下雨|晴雨|恶劣天气/
 ]
 const stages=['requirements','curriculum','resources','','handbook','','']
 export const waves=[[0],[1,2],[3],[4,5],[6]]
@@ -17,7 +17,7 @@ export function recommend(text:string,done:string[]=[]){
   const wanted=clauses.map(s=>s.split(negative)[0]).join('，')
   const omit=clauses.map(s=>s.match(/(?:不用|不要|不需要|无需|暂不|跳过|不做|不含|不必)(.*)/)?.[1]??'').join('，')
   const all=/全套|整套|七位|全流程|完整.{0,10}(?:活动|研学|方案)|从头到尾/.test(wanted)
-    ||(/策划|组织|安排|设计/.test(wanted)&&/研学|冬令营|夏令营/.test(wanted)&&!/只|仅|报价/.test(wanted)&&![1,2,4,5,6].some(i=>intents[i].test(wanted)))
+    ||(/策划|组织|安排|设计/.test(wanted)&&/研学|冬令营|夏令营/.test(wanted)&&!/只|仅|报价/.test(wanted)&&![1,2,4,5,6].some(i=>intents[i].test(wanted.replace(/\d+\s*(?:名学生|名老师|人(?!均))/g,''))))
   const resume=/继续|剩下|剩余|下一步|接着/.test(wanted)
   return team.map((_,i)=>i).filter(i=>{
     if(intents[i].test(omit))return false

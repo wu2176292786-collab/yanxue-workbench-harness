@@ -30,6 +30,16 @@ export class TeamStore{
     }
     return {...room,stamp,stale:!!run&&stamp!==room.stamp}
   }
+  revise(key:string,stamp:string,input:{version:number,stamp:string,entry:string,text:string}){
+    const state=this.get(key)
+    const row=state.history.find(e=>e.id===input.entry)
+    if(input.version!==state.version||input.stamp!==stamp||state.history.some(e=>e.state==='running')||
+       !row?.thread||row.stamp!==stamp||row.state!=='done'||!row.result)throw stale()
+    if(!permitted(input.text,2400)||!input.text.trim())throw new Guard('请检查草稿长度或移除个人信息')
+    row.correction=input.text.trim()
+    this.commit(key,state)
+    return this.read(key,stamp)
+  }
   // Reserve both jobs with a single compare-and-swap. Other callers still see the project lock.
   async dispatch(key:string,stamp:string,input:any,jobs:ReturnType<typeof task>[],invoke=answer){
     const state=this.get(key)
@@ -37,7 +47,8 @@ export class TeamStore{
     if(input.version!==state.version||input.stamp!==stamp)throw stale()
     if(last?.state==='running'&&Date.now()-last.at<=215000)throw new Guard('本项目仍在执行，请稍后同步')
     if(last&&last.state!=='done'&&input.checked!==last.id)throw new Guard('请先在协同记录核对未完成的任务')
-    if(input.action!=='dispatch'||input.consent!=='bill-text'||input.count!==jobs.length||
+    if((input.thread!==undefined&&(typeof input.thread!=='string'||!/^[a-f0-9-]{36}$/.test(input.thread)))||
+       input.action!=='dispatch'||input.consent!=='bill-text'||input.count!==jobs.length||
        !(jobs.length===1||waves.some(w=>w.length===2&&jobs.length===2&&w.every((k,i)=>jobs[i].index===k)))||
        jobs.some((j,i)=>!team[j.index]||input.items?.[i]?.role!==team[j.index].role||
          !permitted(input.items[i].question,420)||!input.items[i].question.trim()))
@@ -47,7 +58,7 @@ export class TeamStore{
     }
     const run=randomUUID()
     const entries:RecordState['history']=jobs.map((j,i)=>({
-      id:randomUUID(),role:team[j.index].role,run,stamp,question:input.items[i].question,
+      id:randomUUID(),role:team[j.index].role,run,stamp,thread:input.thread,question:input.items[i].question,
       state:'running',chain:false,at:Date.now()
     }))
     state.history=[...state.history.slice(jobs.length-80),...entries]
