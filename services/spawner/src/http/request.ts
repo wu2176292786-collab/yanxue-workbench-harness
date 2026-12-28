@@ -128,7 +128,7 @@ export const HTML_CSP =
  * nonce 每次请求随机生成，响应头与页面 script 标签必须一致。
  */
 export function authCsp(nonce: string): string {
-  return `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`;
+  return `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`;
 }
 
 /**
@@ -137,7 +137,7 @@ export function authCsp(nonce: string): string {
  * 无外部源、无 eval；其余页面仍然是无脚本 CSP。
  */
 export const ACCOUNT_CSP =
-  "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+  "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 /**
  * 管理台专用 CSP：复制邀请语句、二次确认、定价预览需要一小段内联脚本，

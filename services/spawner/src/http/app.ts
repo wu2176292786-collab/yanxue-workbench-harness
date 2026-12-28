@@ -1,3 +1,4 @@
+import { inkFiles } from "./jianghu.ts";
 /**
  * Spawner HTTP 入口（TASK-3.1/3.2）。
  *
@@ -367,6 +368,19 @@ export function createApp(deps: AppDeps): SpawnerApp {
   });
 
   // ---- 页面 ----
+  for (const file of inkFiles) {
+    route("GET", file.path, async (_req, res) => {
+      res.writeHead(200, {
+        "content-type": file.type,
+        "content-length": file.data.length,
+        "cache-control": "public, max-age=86400",
+        "x-content-type-options": "nosniff",
+        "cross-origin-resource-policy": "same-origin",
+      });
+      res.end(file.data);
+    });
+  }
+
   route("GET", "/login", async (req, res) => {
     const url = new URL(req.url ?? "/login", "http://local");
     const user = await auth.currentUser(sessionToken(req));

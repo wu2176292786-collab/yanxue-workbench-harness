@@ -2,12 +2,13 @@
  * 登录 / 注册 / 账户页（TASK-3.2）。
  *
  * 约束：
- * - 纯服务端渲染，无 JavaScript；表单 POST 到本域，CSP 禁止脚本；
+ * - 服务端渲染，表单原生 POST 到本域，无脚本时仍可完成登录和注册；
  * - 所有用户输入输出前转义；
  * - 登录与注册页都展示隐私提示：不上传真实学生信息（对齐 runbook 口径）；
  * - 文案面向研学机构运营人员，不出现「token」「哈希」「数据库」等术语。
  */
 
+import { inkMotion, inkRoot, inkStyle } from "./jianghu.ts";
 import type { SessionUser } from "../auth/sessions.ts";
 import type { CreditWalletSummary, LedgerEntryView } from "../credits/service.ts";
 import { instanceStatusLabel, ledgerKindLabel, ledgerSourceLabel } from "./labels.ts";
@@ -364,21 +365,24 @@ header{position:relative;z-index:200}
 `;
 
 /**
- * 密码可见性切换的样式：把「眼睛」按钮叠在输入框右侧，沿用玻璃风配色。
+ * 密码可见性切换的样式：在输入框右侧保留独立的触控区域。
  * 只在注入 nonce 脚本的登录 / 注册页生效，不影响其余无脚本页面。
  */
 const AUTH_TOGGLE_CSS = `
-  .pw-wrap { position:relative; }
-  .pw-wrap input { padding-right:46px; }
+  .pw-wrap { display:flex; align-items:center; background:#fffef9cf; border:1px solid #cecbb9; border-radius:6px; }
+  .paper .pw-wrap input { min-width:0; flex:1; border:0; background:none; padding-right:0; }
+  .pw-wrap:focus-within { outline:2px solid #225443; }
+  .paper .pw-wrap input:focus { outline:0; }
+
   .pw-eye {
-    position:absolute; right:6px; top:50%; transform:translateY(-50%);
-    width:34px; height:34px; padding:0; border:0; border-radius:9px;
+    touch-action:manipulation; flex:none;
+    width:46px; height:42px; padding:0; border:0; border-radius:9px;
     display:inline-flex; align-items:center; justify-content:center;
     background:transparent; box-shadow:none; color:#6e6e73; cursor:pointer;
   }
   .pw-eye:hover { color:#4a6fa5; background:rgba(143,180,232,.14); }
   .pw-eye:focus-visible { outline:2px solid rgba(143,180,232,.72); outline-offset:1px; }
-  .pw-eye svg { width:20px; height:20px; display:block; }
+  .pw-eye svg { pointer-events:none; width:20px; height:20px; display:block; }
   .pw-eye .eye-off { display:none; }
   .pw-eye.is-on .eye-on { display:none; }
   .pw-eye.is-on .eye-off { display:block; }
@@ -389,6 +393,14 @@ const AUTH_TOGGLE_CSS = `
  * 的切换，不改表单值、不发请求；默认保持隐藏态。
  */
 const AUTH_TOGGLE_JS = `(function () {
+  // A one-use animation hint, never credentials. A failed POST returns here and clears it.
+  try {
+    sessionStorage.removeItem("yx.flight");
+    var login = document.querySelector('form[action="/login"]');
+    if (login) login.addEventListener("submit", function () {
+      try { sessionStorage.setItem("yx.flight", String(Date.now())); } catch {}
+    });
+  } catch {}
   var eyes = document.querySelectorAll("button.pw-eye");
   for (var i = 0; i < eyes.length; i += 1) {
     eyes[i].addEventListener("click", function () {
@@ -414,6 +426,7 @@ function passwordEyeButton(targetId: string): string {
 }
 
 function layout(title: string, body: string, wide = false, nonce: string | null = null, headerRight = ""): string {
+  const ink = wide || title === "登录" || title === "注册";
   const toggle = nonce
     ? `<style>${AUTH_TOGGLE_CSS}</style>
 <script nonce="${escapeHtml(nonce)}">${AUTH_TOGGLE_JS}</script>`
@@ -424,12 +437,13 @@ function layout(title: string, body: string, wide = false, nonce: string | null 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#eef3fa">
+<meta name="theme-color" content="#f7f4e9">
 <title>${escapeHtml(title)} · 研学实践宝</title>
-<style>${AUTH_CSS}</style>
+<style>${ink ? inkStyle : AUTH_CSS}</style>
+${title === "登录" ? `<link rel="prefetch" href="${inkRoot}clean.webp" as="image">` : ""}
 </head>
-<body>
-<header class="${wide ? "wide" : "narrow"}"><span class="brand">研学实践宝</span><span class="sub">邀请制内测</span>${headerRight}</header>
+<body${ink ? (wide ? ' id="lobby"' : ' id="gate"') : ""}>
+${ink ? `<header><div class="brand"><span class="seal"><svg viewBox="0 0 32 32"><path d="M2 23l7-11 3 4 5-11 7 13 2-4 5 9M4 26l6-5 3 1 4-8 5 10 6 2M9 28l7-3 3 1"/><circle cx="7" cy="7" r="2" fill="currentColor" stroke="none"/></svg></span><b>研学实践宝</b><span class="beta">邀请制内测</span></div>${headerRight || `<details class="guide"><summary>使用帮助</summary><div class="menu-pop">请使用管理员发放的账号登录。没有账号时，请向管理员索取邀请码注册。忘记密码请联系管理员重置。</div></details>`}</header>` : `<header class="${wide ? "wide" : "narrow"}"><span class="brand">研学实践宝</span><span class="sub">邀请制内测</span>${headerRight}</header>`}
 ${body}
 ${toggle}
 </body>
@@ -447,24 +461,26 @@ export function renderLoginPage(
   const error = friendlyError(options.errorCode);
   return layout(
     "登录",
-    `<main>
-      <div class="card">
-        <h1>登录</h1>
+    `<main class="loginbody">
+        <div class="paint"></div>
+<div class="greet"><div class="hero-title">入江湖<span class="chop">研学</span></div><div class="poem">山河为卷，天地为师</div></div>
+
+      <div class="paper">
+        <h1 class="heading">账号登录</h1>
         <p class="lead">使用管理员发给你的账号登录。</p>
         ${error ? `<div class="error" role="alert">${escapeHtml(error)}</div>` : ""}
         <form method="post" action="/login" autocomplete="on">
           <label for="username">用户名</label>
           <input id="username" name="username" type="text" required maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false">
-          <label for="password">密码</label>
+          <div class="labelrow"><label for="password">密码</label><details class="guide"><summary>忘记密码？</summary><div class="menu-pop">请联系管理员重置（内测期不开放自助找回）。</div></details></div>
           <div class="pw-wrap">
             <input id="password" name="password" type="password" required maxlength="128" autocomplete="current-password">
             ${passwordEyeButton("password")}
           </div>
-          <button class="btn" type="submit">登录</button>
+          <button class="primary" id="enter" type="submit" aria-label="登录，入江湖">入江湖 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h20m-7-6 7 6-7 6"/></svg></button>
         </form>
-        <p class="foot" style="text-align:left;margin-top:10px">忘记密码？请联系管理员重置（内测期不开放自助找回）。</p>
+        <p class="foot">还没有账号？ <a href="/register">邀请码注册 ›</a></p>
         ${privacyBlock()}
-        <p class="foot">还没有账号？请向管理员索取邀请码，然后 <a href="/register">注册</a>。</p>
       </div>
     </main>`,
     false,
@@ -478,9 +494,12 @@ export function renderRegisterPage(
   const error = friendlyError(options.errorCode);
   return layout(
     "注册",
-    `<main>
-      <div class="card">
-        <h1>注册</h1>
+    `<main class="loginbody register">
+        <div class="paint"></div>
+<div class="greet"><div class="hero-title">入江湖<span class="chop">研学</span></div><div class="poem">山河为卷，天地为师</div></div>
+
+      <div class="paper">
+        <h1 class="heading">邀请码注册</h1>
         <p class="lead">注册需要管理员发放的邀请码。每个邀请码通常只能使用一次。</p>
         ${error ? `<div class="error" role="alert">${escapeHtml(error)}</div>` : ""}
         <form method="post" action="/register" autocomplete="on">
@@ -501,7 +520,7 @@ export function renderRegisterPage(
             ${passwordEyeButton("passwordConfirm")}
           </div>
           <p class="foot" style="text-align:left;margin-top:8px">密码至少 6 位，别用 123456 这类一眼能猜到的，也别包含自己的用户名。内测期没有自助找回，请确认后再提交。</p>
-          <button class="btn" type="submit">创建账号</button>
+          <button class="primary" id="enter" type="submit">创建账号</button>
         </form>
         ${privacyBlock()}
         <p class="foot">已有账号？<a href="/login">去登录</a></p>
@@ -546,19 +565,19 @@ function instancePanel(instance: HomeInstanceView): string {
   const startLabel = status === "none" ? "创建工作台" : status === "failed" ? "重试启动" : "启动工作台";
 
   const enterButton = running && instance.url
-    ? `<a href="${escapeHtml(instance.url)}" id="enter-workbench" style="text-decoration:none"><button class="hero-enter" type="button">进入工作台 →</button></a>`
+    ? `<a href="${escapeHtml(instance.url)}" id="enter-workbench" style="text-decoration:none"><button class="hero-enter primary" type="button">进入工作台 →</button></a>`
     : "";
   // 表单本身就是无脚本兜底：没有 JavaScript 时直接 POST /instance/ensure；
   // 有脚本时拦截提交显示等待态，不会把按钮永久禁用。
   const startButton = canStart
     ? `<form class="inline-form" method="post" action="/instance/ensure" id="start-form">
-         <button class="hero-start" type="submit" id="start-instance">${startLabel}</button>
+         <button class="hero-start primary" type="submit" id="start-instance">${startLabel}</button>
        </form>`
     : "";
   const waiting = `<p class="lead" id="instance-waiting" style="display:${inProgress ? "block" : "none"};margin-top:14px">
       <span id="instance-progress-dot">⏳</span> 正在搭建你的工作台，通常需要 5–30 秒；可以先去泡杯茶，页面会自动刷新。</p>`;
   const hint = running
-    ? `<p class="lead" style="margin-top:14px">工作台正在运行。点「进入工作台」开始做物料。</p>`
+    ? `<p class="lead" style="margin-top:14px">与七位研学专家一起，从策划到交付。</p>`
     : status === "none"
       ? `<p class="lead" style="margin-top:14px">你的专属工作台还没创建。点「创建工作台」，约 10 秒。</p>`
       : status === "failed"
@@ -568,7 +587,7 @@ function instancePanel(instance: HomeInstanceView): string {
           : "";
 
   const statusPill = `<span class="status-pill${running ? "" : " off"}" id="instance-status" data-status="${escapeHtml(status)}" title="${escapeHtml(status)}">${running ? "●" : "○"} ${escapeHtml(statusLabel)}</span>`;
-  return `<div class="card hero-card" style="margin-bottom:18px">
+  return `<div class="panel feature">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
       <h1>我的 AI 工作台</h1>
       ${statusPill}
@@ -670,7 +689,7 @@ function creditLedgerRows(entries: LedgerEntryView[]): string {
           : entry.amountCredits;
       const cls = delta >= 0 ? "credit-pos" : "credit-neg";
       const sign = delta > 0 ? "+" : "";
-      return `<tr>
+      return `<tr data-source="${escapeHtml(entry.source)}">
         <td><span>${escapeHtml(label)}</span><span style="display:block;color:var(--muted);font-size:11.5px">${escapeHtml(fmtCreditTime(entry.createdAt))}</span></td>
         <td>${escapeHtml(detailParts.join(" · "))}</td>
         <td class="num ${cls}">${sign}${fmtCredit(delta)}</td>
@@ -685,23 +704,30 @@ function creditPanel(
   entries: LedgerEntryView[],
   flash: string | null,
 ): string {
-  return `<div class="card" style="margin-bottom:18px">
-    <h1 style="font-size:19px;letter-spacing:-.3px">我的积分</h1>
-    <p class="lead" style="margin:4px 0 0">积分用于文本对话与生图。</p>
-    ${flash ? `<div class="error" style="margin-top:12px" role="alert">${escapeHtml(flash)}</div>` : ""}
-    <div class="credit-split">
-      <div class="cell"><span>今日免费额度剩余</span><b>${fmtCredit(summary.freeRemaining)}</b><small>每天 00:00 补满 ${fmtCredit(summary.dailyFreeCredits)}，当天有效；北京时间 ${escapeHtml(fmtCreditTime(new Date(summary.resetAt)))} 重置</small></div>
-      <div class="cell"><span>付费余额</span><b>${fmtCredit(summary.balanceCredits)}</b><small>免费额度用完后才扣这里，永久有效${summary.arrearsCredits > 0 ? `；<b style="font-size:12px;color:#a3301a">欠费 ${fmtCredit(summary.arrearsCredits)}，请兑换补充</b>` : ""}</small></div>
-    </div>
-    <p class="lead" style="margin:8px 0 0">今日已用 ${fmtCredit(summary.todayConsumedCredits)} 积分。</p>
-    <p class="lead" style="margin:10px 0 0;font-size:13px">有兑换码？进入工作台后点右上角积分旁的「充值」即可兑换，无需回到这里。</p>
+  const remaining = Math.max(0, Math.min(100, 100 * summary.freeRemaining / (summary.dailyFreeCredits || 1)));
+  return `<section class="panel wallet">
+    <div class="row"><h2 class="section">我的积分</h2><details class="guide"><summary>如何兑换</summary>
+      <div class="menu-pop">积分用于文本对话与生图。进入工作台后点右上角积分旁的「充值」即可兑换。</div></details></div>
+    ${flash ? `<div class="error" role="alert">${escapeHtml(flash)}</div>` : ""}
+    <div class="row balance"><span>今日免费额度剩余</span><span class="number">${fmtCredit(summary.freeRemaining)}<small> / ${fmtCredit(summary.dailyFreeCredits)}</small></span></div>
+    <div class="meter" aria-hidden="true"><i style="width:${remaining}%"></i></div>
+    <div class="row mini"><span>今日已用 ${fmtCredit(summary.todayConsumedCredits)} 积分</span><span>北京时间 ${escapeHtml(fmtCreditTime(new Date(summary.resetAt)))} 重置</span></div>
+    <div class="row pay"><span>付费余额</span><strong>${fmtCredit(summary.balanceCredits)}</strong></div>
+    <div class="mini">免费额度用完后扣除，永久有效</div>
+    ${summary.arrearsCredits > 0 ? `<div class="error">欠费 ${fmtCredit(summary.arrearsCredits)}，请兑换补充</div>` : ""}
+  </section>
+  <section class="panel ledger">
+    <div class="row"><h2 class="section">积分明细</h2><div id="filters" class="filters" hidden>
+      <button data-filter="" aria-pressed="true">全部</button><button data-filter="text_token" aria-pressed="false">文本对话</button><button data-filter="image_count" aria-pressed="false">生图</button>
+    </div></div>
     <div class="table-scroll">
       <table class="credit-table">
         <thead><tr><th>记录</th><th>类型</th><th class="num">积分变化</th><th class="num">免费 / 付费</th></tr></thead>
         <tbody>${creditLedgerRows(entries)}</tbody>
       </table>
     </div>
-  </div>`;
+    <p id="empty" class="mini" hidden>最近记录中没有此类明细。</p>
+  </section>`;
 }
 
 export function renderHomePage(
@@ -711,7 +737,7 @@ export function renderHomePage(
 ): string {
   const name = user.displayName || user.username;
   const menu = `<details class="user-menu">
-    <summary><span class="avatar">${escapeHtml(name.slice(0, 1).toUpperCase())}</span>${escapeHtml(name)}</summary>
+    <summary><span class="avatar">${escapeHtml(Array.from(name)[0]?.toUpperCase() ?? "")}</span><span class="alias">${escapeHtml(name)}</span>⌄</summary>
     <div class="menu-pop">
       ${user.role === "admin" ? `<a href="/admin">平台管理后台</a><div class="menu-sep"></div>` : ""}
       <a href="/privacy">隐私说明</a>
@@ -722,10 +748,14 @@ export function renderHomePage(
   </details>`;
   return layout(
     "我的工作台",
-    `<main class="wide">
-      <p style="margin:2px 0 14px;font-size:20px;font-weight:600;letter-spacing:-.3px">你好，${escapeHtml(name)}</p>
+    `<div id="veil" hidden><div class="paint"></div><canvas id="sky" aria-hidden="true"></canvas><button id="skip">跳过 ›</button></div>
+    <main class="area">
+      <div class="row"><h1 class="welcome" tabindex="-1">你好，${escapeHtml(name)}</h1>
+      <button id="replay" hidden>↻ 重看轻功</button></div>
+      <div class="dashboard${credits ? "" : " solo"}">
       ${instancePanel(instance)}
       ${credits ? creditPanel(credits.summary, credits.entries, credits.flash ?? null) : ""}
+      </div>
       <details style="max-width:760px;margin-bottom:14px">
         <summary style="font-size:12.5px;color:var(--muted);cursor:pointer">账号与安全</summary>
         <div class="card" style="margin-top:8px">
@@ -748,7 +778,8 @@ export function renderHomePage(
         <a href="/account/delete">删除我的账号与数据（不可恢复）</a>
       </div>
     </main>
-    ${HOME_SCRIPT}`,
+    ${HOME_SCRIPT}
+    <script>${inkMotion}</script>`,
     true,
     null,
     menu,
