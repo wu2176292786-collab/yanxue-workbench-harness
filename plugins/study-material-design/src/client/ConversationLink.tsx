@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react'
-type Verify = (id:string, live:()=>boolean, attach:boolean, expected?:string)=>Promise<{projectId:string}>
+type Verify = (id:string, live:()=>boolean, attach:boolean, expected?:string,automatic?:boolean)=>Promise<{projectId:string}>
 
 // Viewing an old conversation must never bind it to a different project.
 export function ConversationLink({id,project}:{id:string;project:string}) {
@@ -14,7 +14,7 @@ export function ConversationLink({id,project}:{id:string;project:string}) {
     try{
       const verify=(window as Window & {__studyExpertProject?:Verify}).__studyExpertProject
       if(!verify)throw Error('项目服务未就绪')
-      const target=await verify(id,live,attach,project)
+      const target=await verify(id,live,attach,project,!attach)
       if(live()) {
         show(target.projectId===project?'ready':'error')
         if(attach)window.dispatchEvent(new Event('study:workspace-changed'))

@@ -47,18 +47,20 @@ export function projectWorkspace(
 }
 
 interface Project { projectId: string; name: string }
-interface Target { project: Project | null; sessionId?: string }
+interface Target { project: Project | null; sessionId?: string; draft?:string }
 export type ReadFallback = () => Promise<Target>
 interface Navigation {
   createSession(): Promise<string>
   openSession(id: string, draft?: string, planning?: boolean): void
-  read(): Promise<{ links: Record<string, string[]>; recorded?: Record<string, string[]>; facts?: { name?: string; school?: string; activityDate?: string; headcount?: number }; projectId: string | null }>
-  focus(projectId: string, sessionId?: string): Promise<void>
+  read(): Promise<{ links: Record<string, string[]>; recorded?: Record<string, string[]>; facts?: { status?:string; name?: string; school?: string; activityDate?: string; headcount?: number }; projectId: string | null }>
+  focus(projectId: string, sessionId?: string, auto?:boolean): Promise<void>
+  guardHistory?: boolean
   changed(): void
 }
 
 /** 只有明确取得的会话可以关联项目，不能把下一次挂载的任意会话当作新对话。 */
 export function createProjectNavigation(nav: Navigation) {
+  const ownersOf=(links:Record<string,string[]>,id:string)=>Object.keys(links).filter(key=>links[key]?.includes(id))
   let serial = 0
   let pinned: string | undefined
   const cancel = () => { ++serial; pinned = undefined }
@@ -72,23 +74,33 @@ export function createProjectNavigation(nav: Navigation) {
     pending = write.catch(() => {}) // 当前调用方收到错误，下一次选择仍可继续。
     return write
   }
-  const enter = async (target: Target | ReadFallback, source: 'menu' | 'planning' | 'deleted') => {
+  const enter = async (target: Target | ReadFallback, source: 'menu' | 'planning' | 'deleted' | 'chat') => {
     const request = ++serial
     pinned = undefined
     let focused = false
     try {
-      const { project, sessionId } = typeof target === 'function' ? await target() : target
+      const { project, sessionId, draft:seed } = typeof target === 'function' ? await target() : target
       if (request !== serial) return
-      const id = sessionId ?? await nav.createSession()
+      // 历史文本里提过别的项目不代表会话属于它。冲突时保留原会话。
+      let use = sessionId
+      if (project && use && nav.guardHistory) {
+        const {recorded,links}=await nav.read()
+        if(request!==serial)return
+        if(recorded){
+          const owners=ownersOf(recorded,use)
+          if((owners.length?owners:ownersOf(links,use)).some(key=>key!==project.projectId))use=undefined
+        }
+      }
+      const id = use ?? await nav.createSession()
       if (request !== serial) return
       if (project) await focus(request, project.projectId, id)
       if (request !== serial) return
       focused = true
       // 一条历史会话可能同时提过多个项目，当前明确选择优先于历史回填。
       pinned = id
-      const draft = project && !sessionId
+      const draft = project && !use && source!=='chat'
         ? `继续研学项目「${project.name}」（${project.projectId}）：请先用当前岗位可用的只读工具核对项目事实，再告诉我目前进度和下一步建议。`
-        : undefined
+        : seed
       nav.openSession(id, draft, source === 'planning')
     } finally {
       // 删除已生效时，即使无法打开回退会话，也要让右侧面板丢弃已删除项目。
@@ -107,7 +119,8 @@ export function createProjectNavigation(nav: Navigation) {
     // 参考了别的项目就会被多个项目同时认领，谁赢取决于对象键序——
     // 刷新后工作区项目被翻错（feature-test 问题 3）。平局时偏向当前项目，
     // 没有理由把用户正在看的项目翻走。
-    const owner = findOwnerLink(recorded ?? {}, sessionId, projectId) ?? findOwnerLink(links, sessionId, projectId)
+    const explicit=ownersOf(recorded??{},sessionId)
+    const owner = recorded ? (explicit.length===1 ? explicit[0] : undefined) : findOwnerLink(links,sessionId,projectId)
     if (!owner || owner === projectId) return
     await focus(request, owner)
     if (request === serial) nav.changed()
@@ -123,7 +136,8 @@ export function createProjectNavigation(nav: Navigation) {
       let state = await nav.read()
       check()
       const id = state.projectId
-      if (!id) throw new Error('请先新建或选择研学项目')
+      if (!id) throw new Error('请先选择或新建研学项目')
+      if (state.facts?.status==='archived') throw new Error('当前项目已归档，请选择进行中的项目')
       if (expected && id !== expected) throw new Error('项目已切换，请重新核对')
       const owners = (map: Record<string, string[]>) =>
         Object.keys(map).filter(key => map[key]?.includes(sessionId))
@@ -133,17 +147,32 @@ export function createProjectNavigation(nav: Navigation) {
         throw new Error('对话涉及其他项目，请从当前项目新建对话')
       }
       if (!known.length && attach) {
-        await focus(request, id, sessionId)
+        // A header, expert card and dock may mount together. Re-read inside
+        // the write queue so only the first active caller can acquire this session.
+        const bind = pending.then(async()=>{
+          check()
+          const latest=await nav.read()
+          check()
+          if(latest.projectId!==id||!latest.recorded||latest.facts?.status==='archived')
+            throw Error('项目已切换，请重新核对')
+          const recorded=owners(latest.recorded)
+          if((recorded.length?recorded:owners(latest.links)).some(key=>key!==id))
+            throw Error('对话涉及其他项目，请从当前项目新建对话')
+          if(!recorded.length)await nav.focus(id,sessionId,true)
+        })
+        pending=bind.catch(()=>{})
+        await bind
         check()
         state = await nav.read()
         check()
       }
       const confirmed = owners(state.recorded ?? {})
-      if (state.projectId !== id || confirmed.length !== 1 || confirmed[0] !== id) {
+      if (state.projectId !== id || state.facts?.status==='archived' || confirmed.length !== 1 || confirmed[0] !== id) {
         throw new Error('尚未关联，请核对当前项目')
       }
       return {projectId:id, name:state.facts?.name || id, facts:state.facts}
     },
+    newChat: (resolve: ReadFallback) => enter(resolve,'chat'),
     openProject: (projectId: string, name: string, sessionId?: string) => enter({ project: { projectId, name }, sessionId }, 'menu'),
     openFromPlanning: (resolve: ReadFallback) => enter(resolve, 'planning'),
     onCurrentDeleted: (fallback: ReadFallback) => enter(fallback, 'deleted'),

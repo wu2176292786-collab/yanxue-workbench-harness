@@ -375,3 +375,14 @@ test('课程草稿分别报告空修改、数组、空 upsert、非课程段、d
   assert.match(update({itinerary:{upsert:[{day:"1"}]}}), /day/)
   assert.match(update({proposalSections:[{key:'m01',content:'a'}]}), /m05/)
 })
+
+test('自动关联不抢占历史会话，拒绝已切换的项目和并发旧请求',async t=>{
+  const host=setup(t,a,async key=>detail(key.endsWith(b)?b:a))
+  const link=(projectId:string,sessionId:string)=>host.send('POST','workspace-focus',{projectId,sessionId,auto:true})
+  assert.equal((await link(a,'session-b')).status,409)
+  assert.equal((await link(b,'session-unowned')).status,409)
+  assert.equal(host.bound('session-b'),b)
+  assert.equal(host.state().projectId,a)
+  assert.equal((await link(a,'session-fresh')).status,200)
+  assert.equal(host.bound('session-fresh'),a)
+})

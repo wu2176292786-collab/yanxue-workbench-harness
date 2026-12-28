@@ -19,7 +19,7 @@ export function linkExclusive(links: SessionLinks, projectId: string, sessionId:
     if (rest.length) next[id] = rest
     else delete next[id]
   }
-  next[projectId] = [sessionId, ...(next[projectId] ?? []).filter(id => id !== sessionId)].slice(0, 10)
+  next[projectId] = [sessionId, ...(next[projectId] ?? []).filter(id => id !== sessionId)]
   return next
 }
 

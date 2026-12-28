@@ -3,12 +3,12 @@ import {orderText} from '../dispatch.ts'
 
 export type Snapshot={room:Room,ticket:string,dispatch?:number,revisionEdits?:boolean,done?:string[]}
 export type Binding={projectId:string,name:string,facts?:{school?:string,headcount?:number,activityDate?:string,theme?:string}}
-type Resolve=(id:string,live:()=>boolean,attach:boolean,expected?:string)=>Promise<Binding>
+type Resolve=(id:string,live:()=>boolean,attach:boolean,expected?:string,automatic?:boolean)=>Promise<Binding>
 export function dispatchApi(id:string,live:()=>boolean){
-  const verify=async(expected?:string)=>{
+  const verify=async(expected?:string,initial=false)=>{
     const resolve=(window as Window & {__studyExpertProject?:Resolve}).__studyExpertProject
     if(!resolve||!live())throw Error('当前会话不可用')
-    return resolve(id,live,false,expected)
+    return resolve(id,live,initial,expected,initial)
   }
   async function request(path:string,headers:Record<string,string>,body?:unknown){
     const response=await fetch(path,{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',
@@ -21,8 +21,8 @@ export function dispatchApi(id:string,live:()=>boolean){
   const desk=(p:string)=>'/study/api/projects/'+encodeURIComponent(p)+'/studio/desk'
   const read=(p:string):Promise<Snapshot>=>request(desk(p),{'x-team-session':id})
   return {
-    async load(){
-      const project=await verify()
+    async load(expected?:string){
+      const project=await verify(expected,!expected)
       const snapshot=await read(project.projectId)
       if(!live()||!snapshot.room)throw Error('当前项目不可用')
       await verify(project.projectId)

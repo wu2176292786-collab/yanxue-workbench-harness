@@ -2,12 +2,13 @@ import {useEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react'
 import {createPortal} from 'react-dom'
 import {ArrowLeft,ArrowUp,ArrowRight,ArrowDown,ChevronDown,ChevronRight,Check,CheckCircle2,History,Plus,Pause,Feather,LoaderCircle,Copy,PenLine,Download,ScrollText,CalendarDays,Users,Coins,BookOpen,Palette,ShieldCheck,MessageCircle,PanelsTopLeft,CloudRain,Info} from 'lucide-react'
 import {team,describe,type Entry} from '../team.ts'
-import {recommend,batches,digest} from '../dispatch.ts'
+import {recommend,batches,digest,scenarioReview} from '../dispatch.ts'
 import {dispatchApi,type DispatchApi} from './dispatch-api.ts'
 import {portrait} from './PlanReview.tsx'
 import {dispatchCSS} from './dispatch-style.ts'
 import {fields,rows,missions} from './mission.ts'
 import {riverBird} from './ink.ts'
+import {openDesk} from './desk/entry.ts'
 import {InkBrand} from './InkDialogue.tsx'
 
 type Source={state:{getSnapshot:()=>{draft:string};subscribe?:(notify:()=>void)=>()=>void}}
@@ -87,7 +88,8 @@ function River({id,text,face,adapter,close}:{id:string,text:string,face:(i:numbe
  const working=!!busy.length,parallel=snapshot?.dispatch===1
  const pending=plan??queue
  const liveTitle=working?paused?'本组后暂停':'协作中':error?'需核对':plan?'等你确认':queue?queue.gate?'等你确认':'已暂停':count?'已汇总':'就绪'
- const report=()=>[project?.name+' · 项目协作草稿',describe(Object.assign({},...current.map(e=>e.result?.pass))),...current.map(e=>titles[role(e)]+' · '+team[role(e)].name+'\n'+content(e)),'仅供内部核对，未写入策划或代替审批。'].join('\n\n')
+ const review=scenarioReview(entries,current)
+ const report=()=>[review,project?.name+' · 项目协作草稿',describe(Object.assign({},...current.map(e=>e.result?.pass))),...current.map(e=>titles[role(e)]+' · '+team[role(e)].name+'\n'+content(e)),'仅供内部核对，未写入策划或代替审批。'].join('\n\n')
  const notice=(t:string)=>tell(t)
  useEffect(()=>{if(toast){const h=setTimeout(()=>tell(''),2900);return()=>clearTimeout(h)}},[toast])
  function bottom(){const el=scroll.current;pin.current=true;jump(false);if(el)el.scrollTop=el.scrollHeight}
@@ -103,7 +105,7 @@ function River({id,text,face,adapter,close}:{id:string,text:string,face:(i:numbe
    if(lock.current)return
    lock.current=true
    try{
-    const res=await api.load()
+    const res=await api.load(data?.project.projectId)
     if(!alive.current)return
     if(data&&res.project.projectId!==data.project.projectId){close();return}
     load(res);warn('');ack('')
@@ -153,7 +155,7 @@ function River({id,text,face,adapter,close}:{id:string,text:string,face:(i:numbe
   lock.current=true;stop.current=false;pause(false);pin.current=true
   propose(undefined);keep(next);show('');setPane('chat')
   let base=data.snapshot
-  const done=[...current]
+  const done=entries.filter(e=>e.state==='done')
   const groups=batches(next.ids,base.dispatch===1)
   let remaining=next.ids
   try{
@@ -204,7 +206,33 @@ function River({id,text,face,adapter,close}:{id:string,text:string,face:(i:numbe
  </div>:null
  const resolve=(item:Plan)=>batches(item.ids,parallel).map(names).join(' → ')
  const lastGoal=entries.length?promptOf(entries.at(-1)!):''
- const hero=project?.name||'正在核对项目'
+ const hero=project?.name||(error?'尚未进入项目':'正在核对项目')
+ const needProject=!data&&!!error
+ const chooser=(mode:'create'|'pick')=>{
+   close()
+   requestAnimationFrame(()=>window.dispatchEvent(new CustomEvent('study:choose-project',{detail:mode})))
+ }
+ async function connect(){
+   const resolve=(window as Window & {__studyExpertProject?: (id:string,live:()=>boolean,attach:boolean)=>Promise<Data['project']>}).__studyExpertProject
+   if(!resolve||lock.current)return
+   try{await resolve(id,()=>alive.current,true);if(alive.current)await sync()}
+   catch(ex){warn(message(ex))}
+ }
+ async function transfer(e:Entry,desk=false){
+   if(working||saving||lock.current||!data)return
+   lock.current=true
+   try{
+     const current=await api.load(data.project.projectId)
+     if(!alive.current)return
+     if(current.snapshot.room.version!==room?.version||current.snapshot.room.stamp!==e.stamp||
+        !current.snapshot.room.history.some(x=>x.id===e.id))throw Error('草稿已更新，请先同步')
+     if(desk){close();openDesk(data.project.projectId);return}
+     const event=new CustomEvent('study:expert-board',{cancelable:true,detail:{id,project:data.project.projectId,role:e.role,entry:e.id}})
+     if(window.dispatchEvent(event))throw Error('策划工作台暂未就绪')
+     close()
+   }catch(ex){warn(message(ex));setPane('chat')}
+   finally{lock.current=false}
+ }
  const newRun=()=>switchTo(crypto.randomUUID())
  const replay=(t:string)=>history.find(e=>e.thread===t)!
  const switchBack=()=>{
@@ -258,7 +286,16 @@ function River({id,text,face,adapter,close}:{id:string,text:string,face:(i:numbe
       {working&&flight(busy,'live'+busy.join(),true)}
       {busy.map(i=><div className="working" key={i}><img className="person" src={face(i)} alt=""/><b>{team[i].name}</b><span>{missions[i].action}中</span><i/></div>)}
       {paused&&<p className="notes">已暂停后续交接。当前请求已发出，完成后仍会计费。</p>}
-      {error&&<div role="alert" className="error">{error}<button onClick={()=>void sync()} disabled={edit!==null}>重新同步</button></div>}
+       {needProject&&<div className="empty guide">
+       <div className="brand"><InkBrand/></div>
+       <h3>先确定这次研学的项目</h3>
+       <p role="alert">{error}</p>
+       {error.includes('尚未关联')&&<button className="dark" onClick={()=>void connect()}>关联当前项目<ArrowRight/></button>}
+       <button onClick={()=>chooser('pick')}>选择已有项目<ChevronRight/></button>
+       <button onClick={()=>chooser('create')}>新建研学项目<Plus/></button>
+       <button onClick={()=>void sync()}>重新同步<History/></button>
+      </div>}
+      {error&&!needProject&&<div role="alert"  className="error">{error}<button onClick={()=>void sync()} disabled={edit!==null}>重新同步</button></div>}
       {last?.state==='running'&&!working&&<p className="notes">本项目还有任务在执行。<button onClick={()=>void sync()}>同步进度</button></p>}
       {uncertain&&<label className="notes"><input type="checkbox" checked={checked===last?.id} onChange={e=>ack(e.target.checked?last.id:'')}/> 我已核对上一笔积分流水，重新执行可能另计费</label>}
       {pending&&!working&&!error&&<article><div className="agent"><InkBrand/></div><div>
@@ -274,13 +311,14 @@ function River({id,text,face,adapter,close}:{id:string,text:string,face:(i:numbe
        </div>
       </div></article>}
       {!pending&&!working&&!error&&!!count&&<div className="decision">
+        {review&&<p className="notes">{review}</p>}
         <b>{count} 份协作草稿已汇总</b><p>{describe(Object.assign({},...current.map(e=>e.result?.pass)))||'请逐项核对，未自动写入策划。'}</p>
         <button className="dark" onClick={()=>open(count===1?role(current[0]):7)}>查看成果 <ArrowRight/></button>
         <button onClick={()=>prepare('按本项目天气变化核对安全预案',6)}><CloudRain/>核对雨天预案</button>
       </div>}
       </div>
      </div>
-     <div className="composer">
+     {!needProject&&<div className="composer">
       {scrolled&&<button className="jump" onClick={bottom}><ArrowDown/>回到最新</button>}
       <div className="write">
        <textarea ref={input} aria-label="给专家发消息" value={draft} maxLength={220} onChange={e=>type(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();prepare()}}}
@@ -291,12 +329,12 @@ function River({id,text,face,adapter,close}:{id:string,text:string,face:(i:numbe
         <button className="send" disabled={!draft.trim()||!data||saving||!!error||!!waiting.current} aria-label="发送" onClick={()=>prepare()}><ArrowUp/></button>
        </div>
       </div>
-     </div>
+     </div>}
     </main>
     <aside>
      <div className="bar"><h2>项目成果</h2><div className="spacer"/><button disabled={!count||edit!==null} onClick={()=>download(hero+'-内部草稿',report())}><Download/>导出草稿</button></div>
      <div className="paper" ref={paper}>
-     {focus===null?<><section className="hero"><small>{facts?.school||'研学项目'}</small><h1>{hero}</h1><div>{facts?.activityDate}{facts?.headcount?<> <i/>{facts.headcount} 人</>:null} {data&&<><i/>已关联</>}</div></section>
+     {needProject?<div className="guide-note">选定项目后，这里将展示协作进度与成果。</div>:focus===null?<><section className="hero"><small>{facts?.school||'研学项目'}</small><h1>{hero}</h1><div>{facts?.activityDate}{facts?.headcount?<> <i/>{facts.headcount} 人</>:null} {data&&<><i/>已关联</>}</div></section>
        <div className="meter"><span>协作进度</span><div><i style={{width:count/total*100+'%'}}/></div><strong>{count} / {total}</strong></div>
        <section className="sheets">{team.map((r,i)=>{
         const I=icons[i],e=docs[i],active=busy.includes(i)
@@ -316,7 +354,13 @@ function River({id,text,face,adapter,close}:{id:string,text:string,face:(i:numbe
          <div className="leaf"><h2>{titles[focus]}</h2><small>{team[focus].name} · {selected.correction?'已校订':'内部草稿'} · 策划 V{selected.result?.revision}</small>
           {selected.correction?<p>{selected.correction}</p>:<><p>{selected.result?.reply}</p>{rows(selected).map(([k,v])=><div key={k}><h3>{fields[k]}</h3><p>{v}</p></div>)}</>}
          </div><button className="follow" onClick={()=>choose(focus)}><Feather/>继续问{team[focus].name}</button>
+         {!working&&<div className="choices">
+          <button onClick={()=>void transfer(selected)}>送入策划 · 预览修改<ArrowRight/></button>
+          {focus===5&&<button onClick={()=>void transfer(selected,true)}>打开丹青阁</button>}
+          <small>核对后再写入。{selected.correction?'校订文本请对照原字段手动核对。':''}</small>
+         </div>}
         </>:<div className="leaf"><h2>成果汇总</h2><small>{hero} · 内部草稿</small>
+         {review&&<p className="notes">{review}</p>}
          {current.map((e,k)=><div key={e.id}><h3><button className="part" onClick={()=>open(role(e))}>{titles[role(e)]} · {e.correction?'已校订':summary[k].flag}<ChevronRight/></button></h3><p>{e.correction||summary[k].text}</p></div>)}
         </div>}
       </div>}

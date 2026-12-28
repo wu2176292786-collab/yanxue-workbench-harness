@@ -10,19 +10,20 @@ import {teamStyle} from './team-style.ts'
 type Props={project:string,session:string,name:string,facts?:string}
 export function TeamButton(props:Props){
   const [visible,show]=useState('')
+  const [source,setSource]=useState<string>()
   useEffect(()=>{
     const start=(event:Event)=>{
-      const {id,project,role}=(event as CustomEvent).detail??{}
+      const {id,project,role,entry}=(event as CustomEvent).detail??{}
       if(id!==props.session||project!==props.project||!team.some(t=>t.role===role))return
       event.preventDefault()
-      show(role)
+      setSource(entry);show(role)
     }
     window.addEventListener('study:expert-board',start)
     window.dispatchEvent(new Event('study:expert-board-ready'))
     return ()=>window.removeEventListener('study:expert-board',start)
   },[props.session,props.project])
-  return <><button className="st-btn" style={{background:'#245346',color:'white',flexShrink:0,padding:'0 10px'}} onClick={()=>show(team[0].role)}>专家协同</button>
-    {visible&&createPortal(<TeamRoom {...props} initial={visible} close={()=>show('')}/>,document.body)}</>
+  return <><button className="st-btn" style={{background:'#245346',color:'white',flexShrink:0,padding:'0 10px'}} onClick={()=>{setSource(undefined);show(team[0].role)}}>专家协同</button>
+    {visible&&createPortal(<TeamRoom {...props} initial={visible} source={source} close={()=>show('')}/>,document.body)}</>
 }
 
 async function call(url:string,headers:Record<string,string>,body?:object){
@@ -32,12 +33,12 @@ async function call(url:string,headers:Record<string,string>,body?:object){
   if(!res.ok)throw new Error(data.message||'请同步后重试')
   return data
 }
-function TeamRoom({project,session,name,initial,facts,close}:Props & {initial:string;close:()=>void}){
+function TeamRoom({project,session,name,initial,facts,close,source}:Props & {source?:string;initial:string;close:()=>void}){
   const url='/study/api/projects/'+project+'/studio/desk'
   const dialog=useRef<HTMLDialogElement>(null)
   const running=useRef(false),alive=useRef(true),stop=useRef(false)
   const [room,setRoom]=useState<Room>(),[busy,setBusy]=useState(''),[error,warn]=useState('')
-  const [review,reviewing]=useState<{start:number,source?:string}>()
+  const [review,reviewing]=useState<{start:number,source?:string}|undefined>(source?{source,start:routes.findIndex(r=>team[r.job].role===initial)}:undefined)
   const [writing,lock]=useState(false)
   const [offline,unverified]=useState(false)
   const unsaved=useRef(false)
@@ -60,6 +61,9 @@ function TeamRoom({project,session,name,initial,facts,close}:Props & {initial:st
     read().then(({room:r}:{room:Room})=>{
       if(!alive.current)return
       unverified(false)
+      if(source&&!r.history.some(e=>e.id===source&&e.role===initial&&e.stamp===r.stamp&&e.state==='done')){
+        reviewing(undefined);warn('草稿已更新，请重新进入项目')
+      }
       setRoom(r)
       if(!auto){setNote(r.note);if(r.goal)setGoal(r.goal)}
     }).catch(e=>{unverified(true);warn(e.message)}).finally(()=>setBusy(''))

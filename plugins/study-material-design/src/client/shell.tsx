@@ -379,6 +379,16 @@ function ProjectSwitcher({ currentId, name, useSessionList, onPick, onManage, on
     }
   }, [open])
   const begin = (next: 'create' | ProjectRow) => { setOpen(false); setAction(next) }
+  useEffect(()=>{
+    const onRequest=(event:Event)=>{
+      if(!btnRef.current?.isConnected||!btnRef.current.getClientRects().length)return
+      const mode=(event as CustomEvent).detail
+      if(mode==='create')begin('create')
+      else {place();setOpen(true)}
+    }
+    window.addEventListener('study:choose-project',onRequest)
+    return ()=>window.removeEventListener('study:choose-project',onRequest)
+  },[])
   const cancel = () => { setAction(null); place(); setOpen(true) }
   const enter = async (p: ProjectRow, created = false) => {
     setBusy(true)
@@ -475,6 +485,7 @@ export function StudyTopBar({ select, back, openWorkspace, showConversation, use
   const projectPicker = <ProjectSwitcher currentId={ws?.projectId ?? null} name={name} useSessionList={useSessionList} onPick={openProject} onCurrentDeleted={onCurrentDeleted} onManage={() => select('study-projects')} />
   const link = inkEnabled && sessionId && ws?.projectId
     ? <ConversationLink key={JSON.stringify([sessionId,ws.projectId])} id={sessionId} project={ws.projectId}/>
+    : inkEnabled&&!ws?.projectId ? <button type="button" className="inkLink" onClick={()=>select('study-projects')}>选择或新建项目</button>
     : <span className={`st-chip${status === '已立项' ? ' done' : ''}`}>{status}</span>
   const team = ws?.teamEnabled && ws.projectId && sessionId &&
     <TeamButton key={ws.projectId+sessionId} facts={[ws.facts?.school,ws.facts?.activityDate,ws.facts?.headcount && ws.facts.headcount+' 人'].filter(Boolean).join(' · ')} project={ws.projectId} session={sessionId} name={name}/>

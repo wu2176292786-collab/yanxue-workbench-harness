@@ -126,6 +126,7 @@ h1{overflow-wrap:anywhere;font:clamp(25px,2.1vw,40px)/1.22 var(--kai);letter-spa
 .roster{left:auto;top:92%;right:0;bottom:auto}
 .toast{position:fixed;left:50%;bottom:30px;transform:translateX(-50%);background:#184637;color:#fffbea;max-width:90vw;width:max-content;padding:12px 20px;border-radius:6px;z-index:10;font-size:14px}
 .empty{text-align:center;margin:auto 0;align-self:center;padding:14px 0}
+.guide{max-width:360px;width:100%}.guide p{margin:12px 0;line-height:1.8;color:#795032}.guide-note{margin:24px;color:var(--faded)}
 .empty .brand{margin:0 0 28px}
 .empty h3{font:22px var(--song)}
 .empty p{font-size:14px;color:var(--faded);margin:10px 0 20px}

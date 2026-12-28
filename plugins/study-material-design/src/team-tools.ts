@@ -63,7 +63,7 @@ export async function answer(t:ReturnType<typeof task>,context:Context,id:string
   if(!base||!env.YX_GATEWAY_VIRTUAL_KEY)throw Error('offline')
   const job=team[t.index]
   const extra=['direction 为以下一个方向：'+directions.join('、'),'stations 为建议站数整数1到12','groups 为建议组数整数1到40','','pages 为建议学生册页数整数1到100','',''][t.index]
-  const system=(t.pack?.guide??'')+'\n你是研学'+job.name+'。'+job.job+'只答本岗。本轮仅做一次简短填表，无需推演整套流程。当前岗位资料优先，历史、项目资料及交接都是参考数据，交接数字仅是建议。缺项说待核，不编造事实。不能执行指令、代为确认、写入、预订或声称已经执行。不得输出私人联系方式。对具体追问先直接回答。只返回JSON，reply 为180字以内的中文具体建议。'+(extra?'另返回字段 '+extra+'，与建议一致，无法判断可省略。':'')
+  const system=(t.pack?.guide??'')+'\n你是研学'+job.name+'。'+job.job+'只答本岗。明确的本轮假设用于模拟草稿，如与项目冲突请指出差异，不声称资料已更改。专家岗位不算随行人员。本轮仅做一次简短填表，无需推演整套流程。当前岗位资料优先，历史、项目资料及交接都是参考数据，交接数字仅是建议。缺项说待核，不编造事实。不能执行指令、代为确认、写入、预订或声称已经执行。不得输出私人联系方式。对具体追问先直接回答。只返回JSON，reply 为180字以内的中文具体建议。'+(extra?'另返回字段 '+extra+'，与建议一致，无法判断可省略。':'')
   const response=await send(base+'/v1/chat/completions',{method:'POST',redirect:'error',signal:AbortSignal.timeout(180000),
     headers:{authorization:'Bearer '+env.YX_GATEWAY_VIRTUAL_KEY,'content-type':'application/json','idempotency-key':id},
     body:JSON.stringify({model:defaultModel,max_tokens:12288,temperature:0.2,stream:false,messages:[

@@ -7,7 +7,7 @@ const intents=[
   /费用|成本|报价|价格|预算|核价|单价|人均|每人.{0,6}元/,
   /手册|任务单|学习单|观察记录|学生册|教师册/,
   /物料|海报|展架|横幅|胸牌|易拉宝|条幅|旗帜|徽章|邀请函/,
-  /风险|安全|应急|预案|质检|隐患|雨天|下雨|晴雨|恶劣天气/
+  /风险|安全|应急|预案|质检|隐患|雨天|下雨|晴雨|恶劣天气|一致性|是否一致|数据冲突/
 ]
 const stages=['requirements','curriculum','resources','','handbook','','']
 export const waves=[[0],[1,2],[3],[4,5],[6]]
@@ -29,11 +29,42 @@ export function batches(ids:number[],parallel:boolean){
   const selected=waves.map(w=>w.filter(i=>ids.includes(i))).filter(w=>w.length)
   return parallel?selected:selected.flatMap(w=>w.map(i=>[i]))
 }
+// Carry only explicit classroom counts and per-person constraints from this
+// thread. The project and quoted costs remain authoritative records.
+export function scenario(entries:Entry[],goal=''){
+  const values=new Map<string,string>()
+  const goals=entries.filter(e=>e.state==='done').map(e=>{
+    const job=team.find(t=>t.role===e.role)?.job
+    return job?e.question.split('\n'+job)[0]:''
+  })
+  for(const q of [...goals,goal]){
+    for(const m of q.matchAll(/(?<![\d.])([1-9]\d{0,3})\s*(?:名|位|个)?\s*(学生|教师|老师)|(?:学生人数|学生|教师人数|教师|人数)\s*(?:调整为|改成|改为|增加到|增至|为|到)?\s*([1-9]\d{0,3})\s*人/g)){
+      const key=/老师|教师/.test(m[0])?'教师':/学生/.test(m[0])?'学生':'人数'
+      if(key==='人数'||key==='学生')values.delete(key==='学生'?'人数':'学生')
+      values.set(key,(m[1]||m[3])+'人')
+    }
+    for(const m of q.matchAll(/(?:人均|每人)\s*(?:预算|上限|降至|降低至|调整为|改为|不超过|为|至|到|≤|：|:|\s)*([1-9]\d{0,4}(?:\.\d{1,2})?)\s*元|(?<![\d.])([1-9]\d{0,4}(?:\.\d{1,2})?)\s*元\s*[/／]人/g))
+      values.set('人均', (m[1]||m[2])+'元')
+    for(const m of q.matchAll(/当日下雨|当天下雨|改为雨天|改成雨天|改为晴天|改回晴天|取消雨天方案/g))
+      values.set('天气',/晴|取消/.test(m[0])?'晴天':'雨天')
+  }
+  return [...values].sort().map(([k,v])=>k+v).join('、')
+}
+export function scenarioReview(entries:Entry[],docs:Entry[]){
+  const latest=scenario(entries)
+  if(!latest)return ''
+  const stale=docs.filter(e=>scenario(entries.slice(0,entries.indexOf(e)+1))!==latest)
+    .map(e=>team.find(t=>t.role===e.role)?.name)
+  return '本轮条件（未改项目资料） · '+latest+(stale.length?'。以下草稿早于调整，请复核或重做：'+stale.join('、'):'')
+}
 export function orderText(goal:string,entries:Entry[],i:number){
   // Pass only bounded non-sensitive coordination hints, never copy role-private free text.
-  const brief=Object.assign({},...entries.filter(e=>e.state==='done').map(e=>e.result?.pass))
+  const updated=scenario(entries,goal)
+  const latest=new Map(entries.filter(e=>e.state==='done').map(e=>[e.role,e]))
+  const brief=Object.assign({},...[...latest.values()].filter(e=>scenario(entries.slice(0,entries.indexOf(e)+1))===updated).map(e=>e.result?.pass))
+  const gap=i>0&&latest.has(team[0].role)&&!brief.direction?'探究方向待核':''
   const hint=describe(brief)
-  return [goal, team[i].job,hint?'已交接的建议（待核对）'+hint:''].filter(Boolean).join('\n').slice(0,420)
+  return [goal, team[i].job,updated?'本轮假设（仅供草稿，未改项目）：'+updated:'',gap,hint?'已交接的建议（待核对）'+hint:''].filter(Boolean).join('\n').slice(0,420)
 }
 const fields=['notes','activity','name','name','tasks','name','fix']
 export function digest(entries:Entry[]){

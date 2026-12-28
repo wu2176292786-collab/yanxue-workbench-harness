@@ -638,12 +638,24 @@ export function apply(ctx: Context, config: Config): void {
       const body = await readJson(req)
       const projectId = String(body.projectId ?? '')
       if (!/^p_[A-Za-z0-9]+$/.test(projectId)) throw Object.assign(new Error('项目 id 不正确'), { status: 400, code: 'bad_project' })
-      const request = ++focusRequest
+      const automatic=body.auto===true
+      if(automatic&& (typeof body.sessionId!=='string'||!body.sessionId.trim()))throw new StudyApiError(400,'bad_session','缺少当前对话')
+      const request = automatic?focusRequest:++focusRequest
       const detail = await api.project(projectId)
       if (detail.project.projectId !== projectId || readState().deletedProjectIds?.includes(projectId)) {
         throw new StudyApiError(404, 'project_not_found', '找不到项目')
       }
       if (request !== focusRequest) throw new StudyApiError(409, 'focus_superseded', '已选择其他项目')
+      if(automatic){
+        const state=readState()
+        const owners=(map:Record<string,string[]>)=>Object.keys(map).filter(k=>map[k]?.includes(body.sessionId))
+        const explicit=owners(state.links??{})
+        if(state.projectId!==projectId||detail.project.status!=='active'||
+            (explicit.length?explicit:owners(allLinks())).some(k=>k!==projectId))
+          throw new StudyApiError(409,'session_changed','项目或对话已切换，请重新核对')
+        if(!explicit.length)linkSession(projectId,body.sessionId)
+        return {ok:true}
+      }
       saveState({ projectId })
       if (typeof body.sessionId === 'string') linkSession(projectId, body.sessionId)
       return { ok: true }

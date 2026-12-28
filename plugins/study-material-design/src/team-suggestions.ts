@@ -13,7 +13,9 @@ const specs=[
 function keys(i:number):string[]{return specs[i]?.match(/\b[a-z][A-Za-z]+\b/g)??[]}
 export function promptFor(i:number){
   const draft=Object.fromEntries(keys(i).map(key=>[key,'']))
-  return '仅写一份最简草稿，不展开多套方案或整册。draft 必须是一个对象，结构为 '+JSON.stringify({reply:'',draft})+'。draft 中各值使用简短的中文字符串。'+specs[i]+'。未知留空。'
+  const key=['direction','stations','groups','','pages'][i]
+  const pass=key?{[key]:key==='direction'?'':null}:{}
+  return '仅写一份最简草稿，不展开多套方案或整册。draft 必须是一个对象，结构为 '+JSON.stringify({reply:'',draft,...pass})+'。draft 中各值使用简短的中文字符串。'+specs[i]+'。未知留空。'
 }
 export function suggestions(i:number,value:unknown):Record<string,string>{
   if(!value||typeof value!=='object'||Array.isArray(value)||!specs[i])return {}

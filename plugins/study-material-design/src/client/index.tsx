@@ -84,6 +84,7 @@ export function apply(ctx: Context): void {
   // 宿主按会话保存右栏，策划下拉切换后在新会话的顶栏挂载时恢复同一标签页。
   let plannerSession: string | undefined
   const navigation = createProjectNavigation({
+    guardHistory:true,
     async createSession() {
       // startSession 会复用其它项目的空白对话。只指定工作区，让宿主新建会话并使用默认预设。
       const workspaceId = projectWorkspace(currentStudySession(), c.get('workspaces')?.list.getSnapshot().items ?? [], c.sessions.list.getSnapshot().byId)
@@ -105,14 +106,15 @@ export function apply(ctx: Context): void {
       ])
       return { links, recorded, projectId, facts }
     },
-    async focus(projectId, sessionId) {
-      await api('workspace-focus', sessionId ? { projectId, sessionId } : { projectId })
+    async focus(projectId, sessionId, auto) {
+      await api('workspace-focus', sessionId ? { projectId, sessionId, auto } : { projectId })
     },
     changed: () => window.dispatchEvent(new Event(WORKSPACE_CHANGED)),
   })
   const { openProject, onCurrentDeleted } = navigation
+  let switching=Promise.resolve()
   const syncSession = (id: string) => {
-    void navigation.syncSession(id).catch(error => console.warn('study: session project sync failed', error))
+    switching=navigation.syncSession(id).catch(error => console.warn('study: session project sync failed', error))
   }
   // 首页和项目空间原有入口不等待 Promise，由页面的 ToastHost 显示打开失败。
   if(inkEnabled)ctx.effect(()=>{
@@ -123,8 +125,17 @@ export function apply(ctx: Context): void {
         void api<{plugins:{name:string}[]}>('plugins').then(({plugins})=>select(plugins.some(p=>p.name==='dsh-study-context-hub')?to:'study-org'),()=>select('study-org'))
       }else select(to)
     }
-    const verify=(id:string,active:()=>boolean,attach:boolean,expected?:string)=>
-      navigation.expertProject(id,()=>active() && c.sessions.list.getSnapshot().byId[id]?.retainedBy?.mainView>0,attach,expected)
+    const verify=async(id:string,active:()=>boolean,attach:boolean,expected?:string,automatic=false)=>{
+      await Promise.resolve()
+      await switching
+      const current=()=>c.sessions.list.getSnapshot().byId[id]
+      const live=()=>active()&&current()?.retainedBy?.mainView>0
+      // Only bind blank regular chats automatically. An unrelated historic chat
+      // requires a user's explicit project choice, never a silent reassignment.
+      const row=current()
+      const safe=!!row?.blank&&!row.parentId&&!row.parentSessionId&&row.origin!=='subagent'
+      return navigation.expertProject(id,live,automatic?safe:attach,expected)
+    }
     const host=window as Window & {__studyExpertProject?:typeof verify}
     host.__studyExpertProject=verify
     const pane=(event:Event)=>{
@@ -170,10 +181,17 @@ export function apply(ctx: Context): void {
   const openSession = (sessionId: string) => { navigation.cancel(); c.uiWorkspace.openSession(sessionId); rememberStudySession(sessionId) }
   /** 从工作台面板进入会话：先退出面板，再打开已有会话（恢复 sessionId，不新建）。 */
   const openConversation = (sessionId: string) => { select(null); openSession(sessionId) }
-  /** 新建对话：宿主原生空白会话（会回到该空白会话未发送的草稿）。 */
-  const newSession = () => { select(null); c.uiWorkspace.startSession() }
+  /** 新对话在打开前绑定，避免复用其他项目的空白对话。 */
+  const newSession = (seed?:string) => {
+    if(!inkEnabled){select(null);c.uiWorkspace.startSession();return}
+    select(null)
+    void navigation.newChat(async()=>{
+      const w=await api<{projectId:string|null;facts?:{name:string;status?:string}}>('workspace')
+      return {project:w.projectId&&w.facts?.status!=='archived'?{projectId:w.projectId,name:w.facts?.name??''}:null,draft:seed}
+    }).catch(e=>toast(e.message,{tone:'error'}))
+  }
   /** 快速创作：新建对话并把一段可编辑的指令预置到输入框，用户确认后才发送。 */
-  const startPrompt = (prompt: string) => { select(null); c.uiWorkspace.startSession(undefined, { prompt, whenDraftExists: 'replace' }) }
+  const startPrompt = (prompt: string) => { if(inkEnabled)return newSession(prompt);select(null); c.uiWorkspace.startSession(undefined, { prompt, whenDraftExists: 'replace' }) }
 
   /**
    * 模板中心 → 回到对话：把提示词写进当前会话的输入框，用户确认后再发送。
@@ -196,7 +214,8 @@ export function apply(ctx: Context): void {
         console.warn('study: composer draft injection failed; opening a blank session instead', error)
       }
     }
-    c.uiWorkspace.startSession(undefined, { prompt: text, whenDraftExists: 'replace' })
+    if(inkEnabled)newSession(text)
+    else c.uiWorkspace.startSession(undefined, { prompt: text, whenDraftExists: 'replace' })
     return 'new'
   }
 
@@ -282,7 +301,7 @@ export function apply(ctx: Context): void {
   // 顶栏 + 页签：替换会话头部。
   c.slots.inject('conversation.session.header', () => c.slots.register({
     name: 'conversation.session.header', priority: SHADOW,
-    inject: () => ({ hooks: { sessionList: c.sessions.list }, select, back: () => select('study-dashboard'), openWorkspace, showConversation, openSession, newSession, openProject, onCurrentDeleted, syncSession }),
+    inject: () => ({ hooks: { sessionList: c.sessions.list }, select, back: () => select('study-dashboard'), openWorkspace, showConversation, openSession, newSession:()=>newSession(), openProject, onCurrentDeleted, syncSession }),
   }, StudyTopBar))
 
   if(inkEnabled)c.slots.inject('conversation.input.dock',()=>c.slots.register({
@@ -314,7 +333,7 @@ export function apply(ctx: Context): void {
     hooks: { sessionList: c.sessions.list },
     openProject: openFromPage,
     openSession: openConversation,
-    newSession,
+    newSession:()=>newSession(),
     startPrompt,
   })
   const workspaces = c.get('workspaces')?.list
