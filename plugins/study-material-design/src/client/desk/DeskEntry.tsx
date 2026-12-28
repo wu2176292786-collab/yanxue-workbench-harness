@@ -1,3 +1,5 @@
+import {FolderOpen, ChevronDown} from 'lucide-react'
+import {atelierCss} from './atelierCss.ts'
 import {inkEnabled} from '../ink.ts'
 import { GenerationJobs } from './GenerationJobs.tsx'
 import { ArrowLeft, Maximize, Minimize, Moon, Send, Sun, Images, ClipboardList, Package } from 'lucide-react'
@@ -15,6 +17,14 @@ type Snapshot = Awaited<ReturnType<typeof loadDesk>>
 interface Props { select(panel: string | null): void; children: ReactNode }
 
 export function DeskEntry({ select, children }: Props) {
+  const menu=useRef<HTMLDetailsElement>(null)
+  useEffect(()=>{
+    const dismiss=(event:PointerEvent)=>{
+      if(menu.current?.open&&!menu.current.contains(event.target as Node))menu.current.open=false
+    }
+    document.addEventListener('pointerdown',dismiss)
+    return ()=>document.removeEventListener('pointerdown',dismiss)
+  },[])
   const gallery=useRef<HTMLDialogElement>(null)
   const [mode, setMode] = useState<'loading' | 'legacy' | 'studio' | 'desk' | 'failed'>('loading')
   const [data, setData] = useState<Snapshot | null>(null)
@@ -195,12 +205,12 @@ export function DeskEntry({ select, children }: Props) {
       <button ref={focusButton} type="button" title={focus?'退出专注':'进入专注'} aria-label={focus?'退出专注':'进入专注'} onClick={()=>setFocus(!focus)}>{focus?<Minimize size={16}/>:<Maximize size={16}/>}{inkEnabled&&<span className="modeLabel">{focus?'退出专注':'进入专注'}</span>}</button>
       <button type="button" onClick={openStudio}>{inkEnabled?'图像工作台':'原图像工作台'}</button>
   </>
-  const toolbar=(show:(intent:DeskIntent)=>void, overview:boolean)=><>
+  const toolbar=(show:(intent:DeskIntent)=>void, navigation?:ReactNode)=><>
     {inkEnabled&&doc&&<div className="ribbon39">
       <button type="button" onClick={()=>select(null)}><ArrowLeft size={15}/>返回 Agent</button>
       <span>{doc.project.name}　·　丹青阁</span>
       <button type="button" onClick={()=>gallery.current?.showModal()}><Images size={15}/>项目图库</button>
-      {overview&&<button type="button" onClick={()=>show('brief')}><ClipboardList size={15}/>物料清单</button>}
+      <button type="button" onClick={()=>show('brief')}><ClipboardList size={15}/>物料清单</button>
       <dialog className="inkPick" ref={gallery} aria-label="项目图库">
         <div className="inkRow"><h3>项目图库</h3><button type="button" aria-label="关闭" onClick={()=>gallery.current?.close()}>×</button></div>
         {doc.assets.length?<section className="gallery39">{doc.assets.map(a=>
@@ -211,16 +221,24 @@ export function DeskEntry({ select, children }: Props) {
     </div>}
     <header className="md-head">
       <strong>{!inkEnabled&&<Send size={17}/>}物料设计台{inkEnabled&&<span className="atelierName">丹青阁</span>}</strong>
-      {doc && <select aria-label="切换项目" value={doc.projectId} onChange={e => { void enter(e.target.value,undefined,false) }}>
+      {doc && <label className={inkEnabled?'aq-project':undefined} style={inkEnabled?undefined:{display:'contents'}}>
+        {inkEnabled&&<><FolderOpen size={17}/><b>{doc.project.name}</b>{doc.project.school&&<span>{doc.project.school}</span>}<ChevronDown size={15}/></>}
+        <select aria-label="切换项目" value={doc.projectId} onChange={e => { void enter(e.target.value,undefined,false) }}>
         {data.projects.map(p => <option key={p.projectId} value={p.projectId}>{p.name}
           {p.deskUpdatedAt ? ' · 最近编辑 ' + new Date(p.deskUpdatedAt).toLocaleDateString('zh-CN') : ''}</option>)}
-      </select>}
-      {inkEnabled&&doc&&overview&&<div className="deskActions39">
+      </select></label>}
+      {inkEnabled&&doc&&<div className="deskActions39">
         <button type="button" onClick={()=>show(items(doc).length?'assistant':'brief')}
           title={items(doc).length?'与设计助手修改当前稿件':'先与设计师核对项目清单'}><img alt="" width={34} src={examples[0]}/>问设计师</button>
         <button type="button" disabled={!items(doc).length} onClick={()=>show('delivery')}><Package size={16}/>交付中心</button>
       </div>}
-      {inkEnabled && overview ? <details className="inkOptions"><summary aria-label="设计台选项">☰</summary><div>{viewTools()}</div></details> : viewTools()}
+      {inkEnabled && doc ? <details ref={menu} className="inkOptions" onBlur={e=>{
+        if(e.relatedTarget&&!e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false
+      }} onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus()}}}>
+        <summary aria-label="设计台选项">☰</summary>
+        <div onClick={e=>{if((e.target as Element).closest('button'))e.currentTarget.closest('details')!.open=false}}>
+          {navigation}{viewTools()}
+        </div></details> : viewTools()}
       {(!inkEnabled||!doc)&&<button type="button" onClick={() => select(null)}><ArrowLeft size={15}/>返回对话</button>}
     </header>
   </>
@@ -233,9 +251,9 @@ export function DeskEntry({ select, children }: Props) {
     {children}
   </div>}
   <section className="md-entry" data-focus={focus} data-night={dark} aria-label="物料设计台" ref={root} style={{display:mode==='studio'?'none':undefined,visibility: checking ? 'hidden' : 'visible'}}>
-    <style>{deskCss}</style>
+    <style>{deskCss+(inkEnabled?atelierCss:"")}</style>
     {doc ? <ProjectDesk direct={direct.current} toolbar={toolbar} proposalRowId={proposal.current} key={JSON.stringify([doc.projectId, doc.access.actorId])} doc={doc} run={run} reload={reload} openStudio={openStudio}/>
-      : <>{toolbar(()=>{},false)}<div className="md-home">
+      : <>{toolbar(()=>{})}<div className="md-home">
         <h2>还没有可用项目</h2>
         <p>先创建研学项目，或在原图像工作台自由创作。</p>
         <div className="md-paths">
