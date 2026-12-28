@@ -2,7 +2,7 @@ import {Atelier} from './Atelier.tsx'
 import {inkEnabled} from '../ink.ts'
 import {resumePreparation} from './usePreparation.ts'
 import { VisualSlot } from './VisualSlot.tsx'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { deskView } from './entry.ts'
 import { Layers, Image, History, LayoutGrid } from 'lucide-react'
 import { DeskContext, type DeskIntent, type DeskContextValue } from './context.tsx'
@@ -16,7 +16,7 @@ function remembered(doc:DeskContextValue['doc']):DeskIntent {
   return view.intent==='brief' || (view.intent==='single' && items(doc).some(i=>i.id===view.itemId)) ? view.intent : 'overview'
 }
 
-export function ProjectDesk(props: Omit<DeskContextValue, 'intent' | 'setIntent'>) {
+export function ProjectDesk(props: Omit<DeskContextValue, 'intent' | 'setIntent'> & {toolbar?:(show:(intent:DeskIntent)=>void,overview:boolean)=>ReactNode}) {
   const { doc } = props
   const [pickedFormat,choose]=useState<string>()
   const fields = doc.brief?.fields
@@ -30,6 +30,7 @@ export function ProjectDesk(props: Omit<DeskContextValue, 'intent' | 'setIntent'
       fields?.location.value ?? doc.project.location, fields?.headcount.value && fields.headcount.value+' 人'].filter(Boolean).join(' · ')}</p>
   </>
   return <DeskContext.Provider value={{...props, pickedFormat, intent, setIntent}}>
+    {props.toolbar?.(setIntent,intent==='overview')}
     <div className="md-home" data-intro={intro} data-view={intent}>
       {inkEnabled&&intent==='overview'&&<Atelier summary={summary} choose={kind=>{choose(kind);setIntent("add")}}/>}
       {intro && !inkEnabled && summary}

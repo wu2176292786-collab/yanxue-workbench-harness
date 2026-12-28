@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { AlertTriangle, ChevronRight, Star } from 'lucide-react'
 import { ProjectCover } from './art.tsx'
+import {inkEnabled} from '../ink.ts'
 import { dateRange, progressOf, STAGE_LABEL } from './data.ts'
 import { EmptyState, ListSkeleton } from './States.tsx'
 import type { OverviewState, WorkspaceProjectRow } from './types.ts'
@@ -37,13 +38,13 @@ function ProjectRow({ project, sessionId, starred, onStar, onOpen }: {
   const statusLabel = done ? '已完成' : archived ? '已归档' : project.stage === 'executing' ? '执行中' : '进行中'
   const statusTone = done ? 'done' : archived ? 'muted' : 'active'
   return <div
-    className="ws-proj"
+    className="ws-proj" data-stage={project.stage}
     role="button"
     tabIndex={0}
     title={sessionId ? '打开项目并恢复最近对话' : '打开项目'}
     aria-label={`打开项目：${project.name}`}
     onClick={onOpen}
-    onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen() } }}
+    onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onOpen() } }}
   >
     <button
       type="button"
@@ -55,7 +56,7 @@ function ProjectRow({ project, sessionId, starred, onStar, onOpen }: {
     >
       <Star size={16} fill={starred ? 'currentColor' : 'none'} aria-hidden />
     </button>
-    <ProjectCover projectId={project.projectId} />
+    {inkEnabled?<i aria-hidden="true" className="ws-ink-spirit"/>:<ProjectCover projectId={project.projectId} />}
     <div className="ws-proj-main">
       <div className="ws-proj-title">
         <b title={project.name}>{project.name}</b>
@@ -74,9 +75,10 @@ function ProjectRow({ project, sessionId, starred, onStar, onOpen }: {
             <span className="ws-progress-track"><span className={`ws-progress-fill${pct === 100 ? ' is-done' : ''}`} style={{ width: `${pct}%` }} /></span>
             <em>{counts.done}/{counts.total}</em>
           </span>}
-        <span className="ws-members" title="成员数据尚未接入，这里只代表当前本机账号">
+        {inkEnabled&&project.school&&<span className="ws-school">{project.school}</span>}
+        {!inkEnabled&&<span className="ws-members" title="成员数据尚未接入，这里只代表当前本机账号">
           <i aria-hidden>研</i><span>本机</span>
-        </span>
+        </span>}
       </div>
     </div>
     <div className="ws-proj-right">
@@ -104,7 +106,7 @@ export function RecentProjects({ state, sessionsOf, onOpenProject, onAllProjects
 
   return <section className="ws-section ws-card" aria-labelledby="ws-recent-title">
     <header className="ws-section-head ws-recent-head">
-      <h2 id="ws-recent-title">继续工作</h2>
+      <h2 id="ws-recent-title">{inkEnabled?'最近项目':'继续工作'}</h2>
       <div className="ws-tabs" role="tablist" aria-label="项目范围">
         {TABS.map(item => <button
           key={item.key}
