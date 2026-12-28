@@ -249,9 +249,18 @@ export function apply(ctx: Context): void {
     (props: { restore: () => void }) => { queueMicrotask(props.restore); return null }))
 
   // 右侧项目数据面板：作为右侧栏的一个标签页类型，由会话顶栏挂载时打开。
-  const openWorkspace = (sessionId?: string) => {
+  const showConversation = () => {
+    if (c.sidebarRight.isExpanded()) c.sidebarRight.toggleExpanded()
+  }
+  const openWorkspace = (sessionId?: string, automatic = false) => {
     const planning = sessionId && plannerSession === sessionId
     plannerSession = undefined
+    // A narrow right pane takes over the whole screen. Only explicit navigation
+    // (including resuming a planning project) should take focus away from chat.
+    if (inkEnabled && automatic && !planning && window.matchMedia('(max-width: 760px)').matches) {
+      showConversation()
+      return
+    }
     if (planning) c.sidebarRight.openTab('study-planning')
     else {
       c.sidebarRight.openTab(TAB_KIND)
@@ -269,7 +278,7 @@ export function apply(ctx: Context): void {
   // 顶栏 + 页签：替换会话头部。
   c.slots.inject('conversation.session.header', () => c.slots.register({
     name: 'conversation.session.header', priority: SHADOW,
-    inject: () => ({ hooks: { sessionList: c.sessions.list }, select, back: () => select('study-dashboard'), openWorkspace, openSession, newSession, openProject, onCurrentDeleted, syncSession }),
+    inject: () => ({ hooks: { sessionList: c.sessions.list }, select, back: () => select('study-dashboard'), openWorkspace, showConversation, openSession, newSession, openProject, onCurrentDeleted, syncSession }),
   }, StudyTopBar))
 
   // 输入框底栏：与宿主的轮次/速度状态栏同一行，补上「今日已用积分」。

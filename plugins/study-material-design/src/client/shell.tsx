@@ -6,7 +6,7 @@ import { BRAND_MARK, BRAND_WORDMARK } from './brand-assets.ts'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from './ui.tsx'
-import { Plus, Trash2 } from 'lucide-react'
+import { Ellipsis, FolderOpen, Images, PanelsTopLeft, Plus, Trash2 } from 'lucide-react'
 import { CreateProjectModal, DeleteProjectModal, PROJECTS_CHANGED } from './pages/Projects.tsx'
 import { projectApi } from './pages/api-projects.ts'
 import { toast, ToastHost } from './pages/kit.tsx'
@@ -253,7 +253,7 @@ export function RecentSessionsMenu({ useSessionList, onOpen, currentId }: {
 
   const place = () => {
     const rect = btnRef.current?.getBoundingClientRect()
-    if (rect) setAnchor({ top: rect.bottom + 8, right: document.documentElement.clientWidth - rect.right })
+    if (rect) setAnchor({ top: rect.bottom + 8, right: Math.max(12,Math.min(document.documentElement.clientWidth - rect.right,document.documentElement.clientWidth-364)) })
   }
   const toggle = () => {
     setOpen(value => {
@@ -285,7 +285,7 @@ export function RecentSessionsMenu({ useSessionList, onOpen, currentId }: {
     <button ref={btnRef} type="button" className="st-recent-btn" aria-label="最近对话" title="最近对话" aria-haspopup="dialog" aria-expanded={open} onClick={toggle}>
       {Icon.history}<span className="st-recent-label">最近对话</span>{rows.length > 0 && <b className="st-recent-count">{rows.length}</b>}<span className="st-chev">{Icon.chevron}</span>
     </button>
-    {open && anchor && createPortal(<div ref={popRef} className="st-recent-pop" role="dialog" aria-label="最近对话" style={{ top: anchor.top, right: anchor.right }}>
+    {open && anchor && createPortal(<div ref={popRef} data-study-shell="" className="st-recent-pop" role="dialog" aria-label="最近对话" style={{ top: anchor.top, right: anchor.right }}>
       <div className="st-recent-pop-head"><b>最近对话</b><span>{rows.length ? `${rows.length} 个会话` : '暂无会话'}</span></div>
       <div className="st-recent-pop-list">
         {rows.map(row => <button key={row.id} type="button" className={`st-recent-item${row.id === currentId ? ' on' : ''}`} onClick={() => { setOpen(false); onOpen(row.id) }}>
@@ -407,7 +407,7 @@ function ProjectSwitcher({ currentId, name, useSessionList, onPick, onManage, on
   return <>
     <button ref={btnRef} type="button" className="st-projswitch" aria-haspopup="dialog" aria-expanded={open} disabled={busy}
       title="切换研学项目" onClick={() => { place(); setOpen(v => !v) }}>
-      <span className="st-title">{inkEnabled?"切换项目":name}</span><span className="st-chev">{Icon.chevron}</span>
+      {inkEnabled&&<FolderOpen size={16} aria-hidden/>}<span className="st-title">{inkEnabled?"切换项目":name}</span><span className="st-chev">{Icon.chevron}</span>
     </button>
     {open && anchor && createPortal(<div ref={popRef} data-study-shell="" className="st-recent-pop st-proj-pop" role="dialog" aria-label="切换研学项目"
       style={{ ...anchor, maxHeight: `calc(100dvh - ${anchor.top + 12}px)` }}>
@@ -442,7 +442,8 @@ function ProjectSwitcher({ currentId, name, useSessionList, onPick, onManage, on
 export interface TopBarProps {
   select: (panelId: string | null) => void
   back: () => void
-  openWorkspace: (sessionId?: string) => void
+  openWorkspace: (sessionId?: string, automatic?: boolean) => void
+  showConversation?: () => void
   useSessionList: SessionListHook
   openSession: (sessionId: string) => void
   newSession: () => void
@@ -454,32 +455,96 @@ export interface TopBarProps {
   syncSession: (sessionId: string) => void
 }
 
-export function StudyTopBar({ select, back, openWorkspace, useSessionList, openSession, newSession, sessionId, openProject, onCurrentDeleted, syncSession }: TopBarProps) {
+export function StudyTopBar({ select, back, openWorkspace, showConversation, useSessionList, openSession, newSession, sessionId, openProject, onCurrentDeleted, syncSession }: TopBarProps) {
   const { ws } = useWorkspace()
   // 记住当前会话：模板中心「回到对话」要把提示词写回这里。
   useEffect(() => { rememberStudySession(sessionId) }, [sessionId])
   useEffect(() => { if (sessionId) syncSession(sessionId) }, [sessionId, syncSession])
-  useEffect(() => { try { openWorkspace(sessionId) } catch (e) { console.warn('study: open workspace failed', e) } }, [openWorkspace, sessionId])
+  useEffect(() => { try { openWorkspace(sessionId, true) } catch (e) { console.warn('study: open workspace failed', e) } }, [openWorkspace, sessionId])
+  useEffect(() => {
+    if (!inkEnabled || !showConversation) return
+    const query = window.matchMedia('(max-width: 760px)')
+    const onChange = () => { if (query.matches) showConversation() }
+    query.addEventListener('change',onChange)
+    return () => query.removeEventListener('change',onChange)
+  },[showConversation])
   const name = String(ws?.facts?.name ?? '新的研学项目')
   const status = !ws?.projectId ? '待开始' : '已立项'
-  return <div data-study-shell="" className={inkEnabled?"inkDialogue":undefined} style={{ width: '100%' }}>
-    {inkEnabled&&<div className="inkProjectName"><span title={name}>{name}</span><AvatarMenu /></div>}
-    <div className="st-top">
-      {inkEnabled&&<strong className="inkTalk">专家对话</strong>}
-      <button type="button" className="st-iconbtn" aria-label="返回工作看板" onClick={back}>{Icon.back}</button>
-      {!inkEnabled&&<span className="st-proj" aria-hidden>{Icon.folder}</span>}
-      <ProjectSwitcher currentId={ws?.projectId ?? null} name={name} useSessionList={useSessionList} onPick={openProject} onCurrentDeleted={onCurrentDeleted} onManage={() => select('study-projects')} />
-      {inkEnabled&&sessionId&&ws?.projectId?<ConversationLink key={JSON.stringify([sessionId,ws.projectId])} id={sessionId} project={ws.projectId}/>:<span className={`st-chip${status === '已立项' ? ' done' : ''}`}>{status}</span>}
-      <span style={{ flex: 1 }} />
-      <button type="button" className="st-btn" aria-label="展开右侧工作区" title="展开右侧工作区" onClick={() => openWorkspace()}>{Icon.folder}<span className="st-lbl">{inkEnabled?'执行进度':'项目数据'}</span></button>
-      <CreditsPill />
-      {!inkEnabled&&<AvatarMenu />}
+  const projectPicker = <ProjectSwitcher currentId={ws?.projectId ?? null} name={name} useSessionList={useSessionList} onPick={openProject} onCurrentDeleted={onCurrentDeleted} onManage={() => select('study-projects')} />
+  const link = inkEnabled && sessionId && ws?.projectId
+    ? <ConversationLink key={JSON.stringify([sessionId,ws.projectId])} id={sessionId} project={ws.projectId}/>
+    : <span className={`st-chip${status === '已立项' ? ' done' : ''}`}>{status}</span>
+  const backButton = <button type="button" className="st-iconbtn" aria-label="返回工作看板" title="返回工作看板" onClick={back}>{Icon.back}</button>
+  const chats = <>
+    <NewChatButton onCreate={newSession} />
+    <RecentSessionsMenu useSessionList={useSessionList} currentId={sessionId} onOpen={id => { select(null); openSession(id) }} />
+  </>
+  if (inkEnabled) return <div data-study-shell="" className="inkDialogue" style={{width:'100%'}}>
+    <div className="inkProjectName">
+      {backButton}<span className="inkSubject" title={name}>{name}</span>{link}
+      <div className="inkBalance" aria-hidden="true"><CreditsPill /></div>
+      <AvatarMenu />
     </div>
-    <div className="st-tabbar st-tabbar--dense">
-      <div className="st-tab-actions">
-        <NewChatButton onCreate={newSession} />
-        <RecentSessionsMenu useSessionList={useSessionList} currentId={sessionId} onOpen={id => { select(null); openSession(id) }} />
-      </div>
+    <div className="inkConversationBar" role="group" aria-label="专家对话操作">
+      <strong className="inkTalk">专家对话</strong>
+      {projectPicker}
+      <span className="inkChatTools">{chats}</span>
+      <ConversationTools workspace={()=>openWorkspace()}/>
+    </div>
+  </div>
+  return <div data-study-shell="" style={{width:'100%'}}>
+    <div className="st-top">
+      {backButton}<span className="st-proj" aria-hidden>{Icon.folder}</span>
+      {projectPicker}{link}
+      <span style={{flex:1}}/>
+      <button type="button" className="st-btn" aria-label="展开右侧工作区" title="展开右侧工作区" onClick={()=>openWorkspace()}>{Icon.folder}<span className="st-lbl">项目数据</span></button>
+      <CreditsPill /><AvatarMenu />
+    </div>
+    <div className="st-tabbar st-tabbar--dense"><div className="st-tab-actions">{chats}</div></div>
+  </div>
+}
+
+// Keep the collaboration dialog mounted when the popover closes. The image plugin
+// owns the tab's toggle state and may be absent on some hosts.
+function ConversationTools({workspace,children}:{workspace:()=>void;children?:ReactNode}) {
+  const root = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [open,setOpen] = useState(false)
+  const [imageLabel,setImageLabel] = useState('')
+  const imageButton = () => {
+    const selector='[data-composer-card] button.dsh-image-quick-button'
+    const local=root.current?.closest('[data-phase]')?.querySelector<HTMLButtonElement>(selector)
+    return local ?? Array.from(document.querySelectorAll<HTMLButtonElement>(selector))
+      .find(el=>el.closest('[data-composer-card]')?.getClientRects().length)
+  }
+  useEffect(()=>{
+    if (!open) return
+    const outside=(e:Event)=>{if(!root.current?.contains(e.target as Node))setOpen(false)}
+    const key=(e:KeyboardEvent)=>{
+      if(e.key==='Escape'){setOpen(false);trigger.current?.focus()}
+    }
+    document.addEventListener('pointerdown',outside)
+    document.addEventListener('focusin',outside)
+    document.addEventListener('keydown',key)
+    return ()=>{
+      document.removeEventListener('pointerdown',outside)
+      document.removeEventListener('focusin',outside)
+      document.removeEventListener('keydown',key)
+    }
+  },[open])
+  return <div className="inkMore" ref={root}>
+    <button type="button" ref={trigger} title="更多对话操作" aria-label="更多对话操作" aria-expanded={open}
+      onClick={()=>{
+        const image=imageButton()
+        setImageLabel(image?.ariaLabel || image?.title || '')
+        setOpen(!open)
+      }}><Ellipsis size={19}/></button>
+    <div className="inkMoreList" hidden={!open} onClick={e=>{
+      if ((e.target as Element).closest('button')) {setOpen(false);trigger.current?.focus()}
+    }}>
+      {children}
+      <button type="button" onClick={workspace}><PanelsTopLeft size={16}/>展开右侧工作区</button>
+      {imageLabel&&<button type="button" onClick={()=>imageButton()?.click()}><Images size={16}/>{imageLabel}</button>}
     </div>
   </div>
 }
@@ -511,7 +576,9 @@ function AvatarMenu() {
   const openCredits = () => {
     setOpen(false)
     // 积分面板由 CreditsPill 持有：菜单点击转译为胶囊点击，单一数据源。
-    setTimeout(() => { (document.querySelector('.stcr-wrap--top .stcr-pill') as HTMLButtonElement | null)?.click() }, 30)
+    const pill = ref.current?.closest('.inkDialogue')?.querySelector<HTMLButtonElement>('.stcr-pill')
+      ?? document.querySelector<HTMLButtonElement>('.stcr-wrap--top .stcr-pill')
+    setTimeout(() => pill?.click(), 30)
   }
   const openAccount = () => {
     setOpen(false)
@@ -535,7 +602,7 @@ function AvatarMenu() {
     {open && <span className="st-avatar-pop" role="menu">
       <span className="st-avatar-head"><i>研</i><span><b>研学运营部</b><small>默认空间</small></span></span>
       <button type="button" role="menuitem" onClick={openCredits}>
-        <span>我的积分</span>
+        <span>{inkEnabled?'积分与充值':'我的积分'}</span>
         <em>{summary ? `${formatCredits(summary.availableCredits)} 积分` : '—'}</em>
       </button>
       {accountUrl && <button type="button" role="menuitem" onClick={openAccount}><span>账号与安全</span></button>}
