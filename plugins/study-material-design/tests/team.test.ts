@@ -254,12 +254,14 @@ test('共创校订按权限范围和版本保存，不修改原答复或其他�
 import {scenario,scenarioReview} from '../src/dispatch.ts'
 test('追问以同一会话最新人数、预算与天气为准，旧草稿需复核，不转发历史原文',()=>{
   const row=(i:number,q:string)=>({role:team[i].role,state:'done',question:q+'\n'+team[i].job,result:{pass:{groups:6}}} as any)
-  const entries=[row(0,'原文：120名学生、8位教师，每人280元，雨天预案'),row(2,'学生人数改成150人'),row(3,'人均预算降至230元'),row(6,'当天下雨')]
+  const entries=[row(0,'原文：120名学生、8位教师，每人280元，雨天预案'),row(2,'学生人数改成150人'),row(3,'人均预算降至230元'),row(6,'当天下雨，改为室内课程')]
   assert.equal(scenario(entries.slice(0,1)).includes('雨天'),false)
   const question=orderText('只做学生手册',entries,4)
-  for(const value of ['学生150人','教师8人','人均230元','天气雨天'])assert.ok(question.includes(value))
+  for(const value of ['学生150人','教师8人','人均230元','天气雨天','仅限室内','所有任务均在室内完成'])assert.ok(question.includes(value))
   assert.doesNotMatch(question,/原文|120|280/)
   assert.match(scenarioReview(entries,entries),/复核/)
   assert.deepEqual(recommend('核查数据是否一致'),[6])
   assert.equal(scenario([]),'')
+  assert.match(scenario(entries,'恢复户外活动'),/场地户外/)
+  assert.equal(scenario([], '室内还是户外？'), '')
 })

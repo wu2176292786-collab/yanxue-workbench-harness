@@ -47,6 +47,8 @@ export function scenario(entries:Entry[],goal=''){
       values.set('人均', (m[1]||m[2])+'元')
     for(const m of q.matchAll(/当日下雨|当天下雨|改为雨天|改成雨天|改为晴天|改回晴天|取消雨天方案/g))
       values.set('天气',/晴|取消/.test(m[0])?'晴天':'雨天')
+    for(const m of q.matchAll(/(?:改为|改成|改到|移至|转为|转入|仅限|全部在|全部改在|恢复|改回)(?:全程|全部)?(室内|户外|室外)|取消户外活动/g))
+      values.set('场地',m[1]==='室内'||!m[1]?'仅限室内':'户外')
   }
   return [...values].sort().map(([k,v])=>k+v).join('、')
 }
@@ -64,7 +66,7 @@ export function orderText(goal:string,entries:Entry[],i:number){
   const brief=Object.assign({},...[...latest.values()].filter(e=>scenario(entries.slice(0,entries.indexOf(e)+1))===updated).map(e=>e.result?.pass))
   const gap=i>0&&latest.has(team[0].role)&&!brief.direction?'探究方向待核':''
   const hint=describe(brief)
-  return [goal, team[i].job,updated?'本轮假设（仅供草稿，未改项目）：'+updated:'',gap,hint?'已交接的建议（待核对）'+hint:''].filter(Boolean).join('\n').slice(0,420)
+  return [goal, team[i].job,updated?'本轮假设（仅供草稿，未改项目）：'+updated+(updated.includes('仅限室内')?'，所有任务均在室内完成，不安排室外观察或步道活动。':''):'',gap,hint?'已交接的建议（待核对）'+hint:''].filter(Boolean).join('\n').slice(0,420)
 }
 const fields=['notes','activity','name','name','tasks','name','fix']
 export function digest(entries:Entry[]){
