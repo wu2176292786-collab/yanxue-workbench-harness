@@ -73,7 +73,7 @@ function Notice({ row, now, waiting }: { row: RecordRow; now: number; waiting: b
       </td>
       <td className="rs-telephone">
         {first ? <><CopyPhone contact={first}/><button className="rs-other" type="button" onClick={toggle} aria-expanded={expanded}>
-          {ROLES[first.role]}{phones.length>1 && ' · 另有 ' + (phones.length-1) + ' 个'}<ChevronDown size={13}/>
+          {first.purpose||ROLES[first.role]}{phones.length>1 && ' · 另有 ' + (phones.length-1) + ' 个'}<ChevronDown size={13}/>
         </button></> : <span>{d?.status === 'verified' ? '未提取到电话' : status}</span>}
       </td>
       <td className="rs-end"><Original row={row}>原文</Original>
@@ -89,8 +89,9 @@ function Notice({ row, now, waiting }: { row: RecordRow; now: number; waiting: b
           <Original row={row}>核对招采原文</Original>
         </div>
         <div>{phones.map(c=><div className="rs-person" key={c.role+c.phone}>
-          <b>{ROLES[c.role]}</b><span>{[c.organization,c.person].filter(Boolean).join(' · ') || '见原公告'}</span><CopyPhone contact={c}/>
+          <b>{c.purpose||ROLES[c.role]}</b><span>{[c.organization,c.person].filter(Boolean).join(' · ') || '见原公告'}</span><CopyPhone contact={c}/>
         </div>)}
+        {d?.contactSource&&safeUrl(d.contactSource.url)&&<a href={d.contactSource.url} target="_blank" rel="noopener noreferrer">{d.contactSource.label} ↗</a>}
         {!phones.length && <span>没有可核验的完整业务电话。请查看公告原文或附件。</span>}
         </div>
       </div>

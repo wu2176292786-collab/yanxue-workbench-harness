@@ -3,7 +3,7 @@ export const CHANNELS = ['全部信息','政策风向','行业动态','招标商
 export type Channel = typeof CHANNELS[number]
 export type Section = Exclude<Channel,'全部信息'>
 export type PublicKind = Exclude<Section,'招标商机'> | '交易进展' | '招标采购' | '采购意向' | '中标成交' | '采购合同' | '更正公告' | '终止公告'
-export type PublicPhone = { role: 'buyer' | 'agency' | 'project'; person: string | null; organization: string | null; phone: string }
+export type PublicPhone = { purpose?:string; role: 'buyer' | 'agency' | 'project'; person: string | null; organization: string | null; phone: string }
 export interface ResultRow {
   id: string; title: string; published: string; province: string; source: string; url: string
   discovery?: boolean; retainedAt?: string; keyword: string; kind: PublicKind; school?: boolean; section?: Section; summary?: string
@@ -13,6 +13,8 @@ export interface Detail {
   buyer: string | null; project: string | null; budget: number | null; deadline: string | null
   amount?: number; amountBasis?: string; scale?: string; signup?: string | null; documentsUntil?: string; documentsRule?: string; grade?: string
   contacts: PublicPhone[]
+  contactSource?: {url:string;label:string}
+  schoolUnit?: {name:string;stage:'中学部'|'小学部'}
 }
 export interface FeedInfo {
   name: string; region: string; scope: '检索' | '栏目' | '快照' | '校馆'
@@ -52,6 +54,9 @@ export function rankedContacts(row: RecordRow) {
   return [...(row.detail?.contacts ?? [])].sort((a,b) => weight[a.role] - weight[b.role])
 }
 export function schoolLink(url:string) {
+  if (/^https:\/\/www\.jimo\.gov\.cn\/zwzt\/jyxx\/tzgg\/20\d{4}\/t20\d{6}_\d{6,10}\.shtml$/.test(url)) return true;
+  if (/^https:\/\/wzs\.hainan\.gov\.cn\/wzs\/0400\/20\d{4}\/[a-f0-9]{32}\.shtml$/.test(url)) return true;
+  if (/^https:\/\/zbzx\.lzjtu\.edu\.cn\/info\/\d{3,6}\/\d{2,10}\.htm$/.test(url)) return true;
   if (/^https:\/\/baoting\.hainan\.gov\.cn\/zfxxgk\/xgbmgk\/jyj\/gkml\/20\d{4}\/t20\d{6}_\d{5,10}\.html$/.test(url))return true;
   if (/^https:\/\/mdzx\.csedu\.gov\.cn\/xxxw\/tzgg\/content_\d{4,9}$/.test(url)) return true;
   if (/^https:\/\/jytyj\.lsz\.gov\.cn\/zfgk\/tzgg\/20\d{4}\/t20\d{6}_\d{5,10}\.html$/.test(url)) return true;
@@ -73,6 +78,8 @@ export function schoolLink(url:string) {
   return /^https:\/\/(?:www\.yali\.edu\.cn|pjzx\.csu\.edu\.cn|fuxiao\.ccnu\.edu\.cn|fz\.mnnu\.edu\.cn|mdfz\.muc\.edu\.cn|hsfz\.hainnu\.edu\.cn|sfz\.shnu\.edu\.cn|gwfx\.gdufs\.edu\.cn|kdfzgxzx\.ustc\.edu\.cn|www\.erfuzhong\.sdnu\.edu\.cn)\/(?:info\/\d{3,6}\/\d{2,10}\.htm|xwzx\/tzgg\/content_\d{3,10}|(?:20\d\d\/\d{4}|[a-f0-9]{2}\/[a-f0-9]{2})\/c\d+a\d+\/page\.htm)$/.test(url)
 }
 export function safeUrl(url: string, discovery=false) {
+  if(/^https:\/\/manage\.gsei\.com\.cn\/html\/1336\/20\d\d-\d\d-\d\d\/content-\d{4,10}\.html$/.test(url))return url
+  if(/^http:\/\/www\.jimo\.gov\.cn\/zwzt\/jyxx\/tzgg\//.test(url)&&schoolLink(url.replace(/^http:/,'https:')))return url
   if (schoolLink(url)) return url
   if (discovery && /^https:\/\/(?:[a-z0-9-]+\.)+(?:gov\.cn|edu\.cn|news\.cn|cnr\.cn|chinadaily\.com\.cn|southcn\.com|people\.com\.cn|chinanews\.com\.cn|cnhubei\.com|sina\.com\.cn|voc\.com\.cn|wenming\.cn|qq\.com|163\.com|etrading\.cn|ccgp-[a-z]+\.gov\.cn|wjjy\.cn|csedu\.cn)\/[\w./-]{4,360}$/i.test(url) && !url.includes('..') && !/^https:\/\/(?:www\.)?(?:ggzy|ccgp)\.gov\.cn\//.test(url)) return url
   if (/^https:\/\/(?:www\.hljjsfzxy\.cn|www\.nmgkjg\.cn|(?:travel|edu|www)\.cnr\.cn)\/[\w./-]+$/.test(url)&&!url.includes('..'))return url
@@ -124,11 +131,11 @@ export function publicCsv(rows: RecordRow[], now: number) {
     r.title, channelOf(r), r.kind, bidType(r), r.summary, r.province, r.detail?.buyer, r.detail?.project, r.published, r.detail?.budget,
     r.detail?.deadline, deadlineState(r, now), r.detail?.signup, r.detail?.documentsUntil, r.detail?.documentsRule,
     ...(['buyer','project','agency'] as const).map(role => rankedContacts(r).filter(c => c.role === role).map(c =>
-      [c.organization, c.person, /^\d{8}$/.test(c.phone)?c.phone+'（原文未列区号）':c.phone].filter(Boolean).join(' ')).join(' / ')),
-    r.retainedAt?'本次未更新，沿用已采集公告':!canCheck(r) ? '来源列表' : r.detail?.status === 'verified' ? '已核对标题与日期' : r.detail?.status === 'unavailable' ? '原文暂不可达' : '待核对', r.source, safeUrl(r.url,r.discovery),
+      [c.purpose, c.organization, c.person, /^\d{8}$/.test(c.phone)?c.phone+'（原文未列区号）':c.phone].filter(Boolean).join(' ')).join(' / ')),
+    r.retainedAt?'本次未更新，沿用已采集公告':!canCheck(r) ? '来源列表' : r.detail?.status === 'verified' ? '已核对标题与日期' : r.detail?.status === 'unavailable' ? '原文暂不可达' : '待核对', r.source, safeUrl(r.url,r.discovery), r.detail?.contactSource?.label, safeUrl(r.detail?.contactSource?.url||''),
   ])
   return '\uFEFF' + [
-    ['信息标题','栏目','类型','业务方向','摘要或关注点','地区','采购人','项目编号','发布日期','预算（元）','投标截止（北京时间）','截止状态','报名或参会材料截止（北京时间）','领标截止（北京时间）','申领文件期限（原文）','采购人电话','项目咨询电话','代理机构电话','核验状态','信息来源','公告链接'],
+    ['信息标题','栏目','类型','业务方向','摘要或关注点','地区','采购人','项目编号','发布日期','预算（元）','投标截止（北京时间）','截止状态','报名或参会材料截止（北京时间）','领标截止（北京时间）','申领文件期限（原文）','采购人电话','项目咨询电话','代理机构电话','核验状态','信息来源','公告链接','电话补充来源','电话补充来源网址'],
     ...data,
   ].map(line => line.map(csvCell).join(',')).join('\r\n')
 }
