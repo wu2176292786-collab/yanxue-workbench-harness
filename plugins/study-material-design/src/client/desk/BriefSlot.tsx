@@ -1,3 +1,4 @@
+import {inkEnabled} from '../ink.ts'
 import {suggestionText} from './brief.ts'
 import {Preparation} from './Preparation.tsx'
 import { useState } from 'react'
@@ -61,9 +62,7 @@ export function BriefSlot() {
   }, confirm ? '活动资料已确认' : '活动资料已暂存')
   const changeItem = (id: string, include: boolean, quantity?: number) =>
     save('setBriefItem', { id, include, quantity }, include ? '已添加建议' : '已移除建议')
-  return <>
-    <Preparation disabled={busy || !!draft}/>
-    <div className="md-brief" id="md-brief">
+  const facts=<div className="md-brief" id="md-brief">
     <style>{briefCss}</style>
     <section>
       <h3>核对活动资料</h3>
@@ -124,5 +123,8 @@ export function BriefSlot() {
       <Sources brief={brief}/>
     </section>
   </div>
+  return <>
+    <Preparation disabled={busy || !!draft}/>
+    {inkEnabled?<details className="aq-facts"><summary>核对活动资料与数量依据{draft?' · 未保存':''}</summary>{facts}</details>:facts}
   </>
 }
