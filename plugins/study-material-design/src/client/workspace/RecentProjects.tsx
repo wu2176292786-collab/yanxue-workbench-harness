@@ -102,7 +102,7 @@ export function RecentProjects({ state, sessionsOf, onOpenProject, onAllProjects
   const failed = !data && (state.status === 'error' || state.status === 'forbidden' || state.status === 'expired')
   const sorted = [...projects].sort((a, b) => b.updatedAt - a.updatedAt)
   const visible = tab === 'starred' ? sorted.filter(p => starred.has(p.projectId)) : tab === 'mine' ? sorted : []
-  const rows = visible.slice(0, 6)
+  const rows = inkEnabled ? visible : visible.slice(0, 6)
 
   return <section className="ws-section ws-card" aria-labelledby="ws-recent-title">
     <header className="ws-section-head ws-recent-head">
@@ -143,7 +143,7 @@ export function RecentProjects({ state, sessionsOf, onOpenProject, onAllProjects
         description="把策划方案发给研学 Agent，确认后项目会出现在这里。"
         action={<button type="button" className="ws-btn ws-btn-primary" onClick={onStartConversation}>去对话发起项目</button>}
       />)}
-    {!loading && !failed && rows.length > 0 && <div className="ws-proj-list">
+    {!loading && !failed && rows.length > 0 && <div key={tab} className="ws-proj-list" role="region" aria-label="项目记录" tabIndex={0}>
       {rows.map(project => <ProjectRow
         key={project.projectId}
         project={project}

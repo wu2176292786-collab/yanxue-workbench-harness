@@ -244,3 +244,16 @@ test('T02 按人数印制的胸牌在学生人数待确认时，优先确认资�
   await button('返回整套总览').click()
   assert.match(await next.innerText(),/待送审 · 4 件/)
 })
+
+test('丹青阁 · 已有稿件的项目从设计首页选稿，可返回并打开全部稿件', async t => {
+  const { page, button } = await startSet(t, { viewport: { width: 390, height: 844 } })
+  await button('设计首页').click()
+  const home = page.locator('.inkAtelier')
+  await home.getByRole('button', { name: /核对物料清单/ }).waitFor()
+  assert.equal(await home.locator('.inkDrafts button').count(), 4)
+  await home.getByRole('button', { name: /#003 学生胸牌/ }).click()
+  await button('放大画布').waitFor()
+  await button('设计首页').click()
+  await home.getByRole('button', { name: /全部稿件/ }).click()
+  await page.getByRole('region', { name: '下一步' }).waitFor()
+})
