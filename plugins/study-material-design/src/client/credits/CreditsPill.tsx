@@ -1,3 +1,4 @@
+import {inkEnabled} from '../ink.ts'
 /**
  * 顶层积分入口：右上角胶囊 + 「我的积分」面板。
  *
@@ -132,7 +133,7 @@ export function CreditsPill({ variant = 'top' }: CreditsPillProps) {
 
   const pillLabel = variant === 'dock'
     ? (summary ? `今日已用 ${formatCredits(summary.todayConsumedCredits)} 积分` : '今日已用 — 积分')
-    : (summary ? formatCredits(summary.availableCredits) : '—')
+    : (summary ? (inkEnabled && Number.isFinite(summary.availableCredits) ? summary.availableCredits.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2}) : formatCredits(summary.availableCredits)) : '—')
 
   return <div ref={wrapRef} className={`stcr-wrap stcr-wrap--${variant}`} data-st-credits="">
     {variant === 'settings' ? <button type="button" className="mini-btn pj-primary"
@@ -145,7 +146,7 @@ export function CreditsPill({ variant = 'top' }: CreditsPillProps) {
       title={unavailable ? '积分服务暂不可用（工作台未接入控制面）' : '查看我的积分'}
       onClick={toggle}
     >
-      <Diamond size={variant === 'dock' ? 14 : 17} />
+      {inkEnabled?<i aria-hidden className="inkCoin"/>:<Diamond size={variant === 'dock' ? 14 : 17} />}
       <span className="stcr-pill-num">{pillLabel}</span>
       {variant === 'top' && <span className="stcr-pill-suffix">积分</span>}
       {variant === 'top' && <span

@@ -1,3 +1,4 @@
+import {SCROLL_HEADER} from './scrollHeader.ts'
 /** 正式工作台默认启用。使用 ?ink=0 重新加载可回旧版。没有独立账号、数据缓存或 API 代理。 */
 export const inkEnabled = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('ink') !== '0'
 
@@ -475,4 +476,4 @@ html body [data-study-pages] .ws-shell .ws-top .ws-ink-find input{box-sizing:bor
  html body [data-study-pages] .ws-shell .ws-welcome h1{font-size:22px}
  html body [data-study-pages] .ws-shell .ws-welcome .hero27actions button{padding:7px 9px;min-height:38px}
 }
-` + SCENE_CSS + PARITY_CSS + DETAIL_CSS + FINISH_CSS
+` + SCENE_CSS + PARITY_CSS + DETAIL_CSS + FINISH_CSS + SCROLL_HEADER
