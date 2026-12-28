@@ -262,6 +262,10 @@ export function apply(c: any) {
       }
     }
     function action(key:string){
+      if(key==='dispatch'&&sessionId&&current()===sessionId){
+        if(window.dispatchEvent(new CustomEvent('study:dispatch',{cancelable:true,detail:sessionId})))throw Error('当前会话尚未就绪')
+        return
+      }
       const owner=wb.selected(sessionId)
       if(!card||current()!==sessionId||!owner||!('id' in owner)||owner.id!==card.id)throw Error('请重新选择当前会话的专家')
       if(key==='fill'){

@@ -40,6 +40,9 @@ export function InkPicker({card,cards,choose,action,catalog,status}:Props){
       <div>
         <header><b>请专家入席</b><button type="button" onClick={()=>{show(false);catalog()}}>群英谱 ›</button>
           <button type="button" aria-label="关闭专家选择" onClick={()=>show(false)}>×</button></header>
+        <button type="button" className="sx-invite" onClick={()=>{
+          try{action('dispatch');show(false)}catch(e){warn(e instanceof Error?e.message:'请重试')}
+        }}><span><b>智能调度</b><small>按任务邀请专家，确认分工后执行</small></span><b>›</b></button>
         {card?<div className="sx-current">
           <strong>{card.name}</strong>
           <small>{jobs[card.id]?.[1]??card.description}</small>

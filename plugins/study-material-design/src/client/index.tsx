@@ -1,3 +1,4 @@
+import {DispatchDock} from './Dispatch.tsx'
 import { DIALOGUE_CSS, InkBrand } from './InkDialogue.tsx'
 import { installWriting } from './inkWriting.ts'
 import { watchDeck } from './deckSkin.ts'
@@ -283,6 +284,16 @@ export function apply(ctx: Context): void {
     name: 'conversation.session.header', priority: SHADOW,
     inject: () => ({ hooks: { sessionList: c.sessions.list }, select, back: () => select('study-dashboard'), openWorkspace, showConversation, openSession, newSession, openProject, onCurrentDeleted, syncSession }),
   }, StudyTopBar))
+
+  if(inkEnabled)c.slots.inject('conversation.input.dock',()=>c.slots.register({
+    name:'conversation.input.dock',id:'study-dispatch',order:6
+  },(props:{sessionId?:string;session?:{sessionId?:string}})=>{
+    const id=props.sessionId??props.session?.sessionId??currentStudySession()
+    if(!id)return null
+    const scope=c.sessions.scope(id)
+    const source=scope?.get('conversation')?.input.for(scope)
+    return <DispatchDock key={id} id={id} source={source}/>
+  }))
 
   // 输入框底栏：与宿主的轮次/速度状态栏同一行，补上「今日已用积分」。
   // 不做「本次预计」——现有流水没有工具级/轮次级归因，写预估就是编数。

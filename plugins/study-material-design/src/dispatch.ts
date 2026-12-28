@@ -1,0 +1,48 @@
+import {team,type Entry,describe} from './team.ts'
+
+const intents=[
+  /策划|方案|路线|行程|需求|主题设计/,
+  /课程|教学|教案|探究|课堂|学习目标/,
+  /调度|计调|车辆|租车|大巴|排车|场地|分组|交通|用餐|转场|住宿|轮转/,
+  /费用|成本|报价|价格|预算|核价|单价|人均|每人.{0,6}元/,
+  /手册|任务单|学习单|观察记录|学生册|教师册/,
+  /物料|海报|展架|横幅|胸牌|易拉宝|条幅|旗帜|徽章|邀请函/,
+  /风险|安全|应急|预案|质检|隐患/
+]
+const stages=['requirements','curriculum','resources','','handbook','','']
+export const waves=[[0],[1,2],[3],[4,5],[6]]
+export function recommend(text:string,done:string[]=[]){
+  const clauses=text.split(/[，。；,;\n]|但是|不过/).map(s=>s.trim())
+  const negative=/(?:不用|不要|不需要|无需|暂不|跳过|不做|不含|不必)/
+  const wanted=clauses.map(s=>s.split(negative)[0]).join('，')
+  const omit=clauses.map(s=>s.match(/(?:不用|不要|不需要|无需|暂不|跳过|不做|不含|不必)(.*)/)?.[1]??'').join('，')
+  const all=/全套|整套|七位|全流程|完整.{0,10}(?:活动|研学|方案)|从头到尾/.test(wanted)
+    ||(/策划|组织|安排|设计/.test(wanted)&&/研学|冬令营|夏令营/.test(wanted)&&!/只|仅|报价/.test(wanted)&&![1,2,4,5,6].some(i=>intents[i].test(wanted)))
+  const resume=/继续|剩下|剩余|下一步|接着/.test(wanted)
+  return team.map((_,i)=>i).filter(i=>{
+    if(intents[i].test(omit))return false
+    if((all||resume)&&stages[i]&&done.includes(stages[i])&&!/重做|重新|调整|修改/.test(wanted))return false
+    return all||intents[i].test(wanted)||(resume&&!intents.some(re=>re.test(wanted)))
+  })
+}
+export function batches(ids:number[],parallel:boolean){
+  const selected=waves.map(w=>w.filter(i=>ids.includes(i))).filter(w=>w.length)
+  return parallel?selected:selected.flatMap(w=>w.map(i=>[i]))
+}
+export function orderText(goal:string,entries:Entry[],i:number){
+  // Pass only bounded non-sensitive coordination hints, never copy role-private free text.
+  const brief=Object.assign({},...entries.filter(e=>e.state==='done').map(e=>e.result?.pass))
+  const hint=describe(brief)
+  return [goal, team[i].job,hint?'已交接的建议（待核对）'+hint:''].filter(Boolean).join('\n').slice(0,420)
+}
+const fields=['notes','activity','name','name','tasks','name','fix']
+export function digest(entries:Entry[]){
+  return entries.map(e=>{
+    const i=team.findIndex(t=>t.role===e.role)
+    const draft=e.result?.draft
+    const principal=draft?.[fields[i]]
+    const value=principal&&[principal,...([2,3,5].includes(i)?[draft?.capacity,draft?.note]:[])].filter(Boolean).join(' · ')
+    const flag=e.state!=='done'?'结果待核':e.result?.pass.unpriced?'需询价':e.result?.pass.checks?'需复核':!value?'待补充':'草稿'
+    return {name:team[i].name,flag,text:value||e.result?.reply||'请核对协同记录与积分流水'}
+  })
+}

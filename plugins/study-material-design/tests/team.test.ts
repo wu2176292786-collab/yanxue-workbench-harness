@@ -119,3 +119,115 @@ test('网关达到长度上限时不接收部分结果，不自行重发',async(
   },{YX_GATEWAY_BASE_URL:'https://gateway.invalid',YX_GATEWAY_VIRTUAL_KEY:'test'}),/达到上限/)
   assert.equal(calls,1)
 })
+
+import {batches,digest,orderText,recommend} from '../src/dispatch.ts'
+const dispatch=(ids:number[])=>({...input,action:'dispatch',count:ids.length,items:ids.map(i=>({role:team[i].role,question:'古桥考察'}))})
+test('按专项、否定、已完成阶段和可用接口筛选分组',()=>{
+  assert.deepEqual(recommend('只做一张研学海报'),[5])
+  assert.deepEqual(recommend('帮我做一份研学手册，不用报价'),[4])
+  assert.deepEqual(recommend('排车并设计课程'),[1,2])
+  assert.deepEqual(recommend('你好'),[])
+  const ids=recommend('策划整套古桥研学',['requirements','curriculum'])
+  assert.deepEqual(ids,[2,3,4,5,6])
+  assert.deepEqual(batches(ids,true),[[2],[3],[4,5],[6]])
+  assert.deepEqual(batches(ids,false),[[2],[3],[4],[5],[6]])
+  assert.deepEqual(batches(recommend('策划一场60人的研学，每人200元'),true),[[0],[1,2],[3],[4,5],[6]])
+})
+test('同组两个独立任务同时进入调用，全组结束才交付结果，不重复扣费',async t=>{
+  const {store}=setup(t)
+  const pending=Promise.withResolvers<void>()
+  const seen:string[]=[]
+  const run=store.dispatch(s.key,'one',dispatch([1,2]),[job(1),job(2)],async(j,ctx,id)=>{
+    seen.push(id!)
+    assert.equal(ctx.history.length,0)
+    if(j.index===1)await pending.promise
+    return fake(j,ctx)
+  })
+  assert.equal(new Set(seen).size,2)
+  assert.equal(store.read(s.key,'one').history.filter(r=>r.state==='running').length,2)
+  await assert.rejects(store.dispatch(s.key,'one',dispatch([1,2]),[job(1),job(2)],fake))
+  await assert.rejects(store.submit(s.key,'one',{...input,version:1},job(0),fake))
+  pending.resolve()
+  const room=await run
+  assert.equal(room.version,2)
+  assert.equal(room.next,0)
+  assert.deepEqual(room.history.map(e=>e.role),team.slice(1,3).map(x=>x.role))
+  assert.deepEqual(store.read(s.key,'one').history.map(e=>e.state),['done','done'])
+  assert.equal(store.read('another','one').history.length,0)
+  const question=orderText('请协作',room.history,4)
+  assert.match(question,/建议站数 3/)
+  assert.doesNotMatch(question,/第一站/)
+})
+test('越级并发、岗位重复、未授权计费和过期版本都在调用前拒绝',async t=>{
+  const {store}=setup(t)
+  for(const ids of [[0,6],[1,1],[4,3],[1,2,4]])await assert.rejects(store.dispatch(s.key,'one',dispatch(ids),ids.map(job),fake))
+  for(const change of [{consent:''},{count:1},{stamp:'bad'},{version:2}])
+    await assert.rejects(store.dispatch(s.key,'one',{...dispatch([4,5]),...change},[job(4),job(5)],fake))
+  assert.equal(store.read(s.key,'one').version,0)
+})
+test('部分失败保留成功岗位，停止下游并等待核对',async t=>{
+  const {store}=setup(t)
+  const result=await store.dispatch(s.key,'one',dispatch([4,5]),[job(4),job(5)],async(j,ctx)=>{
+    if(j.index===4)throw Error('gateway')
+    return fake(j,ctx)
+  })
+  assert.deepEqual(result.history.map(e=>e.state),['done','uncertain'])
+  assert.equal(digest(result.history)[1].flag,'结果待核')
+  await assert.rejects(store.dispatch(s.key,'one',{...dispatch([6]),version:2},[job(6)],fake))
+})
+
+import {dispatchApi} from '../src/client/dispatch-api.ts'
+test('调度客户端串起授权、五组七岗与版本回查，切换项目后拒绝继续',async t=>{
+  const {store}=setup(t)
+  const original=globalThis.fetch
+  const win=globalThis as any
+  const prior=win.window
+  t.after(()=>{globalThis.fetch=original;win.window=prior})
+  let switched=false,requests=0,active=0,max=0
+  win.window={__studyExpertProject:async (id:string,live:()=>boolean,attach:boolean,expected:string)=>{
+    assert.equal(id,'session')
+    assert.equal(attach,false)
+    if(switched||!live()||expected&&expected!==p)throw Error('已切换')
+    return {projectId:p,name:'古桥'}
+  }}
+  const pool=permissionPool()
+  globalThis.fetch=async (url,init)=>{
+    const headers=new Headers(init?.headers)
+    const base='/study/api/projects/'+p+'/studio/desk'
+    if(init?.method==='GET'){
+      assert.equal(headers.get('x-team-session'),'session')
+      assert.equal(url,base)
+      return Response.json({ticket:pool.issue(p),dispatch:1,done:[],room:store.read(s.key,'one')})
+    }
+    assert.equal(url,base+'/team')
+    assert(pool.take(p,headers.get('x-team-ticket')!))
+    requests++
+    const data=JSON.parse(String(init?.body))
+    const tasks=data.items.map((item:any)=>job(team.findIndex(j=>item.role===j.role)))
+    const room=await store.dispatch(s.key,'one',data,tasks,async(j,c)=>{
+      active++
+      max=Math.max(max,active)
+      await Promise.resolve()
+      active--
+      return fake(j,c)
+    })
+    return Response.json(room)
+  }
+  const api=dispatchApi('session',()=>true)
+  const {snapshot,project}=await api.load()
+  const entries=[]
+  let current=snapshot
+  for(const group of batches(recommend('策划整套研学'),true)){
+    const result=await api.run(project,current,group,'古桥活动',entries)
+    entries.push(...result.rows)
+    current=result.snapshot
+  }
+  assert.equal(requests,5)
+  assert.equal(max,2)
+  assert.equal(digest(entries).length,7)
+  assert.equal(current.room.version,10)
+  await assert.rejects(api.run(project,snapshot,[0],'古桥',[]),/变化/)
+  switched=true
+  await assert.rejects(api.run(project,current,[0],'古桥',[]),/切换/)
+  assert.equal(requests,5)
+})

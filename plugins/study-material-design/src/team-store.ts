@@ -1,3 +1,4 @@
+import {waves} from './dispatch.ts'
 import {randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import {Guard} from './desk-journal.ts'
@@ -24,8 +25,46 @@ export class TeamStore{
   read(key:string,stamp:string):Room{
     const {run,...room}=this.get(key)
     const head=room.history.at(-1)
-    if(head?.state==='running'&&Date.now()-head.at>215000)head.state='uncertain'
+    if(head?.state==='running'&&Date.now()-head.at>215000){
+      for(const e of room.history)if(e.state==='running')e.state='uncertain'
+    }
     return {...room,stamp,stale:!!run&&stamp!==room.stamp}
+  }
+  // Reserve both jobs with a single compare-and-swap. Other callers still see the project lock.
+  async dispatch(key:string,stamp:string,input:any,jobs:ReturnType<typeof task>[],invoke=answer){
+    const state=this.get(key)
+    const last=state.history.at(-1)
+    if(input.version!==state.version||input.stamp!==stamp)throw stale()
+    if(last?.state==='running'&&Date.now()-last.at<=215000)throw new Guard('本项目仍在执行，请稍后同步')
+    if(last&&last.state!=='done'&&input.checked!==last.id)throw new Guard('请先在协同记录核对未完成的任务')
+    if(input.action!=='dispatch'||input.consent!=='bill-text'||input.count!==jobs.length||
+       !(jobs.length===1||waves.some(w=>w.length===2&&jobs.length===2&&w.every((k,i)=>jobs[i].index===k)))||
+       jobs.some((j,i)=>!team[j.index]||input.items?.[i]?.role!==team[j.index].role||
+         !permitted(input.items[i].question,420)||!input.items[i].question.trim()))
+      throw new Guard('请核对岗位、任务及本次计费次数')
+    if(last?.state==='running'){
+      for(const e of state.history)if(e.state==='running')e.state='uncertain'
+    }
+    const run=randomUUID()
+    const entries:RecordState['history']=jobs.map((j,i)=>({
+      id:randomUUID(),role:team[j.index].role,run,stamp,question:input.items[i].question,
+      state:'running',chain:false,at:Date.now()
+    }))
+    state.history=[...state.history.slice(jobs.length-80),...entries]
+    this.commit(key,state)
+    await Promise.all(entries.map(async (e,i)=>{
+      try{
+        e.result=await invoke(jobs[i],{question:e.question,history:[],note:state.note,goal:'',brief:{}},e.id)
+        e.state='done'
+      }catch(err){
+        e.state='uncertain'
+        e.reason=err instanceof Guard?err.message:'连接异常，请核对积分流水'
+      }
+    }))
+    // Keep an uncertain result at the tail for the existing billing acknowledgement gate.
+    state.history.splice(-entries.length,entries.length,...entries.sort((a,b)=>Number(a.state==='uncertain')-Number(b.state==='uncertain')))
+    this.commit(key,state)
+    return this.read(key,stamp)
   }
   async submit(key:string,stamp:string,input:any,t?:ReturnType<typeof task>,invoke=answer){
     const state=this.get(key)
