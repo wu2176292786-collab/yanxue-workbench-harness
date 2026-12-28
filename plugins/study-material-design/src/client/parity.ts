@@ -235,6 +235,24 @@ html body [data-study-page=settings]{background:#faf9f3;--accent-strong:#24543f;
 html body [data-radar] .rd-page .inkIntel{display:flex;justify-content:center;align-items:center;gap:6px;flex-wrap:wrap;margin:0 auto 12px}
 html body [data-radar] .rd-page .inkIntel button{color:#214339;background:none;border:none;border-radius:7px;font:16px var(--x-book);padding:9px 13px;cursor:pointer}
 html body [data-radar] .rd-page .inkIntel button:is(:hover,[aria-current=true]){background:#e0ebdc}
+/* The platform-installed 0.3.6 host owns both editors and the save-before-switch protocol. */
+html body .yxd[data-kind]{--action:#205440;--tint:#e7eee3;background:#faf8ef;color:#234537}
+html body .yxd[data-kind=handbook]{--action:#893c28;--tint:#f7e8dc}
+html body .yxd[data-kind]>.bar{background:linear-gradient(90deg,#fcf8ecef 10%,#fffaf1bc),var(--ink-scene37) center/cover;border-bottom:1px solid #d4cbb7;flex-wrap:wrap;gap:10px}
+html body .yxd[data-kind]>.bar::before{content:"研学汇报";font:22px var(--x-title);color:#173f33;white-space:nowrap}
+html body .yxd[data-kind] .bar .project{color:#2b4639;overflow-wrap:anywhere;max-width:100%}
+html body .yxd[data-kind] .bar .project small{color:#496258}
+html body .yxd[data-kind] .tabs{background:#ece8dc}
+html body .yxd[data-kind] .tabs button{color:#354f45;min-height:36px}
+html body .yxd[data-kind] .tabs button[aria-pressed=true],html body .yxd[data-kind] .actions button.main{color:#fffdf5;border-color:var(--action);background:var(--action)}
+html body .yxd[data-kind] .actions button:not(.main){border-color:#b7c2b4;color:#284738;background:#fffcf4}
+html body .yxd[data-kind] .bar button:focus-visible{outline:2px solid #a1442b;outline-offset:2px}
+@media(max-width:760px){
+ html body .yxd[data-kind]>.bar::before{display:none}
+ html body .yxd[data-kind]>.bar{padding:6px 10px;gap:5px}
+ html body .yxd[data-kind] .bar :is(.tabs,.actions){width:100%;box-sizing:border-box}
+ html body .yxd[data-kind] .bar button{flex:1;min-width:0;min-height:40px}
+}
 html body .yxd:has(.inkDeck){background:#faf9f4;color:#1f4133;padding:15px;gap:12px}
 html body .yxd .inkDeck{background:linear-gradient(90deg,#f8eddf 0%,transparent 70%),var(--ink-scene37) center/cover;padding:28px 3vw;border-radius:12px}
 html body .yxd .inkDeck h1{font:clamp(25px,3vw,42px) var(--x-title);margin:5px 0 16px}
@@ -247,7 +265,7 @@ html body [data-radar] .rd-page .inkIntel button{font-size:14px;padding:10px 4px
 html body [data-radar] .rd-page .rd-hero{background-size:cover,auto 100%;background-position:center,right;padding:12px;gap:9px}
 html body .yxd .inkDeck{padding:12px}
 html body .yxd .inkDeck h1{font-size:24px;margin-bottom:10px}
-html body .yxd .bar span{flex-basis:100%}
+html body .yxd:not([data-kind]) .bar span{flex-basis:100%}
 html body .inkBoardLine h1{font-size:22px}
 html body .sp-root .sp-head .inkReplay{font-size:12px}
 }
