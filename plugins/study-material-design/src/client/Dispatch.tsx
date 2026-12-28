@@ -1,185 +1,329 @@
-import {useEffect,useRef,useState,useSyncExternalStore} from 'react'
+import {useEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react'
 import {createPortal} from 'react-dom'
+import {ArrowLeft,ArrowUp,ArrowRight,ArrowDown,ChevronDown,ChevronRight,Check,CheckCircle2,History,Plus,Pause,Feather,LoaderCircle,Copy,PenLine,Download,ScrollText,CalendarDays,Users,Coins,BookOpen,Palette,ShieldCheck,MessageCircle,PanelsTopLeft,CloudRain,Info} from 'lucide-react'
 import {team,describe,type Entry} from '../team.ts'
 import {recommend,batches,digest} from '../dispatch.ts'
 import {dispatchApi,type DispatchApi} from './dispatch-api.ts'
 import {portrait} from './PlanReview.tsx'
 import {dispatchCSS} from './dispatch-style.ts'
+import {fields,rows,missions} from './mission.ts'
+import {riverBird} from './ink.ts'
+import {InkBrand} from './InkDialogue.tsx'
 
 type Source={state:{getSnapshot:()=>{draft:string};subscribe?:(notify:()=>void)=>()=>void}}
+type Data=Awaited<ReturnType<DispatchApi['load']>>
+type Plan={goal:string,ids:number[],step?:boolean,gate?:boolean}
+const icons=[ScrollText,CalendarDays,Users,Coins,BookOpen,Palette,ShieldCheck]
+const titles=['研学方案','课程行程表','分组与调度表','预算核对单','学生研学手册','物料设计单','安全与雨天预案']
+const tags=['方案','课程','计调','报价','手册','物料','安全']
+const names=(ids:number[])=>ids.map(i=>team[i].name).join('、')
+const role=(e:Entry)=>team.findIndex(t=>t.role===e.role)
+const content=(e:Entry)=>e.correction||[e.result?.reply,...rows(e).map(([k,t])=>fields[k]+'　'+t)].join('\n\n')
+const promptOf=(e:Entry)=>e.question.split('\n'+team[role(e)].job)[0]
+const message=(err:unknown)=>err instanceof Error?err.message:'连接异常，请核对记录'
+function download(title:string,text:string){
+ const a=document.createElement('a'),url=URL.createObjectURL(new Blob(['\uFEFF'+text],{type:'text/plain;charset=utf-8'}))
+ a.href=url;a.download=title+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)
+}
+
 export function DispatchDock({id,source,adapter,face=portrait}:{id:string,source?:Source,adapter?:DispatchApi,face?:(i:number)=>string}){
-  const draft=useSyncExternalStore(f=>source?.state.subscribe?.(f)??(()=>{}),()=>source?.state.getSnapshot().draft??'')
-  const [opened,show]=useState(false)
-  const [latest,save]=useState<Entry[]>([])
-  const [summary,view]=useState(false)
-  useEffect(()=>{
-    const open=(e:Event)=>{if((e as CustomEvent).detail===id){e.preventDefault();show(true)}}
-    const clear=()=>{save([]);show(false)}
-    window.addEventListener('study:dispatch',open)
-    window.addEventListener('study:workspace-changed',clear)
-    return ()=>{window.removeEventListener('study:dispatch',open);window.removeEventListener('study:workspace-changed',clear)}
-  },[id])
-  const suggested=recommend(draft)
-  if(!id)return null
-  return <>
-    <style>{dispatchCSS}</style>
-    {(suggested.length>0||latest.length>0)&&<div className="yd-hint">
-      {!!suggested.length&&<button type="button" onClick={()=>show(true)}>{suggested.length===1?'请'+team[suggested[0]].name:'智能调度 · 核对分工'} ›</button>}
-      {!!latest.length&&<button type="button" onClick={()=>view(!summary)}>本轮成果 · {latest.length} {summary?'收起':'查看'}</button>}
-    </div>}
-    {summary&&latest.length>0&&<Summary entries={latest}/>}
-    {opened&&createPortal(<Dispatch key={id} id={id} text={draft} face={face} adapter={adapter} close={()=>show(false)}
-      finish={entries=>{save(entries);view(false)}}/>,document.body)}
-  </>
+ const text=useSyncExternalStore(f=>source?.state.subscribe?.(f)??(()=>{}),()=>source?.state.getSnapshot().draft??'')
+ const [opened,show]=useState(false)
+ const ref=useRef<HTMLButtonElement>(null)
+ useEffect(()=>{
+   const open=(e:Event)=>{if((e as CustomEvent).detail===id){e.preventDefault();show(true)}}
+   const clear=()=>show(false)
+   window.addEventListener('study:dispatch',open)
+   window.addEventListener('study:workspace-changed',clear)
+   return ()=>{window.removeEventListener('study:dispatch',open);window.removeEventListener('study:workspace-changed',clear)}
+ },[id])
+ if(!id)return null
+ return <>
+  <style>{dispatchCSS}</style>
+  <div className="yd-hint"><button type="button" ref={ref} onClick={()=>show(true)}>{recommend(text).length?'智能调度 · 核对分工':'专家共创'}</button></div>
+  {opened&&createPortal(<River key={id} id={id} text={text} face={face} adapter={adapter} close={()=>{show(false);ref.current?.focus()}}/>,document.body)}
+ </>
 }
 
-function Summary({entries}:{entries:Entry[]}){
-  const rows=digest(entries)
-  const [copied,set]=useState('')
-  const hints=describe(Object.assign({},...entries.map(e=>e.result?.pass)))
-  const copy=()=>navigator.clipboard?.writeText(['研学协作草稿',hints,...rows.map(r=>r.name+' · '+r.flag+'　'+r.text)].join('\n'))
-    .then(()=>set('已复制')).catch(()=>set('请手动复制'))
-  return <div className="yd-summary"><b>成果汇总</b>
-    {navigator.clipboard&&<button type="button" onClick={copy}>{copied||'复制摘要'}</button>}
-    <p>{hints}</p>
-    {rows.map(r=><p key={r.name}><strong>{r.name} · {r.flag}</strong>　{r.text}</p>)}
-    <small>仅供项目组核对，未写入策划或代替审批。</small>
-  </div>
+function Reply({entry,fresh}:{entry:Entry,fresh:boolean}){
+ const text=entry.result?.reply||entry.reason||'等待回读'
+ const letters=useMemo(()=>typeof Intl.Segmenter==='function'?Array.from(new Intl.Segmenter('zh').segment(text),v=>v.segment):Array.from(text),[text])
+ const [n,set]=useState(fresh?0:letters.length)
+ useEffect(()=>{
+   if(!fresh||matchMedia('(prefers-reduced-motion: reduce)').matches){set(letters.length);return}
+   const start=performance.now(),duration=Math.min(3200,letters.length*29)
+   let raf=0
+   function draw(now:number){
+    const next=Math.ceil(letters.length*(now-start)/duration)
+    set(next)
+    if(next<letters.length)raf=requestAnimationFrame(draw)
+   }
+   raf=requestAnimationFrame(draw)
+   return ()=>cancelAnimationFrame(raf)
+ },[text,fresh,letters.length])
+ const live=n<letters.length
+ return <section data-chat-flow-kind="assistant-step"><div data-streaming={live||undefined}><div><div className="river_markdown">{letters.slice(0,n).join('')}{live&&<i className="nib"/>}</div></div></div></section>
 }
 
-function Reply({entry}:{entry:Entry}){
-  const text=entry.result!.reply
-  const letters=Array.from(text)
-  const [n,set]=useState(0)
-  useEffect(()=>{
-    if(matchMedia('(prefers-reduced-motion: reduce)').matches){set(text.length);return}
-    const start=performance.now()
-    let raf=0
-    const draw=(now:number)=>{
-      const next=Math.ceil((now-start)/24)*2
-      set(next)
-      if(next<text.length)raf=requestAnimationFrame(draw)
+function River({id,text,face,adapter,close}:{id:string,text:string,face:(i:number)=>string,adapter?:DispatchApi,close:()=>void}){
+ const alive=useRef(true),lock=useRef(false),stop=useRef(false),pin=useRef(true)
+ const [api]=useState(()=>adapter??dispatchApi(id,()=>alive.current))
+ const [data,load]=useState<Data>()
+ const [thread,threadTo]=useState(()=>crypto.randomUUID() as string)
+ const [menu,show]=useState(''),[pane,setPane]=useState('chat'),[draft,type]=useState(text),[manual,assign]=useState<number|null>(null)
+ const [plan,propose]=useState<Plan>(),[queue,keep]=useState<Plan>(),[busy,start]=useState<number[]>([])
+ const [paused,pause]=useState(false),[error,warn]=useState(''),[checked,ack]=useState(''),[saving,save]=useState(false)
+ const [focus,select]=useState<number|null>(null),[edit,write]=useState<string|null>(null),[toast,tell]=useState(''),[scrolled,jump]=useState(false)
+ const scroll=useRef<HTMLDivElement>(null),paper=useRef<HTMLDivElement>(null),input=useRef<HTMLTextAreaElement>(null)
+ const fresh=useRef(new Set<string>()),waiting=useRef<Plan|undefined>(undefined),root=useRef<HTMLDivElement>(null)
+ const project=data?.project,facts=project?.facts,snapshot=data?.snapshot,room=snapshot?.room
+ const history=(room?.history??[]).filter(e=>e.stamp===room?.stamp&&e.thread&&role(e)>=0)
+ const threads=[...new Set(history.map(e=>e.thread!))].reverse()
+ const entries=history.filter(e=>e.thread===thread)
+ const docs=team.map(t=>entries.findLast(e=>e.role===t.role&&e.state==='done'&&e.result))
+ const current=docs.filter((e):e is Entry=>!!e)
+ const count=current.length,total=new Set([...docs.flatMap((d,i)=>d?[i]:[]),...(plan?.ids??queue?.ids??[])]).size||team.length,last=room?.history.at(-1),uncertain=last?.state==='uncertain'
+ const blocked=last?.state==='running'||(uncertain&&checked!==last?.id)
+ const working=!!busy.length,parallel=snapshot?.dispatch===1
+ const pending=plan??queue
+ const liveTitle=working?paused?'本组后暂停':'协作中':error?'需核对':plan?'等你确认':queue?queue.gate?'等你确认':'已暂停':count?'已汇总':'就绪'
+ const report=()=>[project?.name+' · 项目协作草稿',describe(Object.assign({},...current.map(e=>e.result?.pass))),...current.map(e=>titles[role(e)]+' · '+team[role(e)].name+'\n'+content(e)),'仅供内部核对，未写入策划或代替审批。'].join('\n\n')
+ const notice=(t:string)=>tell(t)
+ useEffect(()=>{if(toast){const h=setTimeout(()=>tell(''),2900);return()=>clearTimeout(h)}},[toast])
+ function bottom(){const el=scroll.current;pin.current=true;jump(false);if(el)el.scrollTop=el.scrollHeight}
+ function open(i:number|null){
+   if(edit!==null&&focus!==i){notice('请先保存或取消编辑');setPane('work');return}
+   select(i);setPane('work');show('');if(paper.current)paper.current.scrollTop=0
+ }
+ function switchTo(key:string){
+   if(working||saving||edit!==null){notice('请先结束当前操作');return}
+   fresh.current.clear();threadTo(key);select(null);type('');show('');assign(null);keep(undefined);propose(undefined);pause(false);setPane('chat');pin.current=true
+ }
+ async function sync(){
+   if(lock.current)return
+   lock.current=true
+   try{
+    const res=await api.load()
+    if(!alive.current)return
+    if(data&&res.project.projectId!==data.project.projectId){close();return}
+    load(res);warn('');ack('')
+    if(data&&res.snapshot.room.version!==data.snapshot.room.version){keep(undefined);propose(undefined);select(null);write(null)}
+   }catch(e){if(alive.current)warn(message(e))}
+   finally{lock.current=false}
+ }
+ useEffect(()=>{
+   alive.current=true
+   void sync()
+   const esc=(e:KeyboardEvent)=>{if(e.key==='Escape'){show('');e.stopPropagation()}}
+   const outside=(e:PointerEvent)=>{if(!(e.target as Element).closest('.popover,.anchor'))show('')}
+   document.addEventListener('pointerdown',outside);document.addEventListener('keydown',esc,true)
+   const siblings=[...document.body.children].filter((x):x is HTMLElement=>x instanceof HTMLElement&&x!==root.current&&!x.inert&&x.contains(document.querySelector('[data-conversation-content]')))
+   siblings.forEach(x=>{x.inert=true})
+   root.current?.focus()
+   const resize=()=>{const v=window.visualViewport;if(root.current&&v){root.current.style.height=v.height+'px';root.current.style.top=v.offsetTop+'px'}}
+   window.visualViewport?.addEventListener('resize',resize);resize()
+   return()=>{alive.current=false;stop.current=true;siblings.forEach(x=>{x.inert=false});document.removeEventListener('keydown',esc,true);document.removeEventListener('pointerdown',outside);window.visualViewport?.removeEventListener('resize',resize)}
+ },[])
+ useEffect(()=>{
+  const e=scroll.current
+  if(!e)return
+  const align=()=>{if(pin.current&&e.clientHeight)bottom()}
+  const ro=new ResizeObserver(align);ro.observe(e);ro.observe(e.firstElementChild!);align()
+  return()=>ro.disconnect()
+ },[pane,thread,entries.length,working,plan,queue,error])
+ function choose(i:number|null){assign(i);show('');setPane('chat');requestAnimationFrame(()=>input.current?.focus())}
+ function prepare(value=draft,who=manual){
+   const q=value.trim()
+   if(!q||!data||saving||error||waiting.current)return
+   if(edit!==null){open(focus);notice('请先处理正在编辑的内容');return}
+   if(q.length>220){notice('需求请控制在 220 字内');return}
+   const selected=who!==null?[who]:recommend(q,snapshot?.done)
+   const carry=who===null&&!/只做|只要|仅|取消其余|不用|不做|不要|跳过/.test(q)?queue?.ids??[]:[]
+   const ids=[...new Set([...selected,...carry])]
+   const goal=queue&&q!==queue.goal&&who===null&&carry.length?queue.goal.slice(0,Math.max(0,205-q.length))+'。补充要求：'+q:q
+   const request={goal:goal.slice(-220),ids,step:queue?.step}
+   if(working){
+     waiting.current={...request,ids:selected,gate:Boolean(carry.length)}
+     stop.current=true;pause(true);notice('本组结束后核对新要求，已发出的请求仍会计费')
+   }else propose(request)
+   type('');assign(null);show('');pin.current=true;setPane('chat')
+ }
+ async function run(next:Plan){
+  if(lock.current||!data||!next.ids.length||blocked||error||edit!==null||!next.goal.trim())return
+  lock.current=true;stop.current=false;pause(false);pin.current=true
+  propose(undefined);keep(next);show('');setPane('chat')
+  let base=data.snapshot
+  const done=[...current]
+  const groups=batches(next.ids,base.dispatch===1)
+  let remaining=next.ids
+  try{
+   for(const [index,ids] of groups.entries()){
+    if(!alive.current||stop.current)break
+    start(ids)
+    const result=await api.run(data.project,base,ids,next.goal,done,checked||undefined,thread)
+    if(!alive.current)return
+    base=result.snapshot;load({...data,snapshot:base});ack('')
+    const ok=result.rows.filter(e=>e.state==='done'&&e.result)
+    for(const e of ok){fresh.current.add(e.id);done.push(e)}
+    remaining=remaining.filter(i=>!ok.some(e=>role(e)===i))
+    const gate=ids[0]<4&&groups[index+1]?.[0]>=4
+    keep(remaining.length?{...next,ids:remaining,gate}:undefined)
+    if(ok.length!==ids.length)throw Error('本组有未确认的结果，已保留完成的草稿。请先核对积分和协同记录')
+    if(gate||next.step||stop.current||!remaining.length)break
+   }
+  }catch(e){if(alive.current)warn(message(e)+'。已停止，未自动重试。')}
+  finally{
+   lock.current=false
+   if(alive.current){
+    start([]);pause(false)
+    if(waiting.current){
+     const q=waiting.current
+     waiting.current=undefined
+     propose({...q,gate:false,ids:[...new Set([...q.ids,...(q.gate?remaining:[])])]})
+     notice('已暂停，请确认调整后的分工。')
     }
-    raf=requestAnimationFrame(draw)
-    return ()=>cancelAnimationFrame(raf)
-  },[text])
-  return <section data-chat-flow-kind="assistant-step"><div data-streaming={n<text.length||undefined}><div><div className="yd_markdown">{letters.slice(0,n).join('')}</div></div></div></section>
-}
-
-const reasons=['梳理需求与活动主线','设计课程和学生任务','核对车辆、分组与容量','核算预算，列出待询价项','编写学生任务与导读','整理物料规格与用量','列出风险和待整改项']
-type Loaded=Awaited<ReturnType<DispatchApi['load']>>
-function Dispatch({id,text,close,adapter,face,finish}:{id:string,text:string,close:()=>void,adapter?:DispatchApi,face:(i:number)=>string,finish:(entries:Entry[])=>void}){
-  const dialog=useRef<HTMLDialogElement>(null)
-  const alive=useRef(true),lock=useRef(false),stop=useRef(false)
-  const [api]=useState(()=>adapter??dispatchApi(id,()=>alive.current))
-  const [loaded,load]=useState<Loaded>()
-  const [error,warn]=useState('')
-  const [goal,edit]=useState(text)
-  const [chosen,pick]=useState<number[]>()
-  const [records,set]=useState<Entry[]>([])
-  const [busy,began]=useState<number[]>([])
-  const [paused,pause]=useState(false)
-  const [step,mode]=useState(false)
-  const paper=useRef<HTMLDivElement>(null)
-  const follow=useRef(true)
-  const [checked,check]=useState('')
-  const last=loaded?.snapshot.room.history.at(-1)
-  const uncertain=last?.state==='uncertain'
-  const blocked=last?.state==='running'||(uncertain&&last?.id!==checked)
-  const parallel=loaded?.snapshot.dispatch===1
-  const ids=chosen??recommend(goal,loaded?.snapshot.done)
-  const groups=batches(ids,parallel)
-  const remaining=groups.filter(g=>g.some(i=>!records.some(e=>e.role===team[i].role)))
-  const started=!!(records.length||busy.length)
-  const done=started&&!remaining.length
-  const count=remaining.flat().length
-  const at=remaining[0]?.[0]
-  const needsCheck=at>=4&&records.some(e=>team.slice(0,4).some(t=>t.role===e.role))&&!records.some(e=>team.slice(4).some(t=>t.role===e.role))
-  useEffect(()=>{
-    alive.current=true
-    const el=dialog.current!
-    el.showModal()
-    let cancelled=false
-    api.load().then(data=>{if(!cancelled)load(data)}).catch(e=>{if(!cancelled)warn(e.message)})
-    return ()=>{cancelled=true;alive.current=false;el.close()}
-  },[api])
-  useEffect(()=>{
-    const el=paper.current
-    if(!el||!started)return
-    const align=()=>{if(follow.current)el.scrollTop=el.scrollHeight}
-    align()
-    const observer=new MutationObserver(align)
-    observer.observe(el,{subtree:true,childList:true,characterData:true})
-    return ()=>observer.disconnect()
-  },[started,busy,done])
-  async function start(){
-    if(!loaded||blocked||lock.current||!count||error||!goal.trim()||goal.length>220)return
-    lock.current=true;stop.current=false;follow.current=true;pause(false)
-    let base=loaded.snapshot
-    const entries=[...records]
-    try{
-      for(const group of remaining){
-        if(!alive.current||stop.current)break
-        const from=entries.at(-1)?.role
-        began(group)
-        if(from)window.dispatchEvent(new CustomEvent('study:team-film',{detail:{id,from,to:team[group[0]].role}}))
-        const result=await api.run(loaded.project,base,group,goal.trim(),entries,checked||undefined)
-        if(!alive.current)return
-        base=result.snapshot
-        entries.push(...result.rows.filter(e=>e.state==='done'&&e.result))
-        check('')
-        set([...entries]);load({...loaded,snapshot:base});finish([...entries])
-        if(result.rows.some(e=>e.state!=='done'||!e.result))throw Error('部分结果未确认，已保留成功的草稿')
-        const next=groups[groups.indexOf(group)+1]
-        if(step||stop.current||(group[0]<4&&next?.[0]>=4))break
-      }
-    }catch(e){if(alive.current)warn((e instanceof Error?e.message:'连接异常')+'。已停止，请核对协同记录和积分。')}
-    finally{lock.current=false;if(alive.current)began([])}
+   }
   }
-  const quit=()=>{if(lock.current){stop.current=true;pause(true)}else close()}
-  return <dialog className="yd" aria-label="专家智能调度" ref={dialog} onCancel={e=>{e.preventDefault();quit()}}>
-    <div className="yd-inner">
-      <header><button type="button" aria-label={busy.length?'暂停交接':'关闭调度'} onClick={quit}>{busy.length?'Ⅱ':'×'}</button>
-        <h2>{done?'群英合卷':started?'专家接力':'专家分工'}</h2>
-        <small>{loaded?.project.name??'核对当前项目'}{adapter?' · 示例演练':''}</small>
-      </header>
-      <div className="yd-paper" data-conversation-scroll="" ref={paper} onScroll={e=>{
-        const el=e.currentTarget
-        follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<60
-      }}>
-        {!started?<><textarea aria-label="协同目标" value={goal} onChange={e=>{edit(e.target.value);pick(undefined)}} placeholder="比如，帮我策划一场古桥研学活动" rows={3} maxLength={220}/>
-          <div className="yd-guide">按需求推荐，可点选调整 · {parallel?'同组同时处理':'当前服务逐岗处理'}</div>
-          {!!loaded?.snapshot.done?.length&&<small>已确认阶段默认跳过，可手动补选。</small>}
-          <div className="yd-people">{team.map((job,i)=>{
-            const selected=ids.includes(i)
-            return <button type="button" key={job.role} aria-pressed={selected} onClick={()=>pick(selected?ids.filter(x=>x!==i):[...ids,i])}>
-              <img alt="" src={face(i)}/><span><b>{job.name}</b><small>{reasons[i]}</small></span>
-              <i>{selected?groups.findIndex(g=>g.includes(i))+1:'＋'}</i></button>
-          })}</div>
-          {uncertain&&<label><input type="checkbox" checked={checked===last?.id} onChange={e=>check(e.target.checked?last!.id:'')}/> 已核对上一笔积分流水，重新执行可能另计费</label>}
-          <label><input type="checkbox" checked={step} onChange={e=>mode(e.target.checked)}/> 每组结束后等我确认</label>
-        </>:<>
-          <div className="yd-guide">{goal}</div>
-          <progress max={ids.length} value={records.length}/>
-          {records.map(e=>{
-            const i=team.findIndex(t=>t.role===e.role)
-            return <div className="yd-turn" key={e.id}><b><img src={face(i)} alt=""/>{team[i].name}</b>
-              <Reply entry={e}/>
-              {!!Object.keys(e.result?.draft??{}).length&&<details><summary>查看草稿</summary>{Object.entries(e.result!.draft!).map(([k,v])=><p key={k}>{fieldNames[k]??k}　{v}</p>)}</details>}
-            </div>
-          })}
-          {busy.map(i=><div className="yd-turn" key={i}><b><img alt="" src={face(i)}/>{team[i].name} · 正在处理</b>{reasons[i]}</div>)}
-          {done&&<Summary entries={records}/>}
-        </>}
-      </div>
-      <div className="yd-controls" aria-live="polite">
-        {error?<span role="alert">{error}</span>:done?<span>已完成 {records.length} 项 · 待核对</span>:busy.length?<span>{paused?'本组完成后暂停':busy.map(i=>team[i].name).join('、')+' 正在处理'}</span>:
-          <span>{goal.length>220?'请将任务缩短至 220 字以内':!count?'请选一位专家':needsCheck?'请核对上方草稿，再继续交接':!loaded?'正在读取项目':blocked?(uncertain?'请先核对上一笔积分':'本项目仍在处理，请稍后重开'):('下一组 · '+remaining[0].map(i=>team[i].name).join('、'))}
-          <small>{adapter?'示例数据':'按实际文本调用扣积分'} · {step?'本组 '+(remaining[0]?.length??0):'剩余最多 '+count} 次</small></span>}
-        <button type="button" className="yd-main" disabled={!!busy.length?paused:!error&&!done&&(blocked||!loaded||!count||!goal.trim()||goal.length>220)}
-          onClick={error||done||busy.length?quit:start}>{error?'关闭':done?'回到对话':busy.length?'暂停交接':needsCheck?'确认并继续':started?'继续交接':adapter?'开始演练':'确认执行'}</button>
-      </div>
+ }
+ async function revise(e:Entry){
+  if(!data||!edit?.trim()||lock.current)return
+  lock.current=true;save(true)
+  try{
+   const fresh=await api.revise(data.project,data.snapshot,e.id,edit)
+   if(alive.current){load({...data,snapshot:fresh});write(null);notice('已保存到云端协同草稿')}
+  }catch(err){notice(message(err));warn('保存未确认，请复制修改后再同步。')}
+  finally{lock.current=false;if(alive.current)save(false)}
+ }
+ const selected=focus!==null?docs[focus]:undefined
+ const pick=(key:string)=>show(menu===key?'':key)
+ const summary=digest(current)
+ const flight=(ids:number[],key:string,live=false)=><div key={key} className={live?'flight':'flight past'}><i/><img src={riverBird} alt=""/><span>{names(ids)}接手</span><i/></div>
+ const people=menu==='roster'||menu==='pick'?<div className={'popover expertlist '+(menu==='roster'?'roster':'')}>
+  <button onClick={()=>choose(null)}><Feather/>自动调度{manual===null&&<Check/>}</button>
+  {team.map((t,i)=><button key={t.role} onClick={()=>choose(i)}><img className="person" src={face(i)} alt=""/><span>{t.name}<small>{missions[i].action} · {titles[i]}</small></span>{manual===i&&<Check/>}</button>)}
+ </div>:null
+ const resolve=(item:Plan)=>batches(item.ids,parallel).map(names).join(' → ')
+ const lastGoal=entries.length?promptOf(entries.at(-1)!):''
+ const hero=project?.name||'正在核对项目'
+ const newRun=()=>switchTo(crypto.randomUUID())
+ const replay=(t:string)=>history.find(e=>e.thread===t)!
+ const switchBack=()=>{
+   if(edit!==null||saving){notice('请先保存或取消编辑');setPane('work');return}
+   if(working){stop.current=true;pause(true);notice('本组完成后可返回，不会继续派发');return}
+   close()
+ }
+ return <div id="river50" tabIndex={-1} ref={root} onKeyDown={e=>e.stopPropagation()}>
+  <div className="stage" data-pane={pane}>
+   <header className="mast">
+    <button className="headback" onClick={switchBack} aria-label="返回普通对话" title="返回普通对话"><ArrowLeft/></button>
+    <div className="brand"><InkBrand/></div><span className="title">研学 Agent 工作台</span>
+    <div className="nav">
+     <button className="anchor" aria-label="最近对话" onClick={()=>pick('recent')}><History/><span>最近对话</span></button>
+     <button className="dark" onClick={newRun}><Plus/>新对话</button>
+     {menu==='recent'&&<div className="popover history"><h3>本项目共创记录</h3>
+       {!threads.length&&<p className="notes">当前版本还没有共创记录</p>}
+       {threads.map(t=><button key={t} onClick={()=>switchTo(t)}><MessageCircle/><span>{new Date(replay(t).at).toLocaleString('zh-CN')}<small>{promptOf(replay(t))}</small></span>{t===thread&&<Check/>}</button>)}
+     </div>}
     </div>
-  </dialog>
+   </header>
+   <div className="tabs"><button aria-pressed={pane==='chat'} onClick={()=>setPane('chat')}><MessageCircle/>对话</button><button aria-pressed={pane==='work'} onClick={()=>setPane('work')}><PanelsTopLeft/>成果 <b>{count}</b></button></div>
+   <div className="columns">
+    <main className="conversation">
+     <div className="bar"><h2>专家对话</h2><span className="status" role="status"><i className={working?'pulse':''}/>{liveTitle}</span><div className="spacer"/>
+      <button className="anchor group" aria-label="查看协作专家" aria-expanded={menu==='roster'} onClick={()=>pick('roster')}><span>{[0,1,2,4].map(i=><img className="person" alt="" key={i} src={face(i)}/>)}</span>七位专家<ChevronDown/></button>
+      {menu==='roster'&&people}
+     </div>
+     <div className="scroll" ref={scroll} data-conversation-scroll="" onScroll={e=>{const el=e.currentTarget;pin.current=el.scrollHeight-el.clientHeight-el.scrollTop<55;jump(!pin.current)}}>
+      <div className="feed">
+      {!entries.length&&!pending&&!error&&<div className="empty">
+       <div className="brand"><InkBrand/></div>
+       <h3>{data?'这次研学，想先做什么？':'正在核对会话与项目…'}</h3>
+       {data&&<><p>已关联 · {hero}</p>
+        {['请七位专家协作，完成整套研学草案','先排半天课程，核对分组和转场','只做学生研学手册，设计一页观察任务'].map(q=><button key={q} onClick={()=>prepare(q,null)}>{q}<ArrowRight/></button>)}
+        {!!threads.length&&<button onClick={()=>switchTo(threads[0])}><History/>查看上次共创成果<ChevronRight/></button>}
+       </>}
+      </div>}
+      {entries.map((e,k)=>{
+       const i=role(e),prev=entries[k-1],ids=entries.filter(r=>r.run===e.run).map(role)
+       return <div key={e.id} style={{display:'contents'}}>
+        {(!prev||promptOf(prev)!==promptOf(e))&&<div className="mine"><div>{promptOf(e)}</div></div>}
+        {prev?.run!==e.run&&flight(ids,e.id)}
+        <article><img className="person" alt="" src={face(i)}/><div><b>{team[i].name}</b><span className="tag">{tags[i]}</span>
+         <Reply entry={e} fresh={fresh.current.has(e.id)}/>
+         {docs[i]?.id===e.id&&<button className="fold" onClick={()=>open(i)}>{e.correction?'已校订 · ':''}查看{titles[i]} <ChevronRight/></button>}
+        </div></article>
+       </div>
+      })}
+      {pending&&pending.goal!==lastGoal&&<div className="mine"><div>{pending.goal}</div></div>}
+      {working&&flight(busy,'live'+busy.join(),true)}
+      {busy.map(i=><div className="working" key={i}><img className="person" src={face(i)} alt=""/><b>{team[i].name}</b><span>{missions[i].action}中</span><i/></div>)}
+      {paused&&<p className="notes">已暂停后续交接。当前请求已发出，完成后仍会计费。</p>}
+      {error&&<div role="alert" className="error">{error}<button onClick={()=>void sync()} disabled={edit!==null}>重新同步</button></div>}
+      {last?.state==='running'&&!working&&<p className="notes">本项目还有任务在执行。<button onClick={()=>void sync()}>同步进度</button></p>}
+      {uncertain&&<label className="notes"><input type="checkbox" checked={checked===last?.id} onChange={e=>ack(e.target.checked?last.id:'')}/> 我已核对上一笔积分流水，重新执行可能另计费</label>}
+      {pending&&!working&&!error&&<article><div className="agent"><InkBrand/></div><div>
+       <b>研学 Agent</b>
+       {plan?<><div className="river_markdown">{plan.ids.length?'我建议这样分工，你可以直接调整。':'请选择需要的专家，或补充具体要求。'}</div>
+        <div className="pickroles">{team.map((t,i)=><button key={i} aria-pressed={plan.ids.includes(i)} onClick={()=>propose({...plan,ids:plan.ids.includes(i)?plan.ids.filter(j=>j!==i):[...plan.ids,i]})}>{plan.ids.includes(i)&&<Check/>}{tags[i]}</button>)}</div>
+       </>:<div className="river_markdown">{queue?.gate?'前面的草稿已就绪。请核对后再继续交接。':'已暂停，继续处理剩下的任务吗？'}</div>}
+       <div className="notes">{resolve(pending)}<br/>共 {pending.ids.length} 次文本调用，按实际用量扣积分。{batches(pending.ids,parallel).some(g=>g.length>1)?'同组并行。':''}</div>
+       <div className="choices">
+        <button className="dark" disabled={!!blocked||!pending.ids.length||saving||edit!==null} onClick={()=>void run(pending)}>{plan?'确认分工，开始协作':queue?.gate?'确认并继续':'继续协作'}<ArrowRight/></button>
+        {plan?<button onClick={()=>{type(plan.goal);propose(undefined);input.current?.focus()}}>修改需求</button>:<button onClick={()=>{keep(undefined);pause(false)}}>结束本轮</button>}
+        {plan&&<label className="notes"><input type="checkbox" checked={!!plan.step} onChange={e=>propose({...plan,step:e.target.checked})}/> 每组后等我确认</label>}
+       </div>
+      </div></article>}
+      {!pending&&!working&&!error&&!!count&&<div className="decision">
+        <b>{count} 份协作草稿已汇总</b><p>{describe(Object.assign({},...current.map(e=>e.result?.pass)))||'请逐项核对，未自动写入策划。'}</p>
+        <button className="dark" onClick={()=>open(count===1?role(current[0]):7)}>查看成果 <ArrowRight/></button>
+        <button onClick={()=>prepare('按本项目天气变化核对安全预案',6)}><CloudRain/>核对雨天预案</button>
+      </div>}
+      </div>
+     </div>
+     <div className="composer">
+      {scrolled&&<button className="jump" onClick={bottom}><ArrowDown/>回到最新</button>}
+      <div className="write">
+       <textarea ref={input} aria-label="给专家发消息" value={draft} maxLength={220} onChange={e=>type(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();prepare()}}}
+        placeholder={working?'可补充新要求，完成本组后暂停…':manual===null?'说说你的想法，例如“改成半天，60 名学生”':'请'+team[manual].name+'处理…'}/>
+       <div className="tools"><button className="anchor" aria-expanded={menu==='pick'} onClick={()=>pick('pick')}><Feather/>{manual===null?'自动调度':team[manual].name}<ChevronDown/></button>
+        {menu==='pick'&&people}<div className="spacer"/>
+        {working&&<button disabled={paused} onClick={()=>{stop.current=true;pause(true)}}><Pause/>{paused?'已暂停':'暂停'}</button>}
+        <button className="send" disabled={!draft.trim()||!data||saving||!!error||!!waiting.current} aria-label="发送" onClick={()=>prepare()}><ArrowUp/></button>
+       </div>
+      </div>
+     </div>
+    </main>
+    <aside>
+     <div className="bar"><h2>项目成果</h2><div className="spacer"/><button disabled={!count||edit!==null} onClick={()=>download(hero+'-内部草稿',report())}><Download/>导出草稿</button></div>
+     <div className="paper" ref={paper}>
+     {focus===null?<><section className="hero"><small>{facts?.school||'研学项目'}</small><h1>{hero}</h1><div>{facts?.activityDate}{facts?.headcount?<> <i/>{facts.headcount} 人</>:null} {data&&<><i/>已关联</>}</div></section>
+       <div className="meter"><span>协作进度</span><div><i style={{width:count/total*100+'%'}}/></div><strong>{count} / {total}</strong></div>
+       <section className="sheets">{team.map((r,i)=>{
+        const I=icons[i],e=docs[i],active=busy.includes(i)
+        return <button key={i} className={active?'now':e?'ready':''} onClick={()=>{if(e)open(i);else if(working)notice(active?'正在处理':'等待交接');else{choose(i);if(!draft)type('请准备'+titles[i])}}}>
+         <span className="docicon"><I/></span><span className="name"><b>{titles[i]}</b><small>{e?e.correction||digest([e])[0].text:r.name}</small></span>
+         <span className={'flag '+(e?'yes':'')}>{active?<><LoaderCircle className="spin"/>处理中</>:e?<><CheckCircle2/>{e.correction?'已校订':'已起草'}</>:pending?.ids.includes(i)?'待接手':'未开始'}</span><ChevronRight/>
+        </button>
+       })}</section>
+       <div className="footnote"><Info/>云端协同草稿供内部核对，不代替正式审批。</div>
+      </>:<div className="reading">
+       <div className="bar"><button disabled={edit!==null} onClick={()=>open(null)}><ArrowLeft/>全部成果</button><div className="spacer"/>
+        {edit===null?<>{selected&&snapshot?.revisionEdits&&<button disabled={working||saving||!!blocked} onClick={()=>write(content(selected))}><PenLine/>编辑</button>}
+        <button aria-label="复制" onClick={()=>navigator.clipboard?.writeText(selected?content(selected):report()).then(()=>notice('已复制')).catch(()=>notice('请选中文字复制'))}><Copy/></button>
+        {selected&&<button aria-label="导出本份" onClick={()=>download(titles[focus],content(selected))}><Download/></button>}</>:selected&&<><button disabled={saving} onClick={()=>write(null)}>取消</button><button className="dark" disabled={!edit.trim()||saving} onClick={()=>void revise(selected)}>保存修改</button></>}
+       </div>
+       {edit!==null?<textarea aria-label="编辑草稿" className="draft" value={edit} disabled={saving} onChange={e=>write(e.target.value)} maxLength={2400}/>:selected?<>
+         <div className="leaf"><h2>{titles[focus]}</h2><small>{team[focus].name} · {selected.correction?'已校订':'内部草稿'} · 策划 V{selected.result?.revision}</small>
+          {selected.correction?<p>{selected.correction}</p>:<><p>{selected.result?.reply}</p>{rows(selected).map(([k,v])=><div key={k}><h3>{fields[k]}</h3><p>{v}</p></div>)}</>}
+         </div><button className="follow" onClick={()=>choose(focus)}><Feather/>继续问{team[focus].name}</button>
+        </>:<div className="leaf"><h2>成果汇总</h2><small>{hero} · 内部草稿</small>
+         {current.map((e,k)=><div key={e.id}><h3><button className="part" onClick={()=>open(role(e))}>{titles[role(e)]} · {e.correction?'已校订':summary[k].flag}<ChevronRight/></button></h3><p>{e.correction||summary[k].text}</p></div>)}
+        </div>}
+      </div>}
+     </div>
+    </aside>
+   </div>
+  </div>
+  {toast&&<div role="status" className="toast">{toast}</div>}
+ </div>
 }
-const fieldNames:Record<string,string>={notes:'需求摘要',background:'课程背景',teachers:'带队教师',departure:'出发地',transportPref:'交通',title:'课程名称',objective:'目标',activity:'活动',assessment:'评价',startAt:'开始',endAt:'结束',name:'名称',capacity:'数量或容量',note:'说明',unit:'单位',tasks:'学生任务',intro:'导读',preparation:'活动准备',summary:'风险摘要',problem:'风险',fix:'整改'}
