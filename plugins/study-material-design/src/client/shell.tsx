@@ -179,8 +179,8 @@ export function StudySidebar({ collapsed, drawer, width, toggleSidebar, usePanel
     }
   }}>
     <div className="st-brand">
-      <span className="st-brand-mark" aria-hidden><img src={BRAND_MARK} alt="" /></span>
-      <div className="st-brand-text">{inkEnabled ? <span className="st-brand-word">研学实践宝</span> : <img className="st-brand-word" src={BRAND_WORDMARK} alt="研学实践宝" />}<small>AI 研学设计与运营平台</small></div>
+      <span className="st-brand-mark" aria-hidden>{inkEnabled?<em className="inkStamp">研</em>:<img src={BRAND_MARK} alt="" />}</span>
+      <div className="st-brand-text">{inkEnabled ? <span className="st-brand-word">研学实践宝</span> : <img className="st-brand-word" src={BRAND_WORDMARK} alt="研学实践宝" />}{!inkEnabled&&<small>AI 研学设计与运营平台</small>}</div>
       <button className="st-side-toggle" type="button" title={toggleLabel} aria-label={toggleLabel} aria-expanded={!collapsed} data-sidebar-toggle="" data-modal-autofocus={drawer || undefined} onClick={toggleSidebar}>
         <svg viewBox="0 0 24 24" aria-hidden="true" {...p}>{drawer
           ? <path d="m6 6 12 12M6 18 18 6" />
@@ -193,7 +193,7 @@ export function StudySidebar({ collapsed, drawer, width, toggleSidebar, usePanel
         return <div key={item.label} className="st-side-entry">
           {heading && <div className="st-side-heading">{heading}</div>}
           <button type="button" className="st-nav" aria-label={item.label} title={collapsed ? item.label : undefined} aria-current={navActive(item, active, plugins) ? 'page' : undefined} onClick={() => select(navTarget(item, plugins))}>
-            {Icon[item.icon]}<span>{collapsed && 'short' in item ? item.short : item.label}</span>
+            {Icon[item.icon]}<span>{collapsed && 'short' in item ? item.short : inkEnabled && item.id===null?'研学 Agent 工作台':item.label}</span>
           </button>
         </div>
       })}
@@ -408,7 +408,7 @@ function ProjectSwitcher({ currentId, name, useSessionList, onPick, onManage, on
   return <>
     <button ref={btnRef} type="button" className="st-projswitch" aria-haspopup="dialog" aria-expanded={open} disabled={busy}
       title="切换研学项目" onClick={() => { place(); setOpen(v => !v) }}>
-      <span className="st-title">{name}</span><span className="st-chev">{Icon.chevron}</span>
+      <span className="st-title">{inkEnabled?"切换项目":name}</span><span className="st-chev">{Icon.chevron}</span>
     </button>
     {open && anchor && createPortal(<div ref={popRef} data-study-shell="" className="st-recent-pop st-proj-pop" role="dialog" aria-label="切换研学项目"
       style={{ ...anchor, maxHeight: `calc(100dvh - ${anchor.top + 12}px)` }}>
@@ -464,9 +464,11 @@ export function StudyTopBar({ select, back, openWorkspace, useSessionList, openS
   const name = String(ws?.facts?.name ?? '新的研学项目')
   const status = !ws?.projectId ? '待开始' : '已立项'
   return <div data-study-shell="" style={{ width: '100%' }}>
+    {inkEnabled&&<div className="inkProjectName" title={name}>{name}</div>}
     <div className="st-top">
+      {inkEnabled&&<strong className="inkTalk">专家对话</strong>}
       <button type="button" className="st-iconbtn" aria-label="返回工作看板" onClick={back}>{Icon.back}</button>
-      <span className="st-proj" aria-hidden>{Icon.folder}</span>
+      {!inkEnabled&&<span className="st-proj" aria-hidden>{Icon.folder}</span>}
       <ProjectSwitcher currentId={ws?.projectId ?? null} name={name} useSessionList={useSessionList} onPick={openProject} onCurrentDeleted={onCurrentDeleted} onManage={() => select('study-projects')} />
       <span className={`st-chip${status === '已立项' ? ' done' : ''}`}>{status}</span>
       <span style={{ flex: 1 }} />

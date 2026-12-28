@@ -46,10 +46,14 @@ function remaining(plan:Plan,rows:Choice[]):Plan {
 }
 
 export function usePreparation(onCreated?: (item:DeskItem)=>void) {
-  const {doc,run,reload}=useDesk()
+  const {doc,run,reload,pickedFormat}=useDesk()
   const single=!!onCreated
-  const initial:Plan={edits:{},extra:[],single:single?'add:poster':undefined}
-  const [local,setLocal]=useState<Local>(()=>restore(doc,single) ?? {plan:initial})
+  const initial:Plan={edits:{},extra:[],single:single?'add:'+(pickedFormat??'poster'):undefined}
+  const [local,setLocal]=useState<Local>(()=>{
+    const saved=restore(doc,single)
+    if (!saved || !single || !pickedFormat || saved.pending) return saved ?? {plan:initial}
+    return {...saved,plan:{...saved.plan,single:initial.single}}
+  })
   const {plan,pending}=local
   const {rows,linked,separate,available}=checklist(doc,plan)
   const visual=visuals(doc).at(-1)

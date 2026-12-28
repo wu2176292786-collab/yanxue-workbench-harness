@@ -1,6 +1,8 @@
+import {Atelier} from './Atelier.tsx'
+import {inkEnabled} from '../ink.ts'
 import {resumePreparation} from './usePreparation.ts'
 import { VisualSlot } from './VisualSlot.tsx'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { deskView } from './entry.ts'
 import { Layers, Image, History, LayoutGrid } from 'lucide-react'
 import { DeskContext, type DeskIntent, type DeskContextValue } from './context.tsx'
@@ -16,8 +18,10 @@ function remembered(doc:DeskContextValue['doc']):DeskIntent {
 
 export function ProjectDesk(props: Omit<DeskContextValue, 'intent' | 'setIntent'>) {
   const { doc } = props
+  const [pickedFormat,choose]=useState<string>()
   const fields = doc.brief?.fields
   const [intent, setIntent] = useState<DeskIntent>(props.proposalRowId ? 'brief' : resumePreparation(doc) ?? remembered(doc))
+  useEffect(()=>{if(intent!=='add')choose(undefined)},[intent])
   const empty = !items(doc).length
   const intro = empty && intent==='overview'
   const summary = <>
@@ -25,10 +29,11 @@ export function ProjectDesk(props: Omit<DeskContextValue, 'intent' | 'setIntent'
     <p>{[fields?.school.value ?? doc.project.school, fields?.activityDate.value ?? doc.project.activityDate,
       fields?.location.value ?? doc.project.location, fields?.headcount.value && fields.headcount.value+' 人'].filter(Boolean).join(' · ')}</p>
   </>
-  return <DeskContext.Provider value={{...props, intent, setIntent}}>
+  return <DeskContext.Provider value={{...props, pickedFormat, intent, setIntent}}>
     <div className="md-home" data-intro={intro} data-view={intent}>
-      {intro && summary}
-      <div className="md-paths" role="navigation" aria-label="设计视图">
+      {inkEnabled&&intent==='overview'&&<Atelier summary={summary} choose={kind=>{choose(kind);setIntent("add")}}/>}
+      {intro && !inkEnabled && summary}
+      {(!inkEnabled||intent!=='overview')&&<div className="md-paths" role="navigation" aria-label="设计视图">
         {!intro && <button type="button" aria-pressed={intent==='overview'} onClick={()=>setIntent('overview')}>
           <LayoutGrid size={16}/>{intent==='overview'?'整套总览':'返回整套总览'}
         </button>}
@@ -41,7 +46,7 @@ export function ProjectDesk(props: Omit<DeskContextValue, 'intent' | 'setIntent'
         {!empty && <button type="button" disabled={!hasRecent(doc)} onClick={() => setIntent('recent')}>
           <History size={16}/>继续设计
         </button>}
-      </div>
+      </div>}
       {intent==='brief' && summary}
       <BriefSlot />
       {intent==='brief' && <VisualSlot />}

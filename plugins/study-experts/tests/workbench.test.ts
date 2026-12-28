@@ -148,3 +148,23 @@ test('点击第三条示例仅填入选中的推荐，已写文本不变', () =>
   assert.throws(() => workbench.summon('unknown'), /不可用/)
   assert.equal(workbench.selected('A')?.name, '研学资源计调师')
 })
+
+test('阶段交接只切换当前会话且保留用户修改过的草稿', () => {
+  const { chat, screen, workbench } = workspace()
+  workbench.summon('planning-designer')
+  assert.ok(chat.draft)
+  assert.equal(workbench.handoff('A', 'course-designer'), true)
+  assert.equal(workbench.selected('A')?.id, 'course-designer')
+  assert.equal(chat.draft, '')
+  workbench.summon('course-designer')
+  chat.draft += '保留这条问题'
+  const before = chat.draft
+  assert.equal(workbench.handoff('A', 'resource-coordinator'), false)
+  assert.equal(workbench.selected('A')?.id, 'course-designer')
+  assert.equal(chat.draft, before)
+  assert.deepEqual(chat.attachments, ['已确认方案.pdf'])
+  screen.session = 'B'
+  assert.equal(workbench.handoff('A', 'resource-coordinator'), false)
+  assert.equal(workbench.handoff('B', 'no-such-role'), false)
+  assert.equal(workbench.selected('B'), undefined)
+})

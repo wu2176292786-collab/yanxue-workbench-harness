@@ -113,13 +113,20 @@ function Article({row,aggregate}:{row: RecordRow;aggregate: boolean}) {
 }
 
 type Archive = { result: SearchResult; details: Detail[] }
-interface Props { onBack: () => void; archive?: Archive }
+interface Props { onBack: () => void; archive?: Archive; section?:number; onSection?:(s:number)=>void }
 type Sort = 'priority' | 'newest' | 'deadline' | 'budget'
-export function SkillPanel({onBack, archive}: Props) {
+export function SkillPanel({onBack, archive,section,onSection}: Props) {
   const [reports,setReports]=useState(true)
-  const [daily,setDaily]=useState(true)
-  const [schoolOnly,setSchoolOnly]=useState(archive?.result.schoolOnly===true)
+  const [daily,setDaily]=useState(section!==2)
+  const [schoolOnly,setSchoolOnly]=useState(archive?.result.schoolOnly===true||section===3)
   const changeMode=()=>{setLoading(true);setScan(null);setDetails(new Map());setSchoolOnly(!schoolOnly);setReports(true);setDaily(true);setAttempt(0)}
+  useEffect(()=>{
+    if(archive||!section)return
+    if((section===3)!==schoolOnly){
+      setLoading(true);setScan(null);setDetails(new Map());setSchoolOnly(section===3);setAttempt(0)
+    }
+    setReports(true);setDaily(section!==2);clear()
+  },[section])
   const [days,setDays] = useState(30)
   const [scan,setScan] = useState<SearchResult | null>(archive?.result ?? null)
   const [details,setDetails] = useState<Map<string,Detail>>(()=>new Map(archive?.details.map(d=>[d.id,d])))
@@ -256,9 +263,9 @@ export function SkillPanel({onBack, archive}: Props) {
       <button type="button" className="rs-back" onClick={onBack} aria-label="返回商机雷达" title="返回商机雷达"><ArrowLeft size={19}/></button>
       <div className="rs-caption"><h1>{schoolOnly?'校方项目电话':daily?reports?'研学招标与情报日报':'中小学研学精选':'全国研学信息'}</h1><p>{archive?'实测快照':'公开来源'}{scan&&'　'+scan.from+' 至 '+scan.to}</p></div>
       <div className="rs-actions">
-        {!archive&&daily&&<button type="button" className="sk-directory" onClick={changeMode}><Phone size={15}/>{schoolOnly?'返回研学日报':'公开电话查询'}</button>}
+        {!archive&&daily&&<button type="button" className="sk-directory" onClick={()=>onSection?onSection(schoolOnly?1:3):changeMode()}><Phone size={15}/>{schoolOnly?'返回研学日报':'公开电话查询'}</button>}
         {!schoolOnly&&daily&&!reports&&<button type="button" onClick={()=>setReports(true)}>返回报表</button>}
-        {!schoolOnly&&<button type="button" className="sk-switch" onClick={()=>{setDaily(!daily);clear()}}>{daily?'全国信息库':'返回研学日报'}</button>}
+        {!schoolOnly&&<button type="button" className="sk-switch" onClick={()=>{if(onSection)onSection(daily?2:1);else{setDaily(!daily);clear()}}}>{daily?'全国信息库':'返回研学日报'}</button>}
         {!archive && <>
           {!schoolOnly&&<select aria-label="抓取时间范围" value={days} onChange={e=>{clear(); setScan(null); setDetails(new Map()); setDays(Number(e.target.value))}}>
             {[7,30,90,365].map(n=><option key={n} value={n}>{n===365?'近一年':'近 '+n+' 天'}</option>)}

@@ -1,3 +1,5 @@
+import {createFlight,roles,expertKeys} from './flight.js'
+import {FILM_STYLE} from './filmStyle.ts'
 import {portrait} from './portraits.ts'
 import { useState, useSyncExternalStore } from 'react'
 import { catalogPath, type ExpertCard } from '../shared/catalog.ts'
@@ -69,6 +71,11 @@ export function apply(c: any) {
     }
     update()
   }
+  const useInk=typeof window!=='undefined' && !!window.location && new URLSearchParams(window.location.search).get('ink')!=='0'
+  let movie:ReturnType<typeof createFlight>|undefined
+  let pendingFlight:number|undefined
+  const cancel=()=>{if(pendingFlight!==undefined)window.clearTimeout(pendingFlight);movie?.destroy();movie=undefined}
+  const film=()=>movie??(movie=createFlight(portrait))
   function current() {
     const {byId} = c.sessions.list.getSnapshot()
     return Object.keys(byId).find(id => byId[id]?.retainedBy?.mainView > 0)
@@ -90,7 +97,25 @@ export function apply(c: any) {
   })
   c.effect(() => {
     const style = document.createElement('style')
-    style.textContent = styles
+    style.textContent = styles+(useInk?FILM_STYLE:'')
+    const stageChange=(e:Event)=>{
+      const {stage,projectId,rev,preview}=(e as CustomEvent).detail??{}
+      if(!Number.isInteger(stage)||stage<0||stage>5||!projectId)return
+      const session=current()
+      if(document.querySelector('.sp-root')?.getAttribute('data-ink-project')!==projectId)return
+      cancel()
+      if(preview){ film().preview(stage,{rev});return }
+      const target=expertKeys[roles[stage+1]!]
+      if(!session || (target&&!wb.handoff(session,target)))return
+      update()
+      pendingFlight=window.setTimeout(()=>{
+        if(current()===session&&document.querySelector('.sp-root')?.getAttribute('data-ink-project')===projectId&&!document.hidden)film().send(stage,{rev})
+      },matchMedia('(prefers-reduced-motion: reduce)').matches?0:950)
+    }
+    if(useInk){
+      window.addEventListener('study:stage-confirmed',stageChange)
+      window.addEventListener('study:workspace-changed',cancel)
+    }
     document.head.appendChild(style)
     const bridge = window as Window & { __studyExpertSubmission?: typeof wb.submission }
     bridge.__studyExpertSubmission = wb.submission
@@ -101,6 +126,9 @@ export function apply(c: any) {
     window.addEventListener('focus', refresh)
     return () => {
       disposed = true
+      cancel()
+      window.removeEventListener('study:stage-confirmed',stageChange)
+      window.removeEventListener('study:workspace-changed',cancel)
       window.clearInterval(timer)
       window.removeEventListener('focus', refresh)
       style.remove()
@@ -118,7 +146,15 @@ export function apply(c: any) {
     const [error, setError] = useState('')
     async function summon(id: string, example = 0) {
       try {
+        const session=current()
+        const prev=session&&wb.selected(session)
+        const from=prev && typeof prev==='object' && 'id' in prev?expertKeys.indexOf(String(prev.id)):-1
         await wb.summon(id, example)
+        const to=expertKeys.indexOf(id)
+        if(useInk&&session===current()&&from>=0&&to>=0&&from!==to){
+          cancel()
+          film().send(Math.max(0,roles.indexOf(from)),{},{from,to})
+        }
       } catch (e) {
         setError(e instanceof Error ? e.message : '召唤失败，请重试')
       }
@@ -185,8 +221,9 @@ export function apply(c: any) {
   }
   function Dock({sessionId}: {sessionId: string}) {
     const selected = useSyncExternalStore(subscribe, () => wb.selected(sessionId), () => undefined)
+    const card=selected&&'id' in selected?catalog.cards.find(card=>card.id===selected.id):undefined
     return <div className="sx-dock">
-      <button type="button" onClick={() => c.layout.selectPanel(panel)}>{selected?.name ?? '＋ 选择专家'}</button>
+      <button type="button" onClick={() => c.layout.selectPanel(panel)} title={selected?.name??'选择专家'}>{useInk&&card&&<img alt="" src={portrait(card.id,card.avatar)}/>}<span>{useInk&&card?card.name.replace(/^研学/,''):selected?.name??'＋ 选择专家'}</span></button>
       {selected && <button type="button" aria-label="移除专家" onClick={() => { wb.remove(sessionId); update() }}>×</button>}
     </div>
   }

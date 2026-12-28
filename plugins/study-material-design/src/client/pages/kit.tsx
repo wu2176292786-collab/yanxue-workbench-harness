@@ -161,9 +161,13 @@ export function Menu({ anchorRef, open, onClose, items, label }: {
 export const IconDots = () => <Ellipsis width={16} height={16} strokeWidth={2.2} aria-hidden />
 
 /** 页面外壳：白色底 + 可滚动 + 统一内边距。 */
-export function PageFrame({ id, children }: { id: string; children: ReactNode }) {
-  return <div className="study-page-host" data-study-pages="" data-study-page={id}>
-    <div className="study-page-inner">{children}</div>
+import {GuildBand,guildIds} from '../GuildBand.tsx'
+import {inkEnabled} from '../ink.ts'
+export function PageFrame({ id, children, select }: { id: string; children: ReactNode; select?:(id:string|null)=>void }) {
+  const scene=inkEnabled?guildIds.indexOf(id):-1
+  const enter=(i:number)=>i===4?window.dispatchEvent(new CustomEvent('study:ink-guild',{detail:'study-context'})):select?.('study-'+guildIds[i])
+  return <div className={scene<0?"study-page-host":"study-page-host guild27 school"+scene} data-study-pages="" data-study-page={id}>
+    <div className="study-page-inner">{scene>=0&&<GuildBand key={id} index={scene} go={enter}/>}{children}</div>
     <ToastHost />
   </div>
 }

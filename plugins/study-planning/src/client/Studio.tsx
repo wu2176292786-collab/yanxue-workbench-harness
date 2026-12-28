@@ -410,15 +410,19 @@ function StudioSession({ sessionId, askAgent, useProjection, target }: StudioPro
   const confirm = async () => {
     if (reason) return
     if (await ctx.post(`stages/${view}/confirm`)) {
-      if(showInk) setPass({id:snap.projectId,from:index,label:stage.label,stamp:Date.now()})
+      if(showInk){
+        setPass({id:snap.projectId,from:index,label:stage.label,stamp:Date.now()})
+        window.dispatchEvent(new CustomEvent('study:stage-confirmed',{detail:{projectId:snap.projectId,stage:index}}))
+      }
       if(index < ORDER.length - 1) setView(ORDER[index + 1]!)
     }
   }
 
-  return <div className="sp-root" key={snap.projectId}>
+  return <div className="sp-root" data-ink-project={showInk?snap.projectId:undefined} key={snap.projectId}>
     <header className="sp-head">
       <div className="sp-head-top">
         <div className="sp-head-main">
+          {showInk&&<button type="button" className="inkReplay" onClick={()=>window.dispatchEvent(new CustomEvent('study:stage-confirmed',{detail:{preview:true,projectId:snap.projectId,stage:index,rev:snap.revision}}))}>▷ 交接预览</button>}
           {projects.length > 1
             ? <select title={snap.projectName} className="sp-project" value={snap.projectId} aria-label="切换项目" onChange={e => void switchProject(e.target.value)}>
                 {!projects.some(p => p.projectId === snap.projectId) && <option value={snap.projectId}>{snap.projectName}</option>}

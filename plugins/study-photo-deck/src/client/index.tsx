@@ -179,6 +179,8 @@ function Wizard({ project, intent, close, refresh }: { project: Project; intent:
 let queued: Intent | undefined
 const listeners = new Set<(intent: Intent) => void>()
 function DeckPage() {
+  const ink=typeof window!=='undefined'&&!!window.location&&new URLSearchParams(window.location.search).get('ink')!=='0'
+  const [editing,edit]=useState(false)
   const [project, setProject] = useState<Project>()
   const [intent, setIntent] = useState<Intent>()
   const [error, setError] = useState('')
@@ -212,7 +214,8 @@ function DeckPage() {
   const id = project.projectId
   const mismatch = intent?.projectId && intent.projectId !== id
   return <div className="yxd"><style>{css}</style>
-    <div className="bar"><span>{error || (mismatch ? '项目已切换，请核对后重新设计' : id ? project.name : '当前是草稿空间，请先在研学项目中选择项目，或点击“内容”手动生成。')}</span>
+    {ink&&!editing&&<section className="inkDeck"><h1>研学汇报</h1><button type="button" onClick={()=>edit(true)}>开始设计 →</button></section>}
+    <div className="bar">{ink&&editing&&<button type="button" onClick={()=>edit(false)}>返回入口</button>}<span>{error || (mismatch ? '项目已切换，请核对后重新设计' : id ? project.name : '当前是草稿空间，请先在研学项目中选择项目，或点击“内容”手动生成。')}</span>
       {id && <><button onClick={() => setIntent({ projectId: id, photos: true })}>批量配图</button><button className="main" onClick={() => setIntent({ projectId: id })}>设计 PPT</button></>}
     </div>
     <iframe title="实景 PPT 工作区" src={apiUrl(id, '')} key={id + ':' + reload} allow="clipboard-write"/>

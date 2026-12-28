@@ -2,6 +2,7 @@
  * 企业空间主页面：四个标签——供应商资源库 / 研学方案参考库 / 企业经营档案 / 学到的内容。
  * 打开时读取 sessionStorage 'yx:context-tab' 决定默认标签（读后删除）。顶部数字来自概览接口，失败时只是不显示数字。
  */
+import {GuildBand,guildIds} from '../../../study-material-design/src/client/GuildBand.tsx'
 import { useEffect, useState, type ReactNode } from 'react'
 import { BookOpenText, Brain, Building2, Truck } from 'lucide-react'
 import { ctxApi, type Overview } from './api.ts'
@@ -47,8 +48,10 @@ export function ContextPage({ askAgent }: { askAgent?: AskAgent } = {}) {
     { key: 'profile', title: '企业经营档案', icon: <Building2 size={20} />, sub: o ? (o.profile.revision ? <>已填写 {o.profile.filledFields}/{o.profile.totalFields} 项</> : <em>还没有填写</em>) : '企业介绍、资质、品牌、规范' },
     { key: 'learning', title: '学到的内容', icon: <Brain size={20} />, sub: 'Agent 学到的偏好与做法，可撤销' },
   ]
-  return <div data-ctx="">
+  const ink=typeof window!=='undefined'&&!!window.location&&new URLSearchParams(window.location.search).get('ink')!=='0'
+  return <div data-ctx="" className={ink?'guild27 school4':undefined}>
     <div className="cx-page">
+      {ink&&<GuildBand index={4} go={i=>window.dispatchEvent(new CustomEvent('study:ink-guild',{detail:'study-'+guildIds[i]}))}/>}
       <header className="cx-head">
         <div className="cx-logo"><Building2 size={28} /></div>
         <div>
