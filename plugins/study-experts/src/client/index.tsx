@@ -75,6 +75,8 @@ export function apply(c: any) {
   }
   const useInk=typeof window!=='undefined' && !!window.location && new URLSearchParams(window.location.search).get('ink')!=='0'
   const invoked = new Map<string,string>()
+  const requested = new Map<string,{role:string;sequence:number}>()
+  let sequence=0
   let movie:ReturnType<typeof createFlight>|undefined
   let pendingFlight:number|undefined
   const cancel=()=>{if(pendingFlight!==undefined)window.clearTimeout(pendingFlight);movie?.destroy();movie=undefined}
@@ -116,7 +118,15 @@ export function apply(c: any) {
         if(current()===session&&document.querySelector('.sp-root')?.getAttribute('data-ink-project')===projectId&&!document.hidden)film().send(stage,{rev})
       },matchMedia('(prefers-reduced-motion: reduce)').matches?0:950)
     }
+    const teamFilm=(e:Event)=>{
+      const {id,from,to}=(e as CustomEvent).detail??{}
+      const a=expertKeys.indexOf(from),b=expertKeys.indexOf(to)
+      if(!id||current()!==id||a<0||b<0||a===b)return
+      cancel()
+      film().send(Math.max(0,roles.indexOf(a)),{},{from:a,to:b})
+    }
     if(useInk){
+      window.addEventListener('study:team-film',teamFilm)
       window.addEventListener('study:stage-confirmed',stageChange)
       window.addEventListener('study:workspace-changed',cancel)
     }
@@ -131,6 +141,7 @@ export function apply(c: any) {
     return () => {
       disposed = true
       cancel()
+      window.removeEventListener('study:team-film',teamFilm)
       window.removeEventListener('study:stage-confirmed',stageChange)
       window.removeEventListener('study:workspace-changed',cancel)
       window.clearInterval(timer)
@@ -153,9 +164,15 @@ export function apply(c: any) {
         const session=current()
         const prev=session&&wb.selected(session)
         const from=prev && typeof prev==='object' && 'id' in prev?expertKeys.indexOf(String(prev.id)):-1
-        await wb.summon(id, example, useInk&&example===undefined?instruction(id):undefined)
+        const boardOnly=useInk&&example===undefined&&!!instruction(id)
+        await wb.summon(id,example,undefined,boardOnly)
         const active=current()
-        if(active&&useInk){invoked.set(active,id);update()}
+        if(active&&useInk){
+          invoked.set(active,id)
+          if(boardOnly)requested.set(active,{role:id,sequence:++sequence})
+          else requested.delete(active)
+          update()
+        }
         const to=expertKeys.indexOf(id)
         if(useInk&&session===current()&&from>=0&&to>=0&&from!==to){
           cancel()
@@ -185,7 +202,7 @@ export function apply(c: any) {
      <p>{desc}</p>
      <div className="gtags">{c.tags.map(t=><span key={t}>{t}</span>)}</div>
      <div className="gfoot"><button aria-haspopup="dialog" aria-expanded={open} onClick={toggle}>{open?'收起示例':'查看示例'} <i/></button>
-     <button className="gcta sx-go" aria-label={'开始对话 · '+c.name} onClick={()=>summon(c.id)}>开始对话 <span aria-hidden="true">↗</span></button></div>
+     <button className="gcta sx-go" aria-label={'开始任务 · '+c.name} onClick={()=>summon(c.id)}>开始任务 <span aria-hidden="true">↗</span></button></div>
      {open&&<ExampleDialog card={c} dismiss={()=>setDetail(undefined)} pick={i=>void summon(c.id,i)}/>}
     </article>
    })}</div>
@@ -236,12 +253,19 @@ export function apply(c: any) {
   function Mission(props:{sessionId?:string;session?:{sessionId?:string};input?:{draft?:string}}){
     const id=props.sessionId??props.session?.sessionId??current()??''
     const selected=useSyncExternalStore(subscribe,()=>wb.selected(id),()=>undefined)
+    const request=useSyncExternalStore(subscribe,()=>requested.get(id),()=>undefined)
     const invokedId=useSyncExternalStore(subscribe,()=>invoked.get(id),()=>undefined)
     if(!id||!selected||!('id' in selected))return null
     const card=catalog.cards.find(c=>c.id===selected.id)
     if(!card)return null
     const active=()=>{const owner=wb.selected(id);return current()===id&&!!owner&&'id' in owner&&owner.id===selected.id}
     return <TaskCard key={id+':'+selected.id} id={id} card={card} attach={invokedId===selected.id}
+      sequence={request?.sequence}
+      autoOpen={consume=>{
+        if(!request||request.role!==selected.id||requested.get(id)!==request)return false
+        if(consume)requested.delete(id)
+        return true
+      }}
       peers={catalog.cards} relay={key=>{
         const from=expertKeys.indexOf(card.id),to=expertKeys.indexOf(key)
         if(from<0||to<0||!active()||!wb.handoff(id,key))return false

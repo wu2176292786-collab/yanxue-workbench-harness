@@ -67,7 +67,7 @@ export function formFor({plan:p,book}:Data,route:number,entry:Entry,target=''):F
     const text=r.section==='m01'?d.background:r.section==='m08'?d.activity:d.preparation
     field('content','方案正文',text||reply,p.proposal.find(m=>m.key===r.section)?.section?.content,4000,true,'long')
   }else if(r.chapter){
-    field('content','学生版章节正文',d[r.chapter]||reply,book.chapters[r.chapter]?.content,4000,true,'long')
+    field('content','学生版章节正文',d[r.chapter]||(entry.result.draft?'':reply),book.chapters[r.chapter]?.content,4000,true,'long')
   }else{
     field('summary','审查摘要',d.summary||reply,p.review?.summary,600,true,'long')
     field('problem','新增问题（可选）',d.problem,'',400,false,'long')

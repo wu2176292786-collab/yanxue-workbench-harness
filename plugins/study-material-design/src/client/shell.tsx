@@ -477,7 +477,7 @@ export function StudyTopBar({ select, back, openWorkspace, showConversation, use
     ? <ConversationLink key={JSON.stringify([sessionId,ws.projectId])} id={sessionId} project={ws.projectId}/>
     : <span className={`st-chip${status === '已立项' ? ' done' : ''}`}>{status}</span>
   const team = ws?.teamEnabled && ws.projectId && sessionId &&
-    <TeamButton key={ws.projectId+sessionId} project={ws.projectId} session={sessionId} name={name}/>
+    <TeamButton key={ws.projectId+sessionId} facts={[ws.facts?.school,ws.facts?.activityDate,ws.facts?.headcount && ws.facts.headcount+' 人'].filter(Boolean).join(' · ')} project={ws.projectId} session={sessionId} name={name}/>
   const backButton = <button type="button" className="st-iconbtn" aria-label="返回工作看板" title="返回工作看板" onClick={back}>{Icon.back}</button>
   const chats = <>
     <NewChatButton onCreate={newSession} />

@@ -32,7 +32,7 @@ dialog.yx-team{margin:auto;padding:0;background:#f8f6ee;color:#203d35;width:min(
 .yx-team [role=alert]{color:#9c331d}
 @media(max-width:720px){dialog.yx-team{width:100vw;height:100dvh;border-radius:0}.yx-team .yt-split{display:block}.yx-team section{margin-bottom:18px}.yx-team .yt-body,.yx-team header,.yx-team footer{padding:10px 12px}.yx-team footer{padding-bottom:max(10px,env(safe-area-inset-bottom))}.yx-team textarea,.yx-team select{font-size:16px}.yx-team button{min-height:42px}}
 dialog.yx-team{width:min(1150px,96vw);height:min(920px,96dvh);border-radius:12px;background:#f7f5ec}
-.yx-team header{background:linear-gradient(90deg,#f8f6eb 5%,#faf8eeeb 34%,#f7f5ea35 77%,#faf9f3a8),url(/study/team-ink/bridge.jpg) right 50% / 74% auto no-repeat;padding:17px 26px}
+.yx-team header{background:linear-gradient(90deg,#f8f6eb 5%,#faf8eeeb 34%,#f7f5ea35 77%,#faf9f3a8),url(/study/team-ink/bridge.jpg) right 50% / 74% auto no-repeat;padding:12px 24px}
 .yx-team h2,.yx-team h3,.yx-team .yt-volumes button,.yx-team .yt-modes button{font-family:'Xuanhe Shoujin','STKaiti','Kaiti SC','KaiTi','Songti SC',serif}
 .yx-team header h2{font-size:29px;display:flex;align-items:center;gap:12px}
 .yx-team header i{font:normal 12px/1.25 'STKaiti',serif;color:#fff9e9;background:#a8402b;padding:3px;writing-mode:vertical-rl;transform:rotate(-5deg);box-shadow:0 0 0 1px #a8402b;border:1px solid #f3e6d2;border-radius:3px}
@@ -85,5 +85,73 @@ dialog.yx-team{width:100vw;height:100dvh;border-radius:0}
 .yx-team .yt-save .yt-line{gap:5px}
 .yx-team .yt-save small{display:none}
 .yx-team .yt-save{max-height:34dvh;overflow:auto}
+}
+.yx-team .yt-modes button:nth-child(3){margin:0;font:17px var(--x-title,'Kaiti SC',serif)}
+.yx-team .yt-modes button:last-child:not([aria-pressed]){margin-left:auto;font:13px system-ui}
+.yx-team .ym-board{padding:0;background:#fffef8;scroll-padding-block:12px}
+.yx-team .ym-result .ym-jump{display:block;color:#27503b;background:#f0f4ea;margin:8px 0}
+.yx-team .ym-tabs{display:flex;gap:5px;padding:10px 15px;border-bottom:1px solid #dcdac9;overflow-x:auto;scrollbar-width:thin}
+.yx-team .ym-tabs button{flex:1 0 auto;display:flex;align-items:center;gap:7px;border-color:transparent;padding:5px 8px;font:600 15px/1.5 'Songti SC',serif;text-align:left}
+.yx-team .ym-tabs button[aria-pressed=true]{border-color:#b5c8af;background:#eef3e9;box-shadow:inset 3px 0 #a33e27}
+.yx-team .ym-tabs img{width:40px;height:44px;object-fit:contain}
+.yx-team .ym-tabs small{display:block;font:12px system-ui;color:#786137}
+.yx-team .ym-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);min-height:calc(100% - 80px);font-size:15px;line-height:1.75}
+.yx-team .ym-grid section{margin:0;padding:17px 25px}
+.yx-team .ym-ask{background:linear-gradient(135deg,#faf9ef,#fffdf7);border-right:1px solid #dcdac9}
+.yx-team .ym-identity{display:flex;align-items:center;gap:14px}
+.yx-team .ym-identity img{width:74px;height:74px;object-fit:contain}
+.yx-team .ym-identity h3{font:600 21px/1.5 'Songti SC',serif;margin:0}
+.yx-team .ym-identity small,.yx-team .ym-note{color:#80562d}
+.yx-team .ym-facts,.yx-team .ym-transfer{color:#25523d;background:#edf2e9;padding:9px 13px;border-left:2px solid #789476}
+.yx-team .ym-grid fieldset{padding:0;border:0;min-width:0;margin:10px 0}
+.yx-team .ym-grid legend{padding:0;font-weight:600}
+.yx-team .ym-grid button{font-size:14px;padding:6px 11px;border-radius:6px}
+.yx-team .ym-grid fieldset button{margin:5px 6px 0 0}
+.yx-team .ym-grid button[aria-pressed=true]{border-color:#33654b;box-shadow:inset 0 0 0 1px #33654b}
+.yx-team .ym-ask textarea,.yx-team .ym-transfer textarea{padding:8px 10px;line-height:1.5}
+.yx-team .ym-begin{display:block;font-size:14px;margin-block:8px}
+.yx-team .ym-ask input{accent-color:#20553f}
+.yx-team .ym-grid .yt-main{min-height:44px;box-shadow:inset 0 0 0 2px #205244,inset 0 0 0 3px #b5ac79;font-weight:600}
+.yx-team .ym-submit{position:sticky;bottom:0;background:#fffdf7;padding:6px 0}
+.yx-team .ym-start{display:block;width:100%;margin-top:8px}
+.yx-team .ym-paper h3{font:25px var(--x-title,'Kaiti SC',serif);margin:0}
+.yx-team .ym-seal{border:1px solid;color:#9d3d26;transform:rotate(-3deg);padding:1px 8px;font:16px/1.6 'Songti SC',serif;border-radius:3px}
+.yx-team .ym-paper dl>div{display:grid;grid-template-columns:6em minmax(0,1fr);gap:8px;padding:10px 0;border-bottom:1px solid #e6e4d6}
+.yx-team .ym-paper dt{color:#855e32}
+.yx-team .ym-paper dd{margin:0;white-space:pre-wrap}
+.yx-team .ym-paper summary{cursor:pointer;color:#586958}
+.yx-team .ym-buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.yx-team .ym-transfer{margin:14px 0}
+.yx-team .ym-transfer b{color:#24523e}
+.yx-team .ym-empty{padding-top:24px;color:#4c6658}
+.yx-team .ym-empty p{border-bottom:1px solid #e1dfd0;padding:12px 0}
+@media(min-width:881px){
+ .yx-team .ym-board{display:flex;flex-direction:column;overflow:hidden}
+ .yx-team .ym-tabs{flex:none}
+ .yx-team .ym-grid{min-height:0;flex:1}
+ .yx-team .ym-grid section{overflow:auto;scrollbar-width:thin;scrollbar-color:#cad2bf transparent}
+ .yx-team .ym-ask fieldset{margin:6px 0}
+ .yx-team .ym-ask{scroll-padding-bottom:100px}
+ .yx-team .ym-ask p{line-height:1.6}
+ .yx-team .ym-ask .ym-identity img{width:60px;height:60px}
+}
+@media(max-width:880px){
+ .yx-team .ym-grid section{padding:16px}
+ .yx-team .ym-grid{grid-template-columns:43% 57%}
+}
+@media(max-width:720px){
+ dialog.yx-team{height:100dvh;width:100vw;border-radius:0}
+ .yx-team .yt-modes{padding:0 4px;gap:0;overflow:auto;flex-shrink:0}
+ .yx-team .yt-modes button,.yx-team .yt-modes button:nth-child(3),.yx-team .yt-modes button:last-child:not([aria-pressed]){font-size:14px;white-space:nowrap;padding:7px 5px;flex:1}
+ .yx-team .ym-grid{display:flex;flex-direction:column}
+ .yx-team .ym-ask{border:0;border-bottom:1px solid #dcdac9}
+ .yx-team .ym-grid:not(.ym-incoming):has(.ym-result) .ym-paper{order:-1;border-bottom:1px solid #dcdac9}
+ .yx-team .ym-tabs{padding:5px 9px}
+ .yx-team .ym-tabs img{width:32px;height:36px}
+ .yx-team .ym-identity img{width:56px;height:56px}
+ .yx-team .ym-paper dl>div{grid-template-columns:4.5em minmax(0,1fr)}
+ .yx-team .ym-grid button{min-height:43px}
+ .yx-team .ym-submit{position:static}
+ .yx-team .ym-grid textarea,.yx-team .ym-grid select{font-size:16px}
 }
 `

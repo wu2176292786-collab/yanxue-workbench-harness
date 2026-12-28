@@ -19,11 +19,11 @@ type Project={projectId:string;name:string;facts?:{school?:string;activityDate?:
 type Verify=(session:string,active:()=>boolean,attach:boolean,expected?:string)=>Promise<Project>
 interface State {draft:string;draftRev?:number;phase?:string;attachmentIds?:readonly string[]}
 interface Props {
-  id:string;card:ExpertCard;draft?:string;active:()=>boolean;attach:boolean
+  id:string;card:ExpertCard;draft?:string;active:()=>boolean;attach:boolean;sequence?:number;autoOpen:(consume:boolean)=>boolean
   read:()=>{state:{getSnapshot():State};submit:(mode:'queue',source:'click')=>void}|undefined
   fill:()=>void;relay:(key:string)=>boolean;peers:ExpertCard[]
 }
-export function TaskCard({id,card,active,attach,read,fill,draft,relay,peers}:Props){
+export function TaskCard({id,card,active,attach,sequence,autoOpen,read,fill,draft,relay,peers}:Props){
   const [project,set]=useState<Project>()
   const [issue,warn]=useState('')
   const [busy,wait]=useState(false)
@@ -33,6 +33,22 @@ export function TaskCard({id,card,active,attach,read,fill,draft,relay,peers}:Pro
   const pending=useRef(false)
   const job=jobs[card.id]
   const open=(view:string)=>window.dispatchEvent(new CustomEvent('study:task-pane',{detail:{sessionId:id,view}}))
+  function launch(target:Project,automatic=false){
+    warn('')
+    const handled=!window.dispatchEvent(new CustomEvent('study:expert-board',{cancelable:true,detail:{id,project:target.projectId,role:card.id}}))
+    if(!handled&&!automatic)warn('当前工作台未开放协同任务，可继续对话或重新核对项目。')
+    return handled
+  }
+  useEffect(()=>{
+    if(!project||!sequence)return
+    // The project can resolve before the toolbar mounts. Consume only an accepted request.
+    const attempt=()=>{
+      if(active()&&autoOpen(false)&&launch(project,true))autoOpen(true)
+    }
+    window.addEventListener('study:expert-board-ready',attempt)
+    attempt()
+    return ()=>window.removeEventListener('study:expert-board-ready',attempt)
+  },[project,sequence])
   async function check(link:boolean,send=false){
     if(send&&pending.current)return
     const ticket=++revision.current
@@ -95,7 +111,8 @@ export function TaskCard({id,card,active,attach,read,fill,draft,relay,peers}:Pro
     </div>}
     {project&&issue&&<div role="alert">{issue}</div>}
     <div className="sx-line"><b>{text&&text!==instruction(card.id)?'按输入内容执行':job?.[0]??'自定义任务'}</b>
-      {project&&<button type="button" disabled={busy} aria-expanded={relayOpen} onClick={()=>choose(!relayOpen)}>交接</button>}
+      {project&&<button type="button" disabled={busy} onClick={()=>launch(project)}>任务与成果</button>}
+      {project&&<button type="button" disabled={busy} aria-expanded={relayOpen} onClick={()=>choose(!relayOpen)}>换专家</button>}
       <button type="button" onClick={()=>open('progress')}>进度</button>
       <button type="button" className="sx-action" disabled={busy} title="发送对话按当前模型计费" onClick={()=>{
         if(!project)void check(true)
@@ -110,7 +127,7 @@ export const taskCss=`
 .sx-task40 .sx-line{display:flex;gap:8px;align-items:center}
 .sx-task40 .sx-line>div,.sx-task40 b{min-width:0;flex:1}
 .sx-task40 [role=status]{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#526557}
-.sx-task40 .sx-line:last-child{border-top:1px solid #dfdece;margin-top:7px;padding-top:6px}
+.sx-task40 .sx-line:last-child{flex-wrap:wrap;border-top:1px solid #dfdece;margin-top:7px;padding-top:6px}
 .sx-task40 img{width:41px;height:41px;object-fit:contain}
 .sx-task40 strong,.sx-task40 b{font:600 16px/1.4 "Songti SC","Noto Serif SC",serif}
 .sx-task40 button{border:0;background:none;color:#25503b;cursor:pointer;font:inherit;padding:6px;min-height:34px}
@@ -119,5 +136,6 @@ export const taskCss=`
 .sx-task40 button:disabled{opacity:.6;cursor:wait}
 .sx-task40 .sx-brief{max-height:21dvh;overflow:auto;padding:6px 0}
 .sx-task40 p{margin:4px 0}
+@container(max-width:520px){.sx-task40 .sx-line:last-child b{flex-basis:100%}.sx-task40 .sx-action{margin-left:auto}}
 @container(max-width:360px){.sx-task40 .sx-line{gap:4px}.sx-task40 b,.sx-task40 strong{font-size:14px}.sx-task40 button{padding:5px;min-height:40px}}
 `

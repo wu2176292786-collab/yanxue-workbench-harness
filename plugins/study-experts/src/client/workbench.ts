@@ -52,7 +52,7 @@ export function createExpertWorkbench(host: Workspace) {
       const key = selection(id)
       return key ? find(key) ?? unavailable : undefined
     },
-    summon(key: string, example = 0, task?:string) {
+    summon(key: string, example = 0, task?:string, boardOnly=false) {
       const id = host.current()
       if (!id && host.openBlank) return host.openBlank(prepare)
       if (!id) throw new Error('请先打开一个工作区')
@@ -67,8 +67,13 @@ export function createExpertWorkbench(host: Workspace) {
         if (!input) throw new Error('当前对话不可用，请重新打开工作台')
         const state = input.state.getSnapshot()
         if ((!state.phase || state.phase === 'plain') && (!state.draft || untouched(id, state))) {
-          input.setDraft(prompt)
-          recommended.set(id, { draft: prompt, draftRev: input.state.getSnapshot().draftRev })
+          if(boardOnly){
+            if(untouched(id,state))input.setDraft('')
+            recommended.delete(id)
+          }else{
+            input.setDraft(prompt)
+            recommended.set(id, { draft: prompt, draftRev: input.state.getSnapshot().draftRev })
+          }
         }
         choose(id, key)
       }

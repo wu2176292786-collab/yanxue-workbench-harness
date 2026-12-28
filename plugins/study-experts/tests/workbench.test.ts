@@ -168,3 +168,14 @@ test('阶段交接只切换当前会话且保留用户修改过的草稿', () =>
   assert.equal(workbench.handoff('B', 'no-such-role'), false)
   assert.equal(workbench.selected('B'), undefined)
 })
+
+test('任务面板不会把岗位默认指令留在输入框或覆盖手写内容',()=>{
+  const {chat,workbench}=workspace()
+  workbench.summon('course-designer')
+  assert.ok(chat.draft)
+  workbench.summon('handbook-designer',0,undefined,true)
+  assert.equal(chat.draft,'')
+  chat.draft='保留我正在编辑的内容'
+  workbench.summon('course-designer',0,undefined,true)
+  assert.equal(chat.draft,'保留我正在编辑的内容')
+})
