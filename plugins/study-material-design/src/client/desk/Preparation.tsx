@@ -1,3 +1,5 @@
+import {ChecklistHeading,ChecklistRow,showFacts} from './InkChecklist.tsx'
+import {VisualArt} from './VisualArt.tsx'
 import {CustomPlan} from './CustomPlan.tsx'
 import {inkEnabled} from '../ink.ts'
 import {unresolvedFacts} from './factBindings.ts'
@@ -17,6 +19,7 @@ import {preparationCss} from './preparationCss.ts'
 export function Preparation({disabled=false,onCreated}:{disabled?:boolean;onCreated?:(item:DeskItem)=>void}) {
   const {doc,reload,openStudio,proposalRowId,setIntent}=useDesk()
   const {plan,theme,cards,direction,visual,available,rows,linked,separate,selected,update,compare,preview,save,verify,busy,pending,error,message,close}=usePreparation(onCreated)
+  const chooser=useRef<HTMLDialogElement>(null)
   const [material,setMaterial]=useState('poster')
   const change=(row:Choice,patch:Plan['edits'][string])=>update({...plan,edits:{...plan.edits,
     [row.key]:{...plan.edits[row.key],...patch}}})
@@ -37,16 +40,15 @@ export function Preparation({disabled=false,onCreated}:{disabled?:boolean;onCrea
     ? '项目或活动资料已变更，请返回清单重新预览。'
     : needsReview?.length ? '请先确认活动资料中的'+needsReview.join('、')+'。' :
     preview?.items.some(i=>i.quantityPending) ? '印量待核对，请返回清单补齐后重新预览。' : ''
-  return <section className="md-design md-prep" aria-label="准备物料">
-    <style>{designCss+preparationCss}</style>
-    <div className="md-tools">
-      <strong>{onCreated?'单件补做':'准备物料'} · 本批新增 {selected.length} 件</strong>
-      {onCreated && <select aria-label="单件品类与来源" disabled={!!pending || busy || !doc.access.canWrite} value={plan.single}
+  const source=onCreated && <select aria-label="单件品类与来源" disabled={!!pending || busy || !doc.access.canWrite} value={plan.single}
         onChange={e=>update({...plan,single:e.target.value})}>
         {!rows.length && <option value={plan.single} disabled>原清单行不可用，请重新选择</option>}
         {Object.entries(formatNames).map(([id,name])=><option value={'add:'+id} key={id}>独立新增 · {name}</option>)}
         {available.map(r=><option value={r.key} key={r.key}>{label(r)} · {r.basis}</option>)}
-      </select>}
+      </select>
+  const tools=<div className="md-tools">
+      <strong>{inkEnabled?'选择视觉方向':onCreated?'单件补做':'准备物料'} · 本批新增 {selected.length} 件</strong>
+      {!inkEnabled&&source}
       <select aria-label="预览风格" value={theme} disabled={!!pending || busy || !doc.access.canWrite}
         onChange={e=>update({...plan,theme:e.target.value,basis:visual?.version ?? 0})}>
         {(visual || theme==='visual') && <option value="visual">项目主视觉 · {direction || '原方向不可用'}</option>}
@@ -58,13 +60,32 @@ export function Preparation({disabled=false,onCreated}:{disabled?:boolean;onCrea
           {themes.map((t,i)=><option value={i} key={t.name}>固定插画 · {t.desc}</option>)}
         </optgroup>
       </select>
-      {!!selected.length && <button type="button" className="md-primary" onClick={compare} disabled={(theme==='visual' && (!visual || visual.blocked)) || invalid || !!pending || busy || disabled || !doc.access.canWrite || selected.length>batchLimit}>
+      {!!selected.length && <button type="button" className="md-primary" onClick={()=>{chooser.current?.close();void compare()}} disabled={(theme==='visual' && (!visual || visual.blocked)) || invalid || !!pending || busy || disabled || !doc.access.canWrite || selected.length>batchLimit}>
         免费预览 {selected.length} 件
       </button>}
     </div>
-    <small>{doc.access.canWrite ? '预览不建稿、不派单，增删选择不修改原物料清单。' : '当前仅可查看，请由项目编辑人员核对并保存。'}</small>
+  return <section className="md-design md-prep" aria-label="准备物料">
+    <style>{designCss+preparationCss}</style>
+    {inkEnabled?<><ChecklistHeading single={!!onCreated}/>
+      <dialog className="aq-chooser" ref={chooser} aria-label="选择视觉方向">
+        <div className="aq-title"><h2>选择视觉方向</h2>
+          <button type="button" onClick={()=>chooser.current?.close()}>返回清单</button>
+        </div>
+        {!!cards.length&&<div className="aq-directions">{cards.map(c=>
+          <button type="button" key={c.template} aria-pressed={theme===c.template}
+            disabled={busy||!!pending||!doc.access.canWrite}
+            onClick={()=>update({...plan,theme:c.template,basis:visual?.version??0})}>
+            <VisualArt direction={c}/><b>{c.name}</b><small>{c.reason}</small>
+          </button>)}</div>}
+        {visual&&<div className="aq-current"><VisualArt direction={visual}/><b>{direction}</b></div>}
+        {tools}
+        <small>免费预览不会保存或送印。{isCard(theme)&&'保存时会将所选方向确认为项目主视觉。'}</small>
+        {theme==='visual'&&visual?.blocked&&<p role="alert">主视觉已失效，请从风格菜单选择其他方向。</p>}
+      </dialog>
+    </>:tools}
+    {(!inkEnabled||!doc.access.canWrite)&&<small>{doc.access.canWrite ? '预览不建稿、不派单，增删选择不修改原物料清单。' : '当前仅可查看，请由项目编辑人员核对并保存。'}</small>}
     {theme==='visual' && (!visual || visual.blocked) && <p role="alert">原方向或标识已失效，请选择基础排版、手动主题或更换主视觉。</p>}
-    {isCard(theme) && <small>保存时会把「{cards.find(c=>c.template===theme)?.name}」确认为项目主视觉，之后可以更换。</small>}
+    {!inkEnabled&&isCard(theme) && <small>保存时会把「{cards.find(c=>c.template===theme)?.name}」确认为项目主视觉，之后可以更换。</small>}
     {theme==='visual' && visual?.font==='serif' && <small>宋体方向在新稿中采用霞鹜文楷。如需思源黑体，请改选基础排版后重新预览。</small>}
     {message && <div className="md-tools">
       <b role="status">{message}</b>
@@ -85,7 +106,7 @@ export function Preparation({disabled=false,onCreated}:{disabled?:boolean;onCrea
     {error && <p role="alert" ref={alert} tabIndex={-1}>{error}</p>}
     {invalid && <p role="alert" tabIndex={0}>请核对规格和印量（1 至 100000 的整数），不支持的规格请取消勾选并另做。</p>}
     {doc.access.canWrite && preview && <SetPreview glyphs={preview.glyphs} items={preview.items} themeName={preview.themeName} excluded={excluded} close={close} save={save} blocked={blocked}
-      resolve={needsReview?.length ? ()=>{close();setIntent('brief');requestAnimationFrame(()=>document.getElementById('md-brief')?.scrollIntoView({block:'start'}))} : undefined}/>}
+      resolve={needsReview?.length ? ()=>{close();setIntent('brief');requestAnimationFrame(()=>inkEnabled?showFacts():document.getElementById('md-brief')?.scrollIntoView({block:'start'}))} : undefined}/>}
     {disabled && <p role="status">请先保存或放弃下方的活动资料修改。</p>}
     {conflicts.map(f=><p key={f.label}>{f.label}来源冲突 · {f.sources.map(s=>
       s.source+'「'+s.value+'」'+new Date(s.updatedAt).toLocaleString('zh-CN')).join(' / ')}。请在整套设计中确认活动资料。</p>)}
@@ -97,7 +118,11 @@ export function Preparation({disabled=false,onCreated}:{disabled?:boolean;onCrea
     </div>)}
     {proposalRowId && !separate.some(r=>r.rowId===proposalRowId) && <p role="status">原提议已处理或移除</p>}
     <fieldset disabled={!!pending || busy || disabled || !doc.access.canWrite}>
+      {inkEnabled&&onCreated&&<div className="aq-source"><b>单件品类与来源</b>{source}</div>}
+      {inkEnabled&&<div className="aq-columns" aria-hidden="true"><b>物料</b><b>成品尺寸</b><b>数量依据</b><b>计划印量</b><b>制作方式</b></div>}
+      {inkEnabled&&!rows.length&&<p>暂无可起稿的物料，请添加一件或查看已保存稿件。</p>}
       {rows.map(row=>{
+        if(inkEnabled)return <ChecklistRow key={row.key} row={row} canDefer={picked.length>4} change={change}/>
         const name=label(row)
         const material=MATERIAL_BY_ID.get(row.materialId)!
         return <div key={row.key} className="md-prep-row">
@@ -127,5 +152,11 @@ export function Preparation({disabled=false,onCreated}:{disabled?:boolean;onCrea
       </div>}
       {inkEnabled&&<CustomPlan key={doc.projectId} projectId={doc.projectId} refresh={reload}/>}
     </fieldset>
+    {inkEnabled&&<footer className="aq-batch">
+      <div>已选 {picked.length} 款 · 可起稿 {selected.filter(r=>supported(r.materialId,r.sizeIndex)).length} 款
+        <small>{disabled?'请先处理活动资料修改':invalid?'请核对规格和印量':busy?'正在核对…':'每批最多 '+batchLimit+' 款，印量单独计算'}</small></div>
+      <button type="button" className="md-primary" disabled={!doc.access.canWrite||!!pending||busy||disabled||invalid||!selected.length||selected.length>batchLimit}
+        onClick={()=>chooser.current?.showModal()}>选择视觉方向　→</button>
+    </footer>}
   </section>
 }
