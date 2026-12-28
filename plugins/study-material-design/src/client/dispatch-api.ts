@@ -64,7 +64,11 @@ export function dispatchApi(id:string,live:()=>boolean){
       await verify(pid)
       if(next.stamp!==room.stamp||next.version!==room.version+2||items.some(x=>!rows.some(e=>e.role===x.role&&e.stamp===room.stamp&&e.question===x.question&&((e.result&&e.state==='done')||e.state==='uncertain'))))
         throw Error('结果不完整，请核对协同记录与积分，不会自动重试')
-      return {snapshot:{...base,room:next},rows}
+      // A planning or material revision may land while the model is working.
+      const after=await read(pid)
+      if(!live()||after.room.stamp!==next.stamp||after.room.version!==next.version)
+        throw Error('协作期间项目已更新，请同步后查看本轮记录与积分')
+      return {snapshot:after,rows}
     }
   }
 }

@@ -55,3 +55,31 @@ test('首次从新会话进入共创时自动关联，后续核对只读',async 
   assert.equal(second.project.projectId,'A')
   assert.deepEqual(writes,['A'])
 })
+
+test('进入明确项目时保护另一个项目的历史，普通新对话先绑定再打开，保留快速创作草稿',async()=>{
+  const calls:string[]=[]
+  const nav=createProjectNavigation({
+    guardHistory:true,
+    async read(){return {recorded:{B:['old']},links:{A:['old'],B:['old']},projectId:'A'}},
+    async createSession(){return 'new'},
+    async focus(pid,sid){calls.push([pid,sid].join('/'))},
+    openSession(id,text){calls.push(id+'/'+(text||''))},changed(){}
+  })
+  await nav.openProject('A','龙井','old')
+  assert.equal(calls[0],'A/new')
+  calls.length=0
+  await nav.newChat(async()=>({project:{projectId:'A',name:'龙井'},draft:'安排课程'}))
+  assert.deepEqual(calls,['A/new','new/安排课程'])
+})
+test('无项目和已归档项目不会自动绑定',async()=>{
+  for (const projectId of [null,'A']) {
+    const writes:string[]=[]
+    const nav=createProjectNavigation({
+      async read(){return {recorded:{},links:{},projectId,facts:{status:'archived'}}},
+      async createSession(){return 'new'},
+      async focus(id){writes.push(id)},openSession(){},changed(){}
+    })
+    await assert.rejects(nav.expertProject('new',()=>true,true),/选择/)
+    assert.deepEqual(writes,[])
+  }
+})

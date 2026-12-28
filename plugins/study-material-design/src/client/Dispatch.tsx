@@ -78,18 +78,19 @@ function River({id,text,face,adapter,close}:{id:string,text:string,face:(i:numbe
  const scroll=useRef<HTMLDivElement>(null),paper=useRef<HTMLDivElement>(null),input=useRef<HTMLTextAreaElement>(null)
  const fresh=useRef(new Set<string>()),waiting=useRef<Plan|undefined>(undefined),root=useRef<HTMLDivElement>(null)
  const project=data?.project,facts=project?.facts,snapshot=data?.snapshot,room=snapshot?.room
- const history=(room?.history??[]).filter(e=>e.stamp===room?.stamp&&e.thread&&role(e)>=0)
- const threads=[...new Set(history.map(e=>e.thread!))].reverse()
+ const history=(room?.history??[]).filter(e=>e.thread&&role(e)>=0)
+ const threads=[...new Set(history.map(e=>e.thread!).reverse())]
  const entries=history.filter(e=>e.thread===thread)
+ const historic=entries.some(e=>e.stamp!==room?.stamp)
  const docs=team.map(t=>entries.findLast(e=>e.role===t.role&&e.state==='done'&&e.result))
  const current=docs.filter((e):e is Entry=>!!e)
  const count=current.length,total=new Set([...docs.flatMap((d,i)=>d?[i]:[]),...(plan?.ids??queue?.ids??[])]).size||team.length,last=room?.history.at(-1),uncertain=last?.state==='uncertain'
- const blocked=last?.state==='running'||(uncertain&&checked!==last?.id)
+ const blocked=historic||last?.state==='running'||(uncertain&&checked!==last?.id)
  const working=!!busy.length,parallel=snapshot?.dispatch===1
- const pending=plan??queue
- const liveTitle=working?paused?'本组后暂停':'协作中':error?'需核对':plan?'等你确认':queue?queue.gate?'等你确认':'已暂停':count?'已汇总':'就绪'
+ const pending=historic?undefined:plan??queue
+ const liveTitle=working?paused?'本组后暂停':'协作中':error?'需核对':historic?'历史版本 · 只读':plan?'等你确认':queue?queue.gate?'等你确认':'已暂停':count?'已汇总':'就绪'
  const review=scenarioReview(entries,current)
- const report=()=>[review,project?.name+' · 项目协作草稿',describe(Object.assign({},...current.map(e=>e.result?.pass))),...current.map(e=>titles[role(e)]+' · '+team[role(e)].name+'\n'+content(e)),'仅供内部核对，未写入策划或代替审批。'].join('\n\n')
+ const report=()=>[historic?'旧版资料 · 仅供回看':review,project?.name+' · 项目协作草稿',describe(Object.assign({},...current.map(e=>e.result?.pass))),...current.map(e=>titles[role(e)]+' · '+team[role(e)].name+'\n'+content(e)),'仅供内部核对，未写入策划或代替审批。'].join('\n\n')
  const notice=(t:string)=>tell(t)
  useEffect(()=>{if(toast){const h=setTimeout(()=>tell(''),2900);return()=>clearTimeout(h)}},[toast])
  function bottom(){const el=scroll.current;pin.current=true;jump(false);if(el)el.scrollTop=el.scrollHeight}
@@ -109,7 +110,7 @@ function River({id,text,face,adapter,close}:{id:string,text:string,face:(i:numbe
     if(!alive.current)return
     if(data&&res.project.projectId!==data.project.projectId){close();return}
     load(res);warn('');ack('')
-    if(data&&res.snapshot.room.version!==data.snapshot.room.version){keep(undefined);propose(undefined);select(null);write(null)}
+    if(data&&(res.snapshot.room.version!==data.snapshot.room.version||res.snapshot.room.stamp!==data.snapshot.room.stamp)){keep(undefined);propose(undefined);select(null);write(null)}
    }catch(e){if(alive.current)warn(message(e))}
    finally{lock.current=false}
  }
@@ -133,10 +134,10 @@ function River({id,text,face,adapter,close}:{id:string,text:string,face:(i:numbe
   const ro=new ResizeObserver(align);ro.observe(e);ro.observe(e.firstElementChild!);align()
   return()=>ro.disconnect()
  },[pane,thread,entries.length,working,plan,queue,error])
- function choose(i:number|null){assign(i);show('');setPane('chat');requestAnimationFrame(()=>input.current?.focus())}
+ function choose(i:number|null){if(historic){notice('请先按最新资料新建对话');return}assign(i);show('');setPane('chat');requestAnimationFrame(()=>input.current?.focus())}
  function prepare(value=draft,who=manual){
    const q=value.trim()
-   if(!q||!data||saving||error||waiting.current)return
+   if(historic||!q||!data||saving||error||waiting.current)return
    if(edit!==null){open(focus);notice('请先处理正在编辑的内容');return}
    if(q.length>220){notice('需求请控制在 220 字内');return}
    const selected=who!==null?[who]:recommend(q,snapshot?.done)
@@ -219,7 +220,7 @@ function River({id,text,face,adapter,close}:{id:string,text:string,face:(i:numbe
    catch(ex){warn(message(ex))}
  }
  async function transfer(e:Entry,desk=false){
-   if(working||saving||lock.current||!data)return
+   if(historic||working||saving||lock.current||!data)return
    lock.current=true
    try{
      const current=await api.load(data.project.projectId)
@@ -249,8 +250,8 @@ function River({id,text,face,adapter,close}:{id:string,text:string,face:(i:numbe
      <button className="anchor" aria-label="最近对话" onClick={()=>pick('recent')}><History/><span>最近对话</span></button>
      <button className="dark" onClick={newRun}><Plus/>新对话</button>
      {menu==='recent'&&<div className="popover history"><h3>本项目共创记录</h3>
-       {!threads.length&&<p className="notes">当前版本还没有共创记录</p>}
-       {threads.map(t=><button key={t} onClick={()=>switchTo(t)}><MessageCircle/><span>{new Date(replay(t).at).toLocaleString('zh-CN')}<small>{promptOf(replay(t))}</small></span>{t===thread&&<Check/>}</button>)}
+       {!threads.length&&<p className="notes">本项目还没有共创记录</p>}
+       {threads.map(t=><button key={t} onClick={()=>switchTo(t)}><MessageCircle/><span>{new Date(replay(t).at).toLocaleString('zh-CN')}<small>{replay(t).stamp!==room?.stamp?'旧版 · ':''}{promptOf(replay(t))}</small></span>{t===thread&&<Check/>}</button>)}
      </div>}
     </div>
    </header>
@@ -314,11 +315,12 @@ function River({id,text,face,adapter,close}:{id:string,text:string,face:(i:numbe
         {review&&<p className="notes">{review}</p>}
         <b>{count} 份协作草稿已汇总</b><p>{describe(Object.assign({},...current.map(e=>e.result?.pass)))||'请逐项核对，未自动写入策划。'}</p>
         <button className="dark" onClick={()=>open(count===1?role(current[0]):7)}>查看成果 <ArrowRight/></button>
-        <button onClick={()=>prepare('按本项目天气变化核对安全预案',6)}><CloudRain/>核对雨天预案</button>
+        {!historic&&<button onClick={()=>prepare('按本项目天气变化核对安全预案',6)}><CloudRain/>核对雨天预案</button>}
       </div>}
       </div>
      </div>
-     {!needProject&&<div className="composer">
+     {historic&&<div className="composer"><p className="notes">项目资料已更新。旧稿仅供查看和导出。</p><button className="dark" onClick={newRun}>按最新资料新建对话</button></div>}
+     {!needProject&&!historic&&<div className="composer">
       {scrolled&&<button className="jump" onClick={bottom}><ArrowDown/>回到最新</button>}
       <div className="write">
        <textarea ref={input} aria-label="给专家发消息" value={draft} maxLength={220} onChange={e=>type(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();prepare()}}}
@@ -343,23 +345,23 @@ function River({id,text,face,adapter,close}:{id:string,text:string,face:(i:numbe
          <span className={'flag '+(e?'yes':'')}>{active?<><LoaderCircle className="spin"/>处理中</>:e?<><CheckCircle2/>{e.correction?'已校订':'已起草'}</>:pending?.ids.includes(i)?'待接手':'未开始'}</span><ChevronRight/>
         </button>
        })}</section>
-       <div className="footnote"><Info/>云端协同草稿供内部核对，不代替正式审批。</div>
+       <div className="footnote"><Info/>{historic?"历史版本 · 仅供回看":"云端协同草稿供内部核对，不代替正式审批。"}</div>
       </>:<div className="reading">
        <div className="bar"><button disabled={edit!==null} onClick={()=>open(null)}><ArrowLeft/>全部成果</button><div className="spacer"/>
-        {edit===null?<>{selected&&snapshot?.revisionEdits&&<button disabled={working||saving||!!blocked} onClick={()=>write(content(selected))}><PenLine/>编辑</button>}
+        {edit===null?<>{!historic&&selected&&snapshot?.revisionEdits&&<button disabled={working||saving||!!blocked} onClick={()=>write(content(selected))}><PenLine/>编辑</button>}
         <button aria-label="复制" onClick={()=>navigator.clipboard?.writeText(selected?content(selected):report()).then(()=>notice('已复制')).catch(()=>notice('请选中文字复制'))}><Copy/></button>
         {selected&&<button aria-label="导出本份" onClick={()=>download(titles[focus],content(selected))}><Download/></button>}</>:selected&&<><button disabled={saving} onClick={()=>write(null)}>取消</button><button className="dark" disabled={!edit.trim()||saving} onClick={()=>void revise(selected)}>保存修改</button></>}
        </div>
        {edit!==null?<textarea aria-label="编辑草稿" className="draft" value={edit} disabled={saving} onChange={e=>write(e.target.value)} maxLength={2400}/>:selected?<>
-         <div className="leaf"><h2>{titles[focus]}</h2><small>{team[focus].name} · {selected.correction?'已校订':'内部草稿'} · 策划 V{selected.result?.revision}</small>
+         <div className="leaf"><h2>{titles[focus]}</h2><small>{historic?'历史版本 · ':''}{team[focus].name} · {selected.correction?'已校订':'内部草稿'} · 策划 V{selected.result?.revision}</small>
           {selected.correction?<p>{selected.correction}</p>:<><p>{selected.result?.reply}</p>{rows(selected).map(([k,v])=><div key={k}><h3>{fields[k]}</h3><p>{v}</p></div>)}</>}
-         </div><button className="follow" onClick={()=>choose(focus)}><Feather/>继续问{team[focus].name}</button>
-         {!working&&<div className="choices">
+         </div>{!historic&&<button className="follow" onClick={()=>choose(focus)}><Feather/>继续问{team[focus].name}</button>}
+         {!working&&!historic&&<div className="choices">
           <button onClick={()=>void transfer(selected)}>送入策划 · 预览修改<ArrowRight/></button>
           {focus===5&&<button onClick={()=>void transfer(selected,true)}>打开丹青阁</button>}
           <small>核对后再写入。{selected.correction?'校订文本请对照原字段手动核对。':''}</small>
          </div>}
-        </>:<div className="leaf"><h2>成果汇总</h2><small>{hero} · 内部草稿</small>
+        </>:<div className="leaf"><h2>成果汇总</h2><small>{historic?'历史版本 · ':''}{hero} · 内部草稿</small>
          {review&&<p className="notes">{review}</p>}
          {current.map((e,k)=><div key={e.id}><h3><button className="part" onClick={()=>open(role(e))}>{titles[role(e)]} · {e.correction?'已校订':summary[k].flag}<ChevronRight/></button></h3><p>{e.correction||summary[k].text}</p></div>)}
         </div>}
