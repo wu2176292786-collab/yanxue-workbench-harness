@@ -1,3 +1,4 @@
+import { inkEnabled, INK_CSS } from './ink.ts'
 /** 研学实践宝 Client 插件：研学外壳（左栏、顶栏页签、右侧项目数据面板）、品牌主题与数据页面。 */
 import type { Context } from '@deepseek-ai/cordis'
 import { useSyncExternalStore } from 'react'
@@ -42,7 +43,7 @@ export function apply(ctx: Context): void {
   ctx.effect(() => {
     const style = document.createElement('style')
     style.dataset.studyShellCss = ''
-    style.textContent = FRAMEWORK_LEAK_CSS + SHELL_CSS + PAGE_CSS + CONTEXT_HUB_CARDS_CSS + IMAGEGEN_CSS + EXECUTION_CANVAS_CSS + CREDITS_CSS + MATERIAL_STUDIO_CSS
+    style.textContent = FRAMEWORK_LEAK_CSS + SHELL_CSS + PAGE_CSS + CONTEXT_HUB_CARDS_CSS + IMAGEGEN_CSS + EXECUTION_CANVAS_CSS + CREDITS_CSS + MATERIAL_STUDIO_CSS + (inkEnabled ? INK_CSS : '')
     document.head.appendChild(style)
     return () => style.remove()
   }, 'study: shell stylesheet')

@@ -1,0 +1,15 @@
+Xuanhe Shoujin (宣和瘦金) Dual Open-Source License
+================================================
+
+1. CJK Hanzi & Punctuation Glyphs — Arphic Public License (1999)
+   Derived from Make Me a Hanzi stroke medians (which derive from Arphic
+   Technology Co., Ltd. Kaiti/Mingti under the Arphic Public License 1999).
+   You may freely use, copy, modify, and redistribute these glyphs under the
+   terms of the Arphic Public License (1999).
+
+2. Latin, Numerals & Editorial Symbols — Bitstream Vera / Public Domain
+   Derived from DejaVu Serif (Bitstream Vera Fonts Copyright / Public Domain).
+   Zero SIL OFL 1.1 mixing.
+
+3. Build Scripts, CSS & Showcase Code — MIT License
+   Copyright (c) 2026 Xuanhe Shoujin Contributors.

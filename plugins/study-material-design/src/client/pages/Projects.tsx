@@ -19,6 +19,7 @@ import {
   ApiError,
   ApiUnreachable,
   planApi,
+  request,
   type PlanConfidence,
   type PlanParseResult,
 } from './api.ts';
@@ -504,6 +505,7 @@ function ProjectDetail({ id, openChat }: { id: string; openChat: OpenChat }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
   const [deskReady, setDeskReady] = useState(false);
   const seq = useRef(0);
 
@@ -624,6 +626,11 @@ function ProjectDetail({ id, openChat }: { id: string; openChat: OpenChat }) {
           </div>
         </div>
         <div className="pj-detail-actions">
+          {project.status === 'active' && <button type="button" className="mini-btn" onClick={() => setEditing(true)}>编辑项目资料</button>}
+          {editing && <CreateProjectModal key={id} initial={project} onClose={() => setEditing(false)} onCreated={() => {
+            setEditing(false);
+            void load(true);
+          }} />}
           {deskReady && project.status === 'active' && <button type="button" className="mini-btn pj-primary" onClick={() => openDesk(id)}>去设计物料</button>}
           <button type="button" className="mini-btn" disabled={busy !== null} onClick={async () => {
             setBusy('chat');
@@ -655,6 +662,9 @@ function ProjectDetail({ id, openChat }: { id: string; openChat: OpenChat }) {
 
       <div className="pj-facts">
         <Fact label="学校" value={project.school} />
+        {project.brandColor && <Fact label="品牌色" value={project.brandColor} />}
+        {project.logoUploadId && <span className="pj-fact">已上传标志</span>}
+        {typeof project.extra?.projectNote === 'string' && !!project.extra.projectNote && <Fact label="备注" value={project.extra.projectNote} />}
         <Fact label="主题" value={project.theme} />
         <Fact label="活动日期" value={project.activityDate} />
         <Fact label="地点" value={project.location} />
@@ -844,13 +854,20 @@ export function DeleteProjectModal({ project, onClose, onDeleted }: {
 }
 
 export function CreateProjectModal({
+  initial,
   onClose,
   onCreated,
 }: {
   onClose: () => void;
+  initial?: Project;
   onCreated: (project: Project) => void;
 }) {
-  const [name, setName] = useState('');
+  const [name, setName] = useState(initial?.name ?? '');
+  const [brand, setBrand] = useState(initial?.brandColor ?? '');
+  const [mark, setMark] = useState<File | null>(null);
+  const [removeLogo, setRemoveLogo] = useState(false);
+  const originalNote = typeof initial?.extra?.projectNote === 'string' ? initial.extra.projectNote : '';
+  const [projectNote, setProjectNote] = useState(originalNote);
   const [nameDirty, setNameDirty] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
   const [planMode, setPlanMode] = useState<'text' | 'file'>('text');
@@ -859,17 +876,22 @@ export function CreateProjectModal({
   const [parsing, setParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
   const [parsed, setParsed] = useState<PlanParseResult | null>(null);
-  const [showFields, setShowFields] = useState(false);
+  const [showFields, setShowFields] = useState(!!initial);
   const [withSuggestions, setWithSuggestions] = useState(true);
   const [creating, setCreating] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const submitting = useRef(false);
-  const [fields, setFields] = useState<DraftFields>(EMPTY_FIELDS);
+  const [fields, setFields] = useState<DraftFields>(initial ? {
+    school: initial.school ?? '', theme: initial.theme ?? '', activityDate: initial.activityDate ?? '',
+    location: initial.location ?? '', audience: initial.audience ?? '', headcount: String(initial.headcount ?? ''),
+    courses: initial.courses.join('、'),
+  } : EMPTY_FIELDS);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [parseAvailable, setParseAvailable] = useState<boolean | null>(null);
   useEffect(() => {
     let active = true;
+    if (initial) { setParseAvailable(false); return; }
     void planApi.parseStatus().then(({available}) => {
       if (!active) return;
       setParseAvailable(available);
@@ -953,7 +975,13 @@ export function CreateProjectModal({
       .map((s) => s.trim())
       .filter(Boolean)
       .slice(0, 20);
+    if (brand.trim() && !/^#[a-fA-F0-9]{6}$/.test(brand.trim())) {
+      toast('品牌色请填写 6 位色值，例如 #215342', { tone: 'error' });
+      return;
+    }
     const payload: CreateProjectInput = {
+      brandColor: brand.trim() || null,
+      ...(originalNote !== projectNote ? { extra: { ...initial?.extra, projectNote: projectNote.trim() } } : {}),
       name: trimmed,
       school: fields.school.trim() || null,
       theme: fields.theme.trim() || null,
@@ -967,7 +995,23 @@ export function CreateProjectModal({
     submitting.current = true;
     setCreating(true);
     try {
-      const { project } = await projectApi.create(payload);
+      if (initial) {
+        const latest = await projectApi.get(initial.projectId);
+        if (latest.project.updatedAt !== initial.updatedAt) {
+          toast('项目资料已在别处修改，请重新打开核对后保存。', { tone: 'error' });
+          submitting.current = false;
+          return;
+        }
+      }
+      if (mark) {
+        const form = new FormData();
+        form.set('file', mark);
+        const result = await request<{ uploadId: string }>('/api/uploads', { method: 'POST', body: form });
+        payload.logoUploadId = result.uploadId;
+      } else if (removeLogo) payload.logoUploadId = null;
+      const { project } = initial
+        ? await projectApi.patch(initial.projectId, payload)
+        : await projectApi.create(payload);
       if (withSuggestions && suggestions.length > 0) {
         const rows = suggestions.slice(0, 20).map((s) => ({
           materialId: s.materialId,
@@ -986,7 +1030,7 @@ export function CreateProjectModal({
       submitting.current = false;
       const unknown = !(err instanceof ApiError) || err.status >= 500;
       setUncertain(unknown);
-      setNameError(unknown ? '无法确认创建结果，请先返回列表核对。' : errText(err));
+      setNameError(unknown ? '无法确认保存结果，请先返回列表核对。' : errText(err));
     } finally {
       setCreating(false);
     }
@@ -996,8 +1040,8 @@ export function CreateProjectModal({
     <Modal
       open
       onClose={() => { if (!submitting.current) onClose(); }}
-      title="新建项目"
-      subtitle="填写名称即可创建，也可以粘贴或上传策划方案，自动填写项目信息。"
+      title={initial ? '编辑项目资料' : '新建项目'}
+      subtitle={initial ? '修改项目资料后，已生成的物料保持原样。' : '填写项目名称即可创建。'}
       width={680}
     >
       <div className="pj-form">
@@ -1026,7 +1070,7 @@ export function CreateProjectModal({
           {nameError && <div className="pj-field-error" role="alert">{nameError}</div>}
         </FormField>
 
-        {parseAvailable === false && <p role="status">当前未配置自动解析，请手动填写项目信息。请自行保留方案原文。</p>}
+        {!initial && parseAvailable === false && <p role="status">自动解析暂不可用，请手动填写。</p>}
         {parseAvailable === false && text && <FormField id="pj-plan-source" label="原方案（请在创建前复制留档）">
           <textarea id="pj-plan-source" readOnly value={text} onFocus={event => event.currentTarget.select()} />
         </FormField>}
@@ -1212,13 +1256,32 @@ export function CreateProjectModal({
                 placeholder="湿地生态导览、候鸟望远镜观察、自然笔记创作"
               />
             </FormField>
+            <div className="pj-brand-fields">
+              <FormField id="pj-brand" label="品牌色">
+                <input className="pj-input" id="pj-brand" value={brand} maxLength={7} placeholder="#215342" onChange={e=>setBrand(e.target.value)} />
+              </FormField>
+              <FormField id="pj-logo" label={initial?.logoUploadId ? '更换校徽或机构标志' : '校徽或机构标志'}>
+                <input className="pj-input" type="file" id="pj-logo" accept="image/jpeg,image/png" onChange={e=>{
+                  const f=e.target.files?.[0];
+                  if(f && (!['image/jpeg','image/png'].includes(f.type)|| f.size>31*1024*1024)) {
+                    toast('请选择不超过 31 MB 的 PNG 或 JPEG 图片', {tone:'error'});
+                    e.target.value=''; setMark(null); return;
+                  }
+                  setMark(f??null); if(f) setRemoveLogo(false);
+                }}/>
+              </FormField>
+            </div>
+            {initial?.logoUploadId && !mark && <label><input type="checkbox" checked={removeLogo} onChange={e=>setRemoveLogo(e.target.checked)} /> 移除当前标志</label>}
+            <FormField id="pj-note" label="项目备注">
+              <textarea className="pj-input" id="pj-note" maxLength={500} rows={2} value={projectNote} onChange={e=>setProjectNote(e.target.value)} />
+            </FormField>
           </>
         )}
       </div>
 
       <div className="pj-modal-foot">
         <span className="pj-foot-note">
-          {withSuggestions && suggestions.length > 0
+          {initial ? '' : withSuggestions && suggestions.length > 0
             ? `将同时创建 ${suggestions.length} 个物料行`
             : '创建后可在项目详情中投产物料'}
         </span>
@@ -1233,7 +1296,7 @@ export function CreateProjectModal({
             disabled={creating || parsing || uncertain}
           >
             {creating ? <Loader2 size={14} className="pj-spin" aria-hidden /> : <Plus size={14} aria-hidden />}
-            {creating ? '创建中…' : '创建项目'}
+            {creating ? '保存中…' : initial ? '保存修改' : '创建项目'}
           </button>
         </div>
       </div>

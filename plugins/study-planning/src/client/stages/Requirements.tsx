@@ -18,15 +18,26 @@ const WIDE = new Set(['specialCare', 'notes', 'transportPref', 'lodgingPref', 'm
 
 export function RequirementsStage({ ctx }: { ctx: StudioCtx }) {
   const { snap } = ctx
-  const missing = Object.entries(snap.fields).filter(([key, spec]) => spec.core && (snap.requirements[key]?.value ?? null) === null).map(([, spec]) => spec.label)
+  const ink = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('ink') !== '0'
+  const core = Object.entries(snap.fields).filter(([, spec]) => spec.core)
+  const missing = core.filter(([key]) => (snap.requirements[key]?.value ?? null) === null)
   const pending = pendingFields(snap)
   const confirmAll = () => void ctx.patch({ requirements: Object.fromEntries(pending.map(key => [key, { status: 'confirmed' }])) })
   const ask = () => ctx.askAgent(`请帮我整理项目 ${snap.projectId} 的研学需求：从我们的对话和我上传的文件里提取学校、学段年级、师生人数、起止日期、出发地、目的地、课程主题和交通住宿餐饮偏好。只列为需求建议，不直接改表，每项附原文和出处，没有依据的留空，最后把还缺的问题合并问我。`)
 
   return <section>
-    <SectionHead title="需求采集" sub="提取结果请逐项采用。表中已有的待确认项，你核对后点确认；你自己改的直接算已确认。已确认的学校、年级、人数、日期、目的地和主题会同步到「项目数据」。"
+    <SectionHead title={ink ? '研学任务书' : '需求采集'} sub={ink ? '填写后自动保存，核对后再确认本环节。' : "提取结果请逐项采用。表中已有的待确认项，你核对后点确认；你自己改的直接算已确认。已确认的学校、年级、人数、日期、目的地和主题会同步到「项目数据」。"}
       right={<button type="button" className="sp-btn" onClick={ask}><Sparkles size={14} />从资料提取需求</button>} />
-    {missing.length > 0 && <div className="sp-callout warn">还缺核心信息：{missing.join('、')}。补齐后才能确认需求。</div>}
+    {ink ? <div className="sp-ink-brief">
+      <strong aria-live="polite">核心信息已填 {core.length - missing.length} / {core.length}</strong>
+      {missing.length > 0 && <span>待补齐</span>}
+      {missing.map(([key, field]) => <button key={key} type="button" className="sp-btn small"
+        disabled={ctx.busy} onClick={e => {
+          const input = e.currentTarget.closest('section')?.querySelector<HTMLElement>('#sp-req-' + CSS.escape(key))
+          input?.focus({ preventScroll: true })
+          input?.scrollIntoView({ block: 'center' })
+        }}>{field.label}</button>)}
+    </div> : missing.length > 0 && <div className="sp-callout warn">还缺核心信息：{missing.map(([, spec]) => spec.label).join('、')}。补齐后才能确认需求。</div>}
     <Suggestions ctx={ctx} kind="requirement" />
     {pending.length > 0 && <div className="sp-callout">
       <span>有 {pending.length} 项待确认：{pending.map(key => snap.fields[key]!.label).join('、')}</span>

@@ -1,3 +1,4 @@
+import { inkEnabled } from './ink.ts'
 import { deskVisible } from './desk/api.ts'
 /** 研学外壳：左栏、顶栏、右侧项目数据工作区。数据全部来自 /study/api。 */
 import { BRAND_MARK, BRAND_WORDMARK } from './brand-assets.ts'
@@ -161,6 +162,13 @@ export function StudySidebar({ collapsed, drawer, width, toggleSidebar, usePanel
   }
   const visible = NAV.filter(item => (item.id !== 'study-material-studio' || showDesk) &&
     (!('requires' in item) || plugins?.some(pl => pl.name === item.requires)))
+  if (inkEnabled) {
+    const expert = visible.findIndex(item => item.id === 'study-experts')
+    if (expert >= 0) {
+      const [item] = visible.splice(expert, 1)
+      visible.splice(visible.findIndex(entry => entry.id === null) + 1, 0, item!)
+    }
+  }
   return <aside className="st-side" data-study-shell="" data-rail={collapsed || undefined} aria-label="研学实践宝导航" onKeyDown={event => {
     if (drawer && event.key === 'Escape' && !event.defaultPrevented) {
       event.preventDefault()
@@ -170,7 +178,7 @@ export function StudySidebar({ collapsed, drawer, width, toggleSidebar, usePanel
   }}>
     <div className="st-brand">
       <span className="st-brand-mark" aria-hidden><img src={BRAND_MARK} alt="" /></span>
-      <div className="st-brand-text"><img className="st-brand-word" src={BRAND_WORDMARK} alt="研学实践宝" /><small>AI 研学设计与运营平台</small></div>
+      <div className="st-brand-text">{inkEnabled ? <span className="st-brand-word">研学实践宝</span> : <img className="st-brand-word" src={BRAND_WORDMARK} alt="研学实践宝" />}<small>AI 研学设计与运营平台</small></div>
       <button className="st-side-toggle" type="button" title={toggleLabel} aria-label={toggleLabel} aria-expanded={!collapsed} data-sidebar-toggle="" data-modal-autofocus={drawer || undefined} onClick={toggleSidebar}>
         <svg viewBox="0 0 24 24" aria-hidden="true" {...p}>{drawer
           ? <path d="m6 6 12 12M6 18 18 6" />

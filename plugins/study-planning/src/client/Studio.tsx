@@ -1,3 +1,4 @@
+import {Journey,Pace34,showInk} from './InkTrail.tsx'
 import { RUN_TIMEOUT_BACKSTOP_MS } from 'dsh-study-execution-canvas/execution-state'
 import type { ExecutionState } from 'dsh-study-execution-canvas/execution-state'
 import { createProjectFence } from './project-fence.ts'
@@ -28,6 +29,7 @@ import { Versions } from './History.tsx'
 export type AskAgent = (text: string) => 'draft' | 'copied' | 'failed'
 
 export interface StudioCtx {
+  setA5Dirty?: (dirty: boolean) => void
   snap: Snapshot
   isCurrent: () => boolean
   busy: boolean
@@ -113,8 +115,10 @@ function StudioSession({ sessionId, askAgent, useProjection, target }: StudioPro
   const [projects, setProjects] = useState<ProjectOption[]>([])
   const [snap, setSnap] = useState<Snapshot | null>(null)
   const [loadError, setLoadError] = useState('')
+  const [a5Dirty, setA5Dirty] = useState(false)
   const [save, setSave] = useState<SaveState>('idle')
   const [notice, setNotice] = useState<Notice | null>(null)
+  const [pass,setPass]=useState({id:'',from:-1,label:'',stamp:0})
   const [view, setView] = useState<StageKey | null>(null)
   const viewRef = useRef<StageKey | null>(null)
   // 用户停在哪个阶段：每次切换记一条，用来看各阶段的停留和折返。
@@ -338,6 +342,7 @@ function StudioSession({ sessionId, askAgent, useProjection, target }: StudioPro
 
   const ctx = useMemo<StudioCtx | null>(() => snap && {
     snap,
+    setA5Dirty,
     isCurrent,
     busy: save === 'saving',
     patch: body => run(s => planningApi.patch(snap.projectId, { expectedRevision: s.revision, ...body })),
@@ -404,7 +409,10 @@ function StudioSession({ sessionId, askAgent, useProjection, target }: StudioPro
   ]
   const confirm = async () => {
     if (reason) return
-    if (await ctx.post(`stages/${view}/confirm`) && index < ORDER.length - 1) setView(ORDER[index + 1]!)
+    if (await ctx.post(`stages/${view}/confirm`)) {
+      if(showInk) setPass({id:snap.projectId,from:index,label:stage.label,stamp:Date.now()})
+      if(index < ORDER.length - 1) setView(ORDER[index + 1]!)
+    }
   }
 
   return <div className="sp-root" key={snap.projectId}>
@@ -419,10 +427,13 @@ function StudioSession({ sessionId, askAgent, useProjection, target }: StudioPro
             : <h2 title={snap.projectName}>{snap.projectName}</h2>}
           <p>{meta.join(' · ')}</p>
         </div>
-        <SaveBadge save={save} snap={snap} />
+        {view === 'handbook' && a5Dirty
+          ? <span className="sp-save bad" role="status">A5 未保存</span>
+          : <SaveBadge save={save} snap={snap} />}
       </div>
+      {showInk && <Journey stages={snap.stages} jump={i=>{setPass(p=>({...p,stamp:0}));setView(snap.stages[i]!.key)}} index={index} from={pass.from} label={pass.label} stamp={pass.id===snap.projectId?pass.stamp:0}/>}
       <nav className="sp-stages" aria-label="策划阶段">
-        {snap.stages.map((s, i) => <StagePill key={s.key} stage={s} index={i} active={s.key === view} onSelect={() => setView(s.key)} />)}
+        {snap.stages.map((s, i) => <StagePill key={s.key} stage={s} index={i} active={s.key === view} onSelect={() => { setPass(p=>({...p,stamp:0})); setView(s.key) }} />)}
       </nav>
     </header>
 
@@ -440,7 +451,7 @@ function StudioSession({ sessionId, askAgent, useProjection, target }: StudioPro
     </div>}
     {save === 'offline' && <div className="sp-notice error" role="status"><CloudOff size={15} /><span>连接中断，正在自动重试。恢复前的修改不会保存。</span></div>}
     {/* 默认助手做完一个阶段就等用户确认。用户想让它连着往下做，在这里选做到哪个阶段——这个开关助手自己打不开。 */}
-    <div className="sp-notice" role="group" aria-label="助手的工作节奏">
+     {showInk ? <Pace34 value={snap.ahead??''} busy={ctx.busy} choose={through=>void ctx.post('ahead',{through:through||null})}/> : <div className="sp-notice" role="group" aria-label="助手的工作节奏">
       <label style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <span>助手的节奏</span>
         <select aria-label="允许助手连续做到" value={snap.ahead ?? ''} disabled={ctx.busy}
@@ -453,8 +464,8 @@ function StudioSession({ sessionId, askAgent, useProjection, target }: StudioPro
         </select>
       </label>
       {snap.ahead && <span>每个阶段仍需要你核对后确认；你确认或撤回任一阶段后，恢复为逐步确认。</span>}
-    </div>
-    {stage.draftOnly && stage.status !== 'stale' && <div className="sp-notice" role="status">{stage.note}</div>}
+    </div>}
+    {!a5Dirty && stage.draftOnly && stage.status !== 'stale' && <div className="sp-notice" role="status">{stage.note}</div>}
     {stage.status === 'stale' && <div className="sp-notice warn" role="status"><CircleAlert size={15} /><span>「{stage.label}」需要重新确认：{stage.note ?? '上游数据已修改'}。之前的内容都还在，核对一遍没问题，再点一次「确认」就行。</span></div>}
 
     <main ref={body} className="sp-body">
@@ -492,7 +503,7 @@ function StudioSession({ sessionId, askAgent, useProjection, target }: StudioPro
             </>
           : <>
               {index < ORDER.length - 1 && <button type="button" className="sp-btn" onClick={() => setView(ORDER[index + 1]!)} title="先看后面的阶段，不算完成本阶段">先看下一步</button>}
-              <button type="button" className="sp-btn primary" disabled={ctx.busy || !!reason || stage.status === 'not_started' || stage.draftOnly}
+              <button type="button" className="sp-btn primary" disabled={a5Dirty || ctx.busy || !!reason || stage.status === 'not_started' || stage.draftOnly}
                 title={reason || (stage.draftOnly ? stage.note ?? '请先登记手册成果' : stage.status === 'not_started' ? '这个阶段还没有内容' : stage.status === 'in_progress' ? (stage.note ?? '还有问题没处理') : undefined)}
                 onClick={() => void confirm()}><Check size={14} />{stage.status === 'stale' ? '重新确认' : NEXT_LABEL[view]}</button>
             </>}

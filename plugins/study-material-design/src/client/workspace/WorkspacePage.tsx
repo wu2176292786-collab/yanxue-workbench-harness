@@ -1,3 +1,4 @@
+import {inkEnabled} from '../ink.ts'
 import { useDraftReminders } from './DraftReminders.tsx'
 /**
  * Mission Control workspace (首页工作台).
@@ -42,6 +43,7 @@ const PROMPTS: Partial<Record<QuickActionKey, string>> = {
 
 export function WorkspacePage({ useSessionList, openProject, openSession, newSession, startPrompt, select }: WorkspacePageProps) {
   const overview = useOverview()
+  const latestInk = overview.data?.projects?.[0]
   const reminders = useDraftReminders()
   const caps = usePluginCaps()
   const { starred, toggle } = useStarredProjects()
@@ -65,7 +67,7 @@ export function WorkspacePage({ useSessionList, openProject, openSession, newSes
 
   return <div className="study-page-host ws-host" data-study-pages="" data-study-page="workspace">
     <div className="ws-shell">
-      <WorkspaceTopBar messages={reminders.count} showMessages={reminders.showMessages} />
+      <WorkspaceTopBar projects={overview.data?.projects} openProject={openWithSession} openTeam={()=>select('study-team')} messages={reminders.count} showMessages={reminders.showMessages} />
       {reminders.dialog}
 
       <StaleBanner status={overview.status} lastSuccessAt={overview.lastSuccessAt} onRetry={overview.reload} />
@@ -73,7 +75,11 @@ export function WorkspacePage({ useSessionList, openProject, openSession, newSes
 
       <div className="ws-grid">
         <main className="ws-main">
-          <WelcomeBanner onStart={() => startPrompt(START_PROMPT)} />
+          {inkEnabled?<section className="ws-welcome">
+ <div className="ws-welcome-copy"><h1>{latestInk?.name||'开始新的研学活动'}</h1>
+ <p className="meta27">{[latestInk?.school,latestInk?.activityDate,latestInk?.headcount?latestInk.headcount+" 名学生":null].filter(Boolean).join('　·　')}</p>
+ <div className="hero27actions">{latestInk?.projectId&&<button className="mainBtn" onClick={()=>openWithSession(latestInk.projectId,latestInk.name)}>继续策划 →</button>}
+ <button className="ws-btn" onClick={()=>startPrompt("请根据当前项目，先和我核对物料清单、尺寸和预计费用，确认后再生成。")}>开始做物料</button><button className="ws-btn" onClick={()=>select('study-projects')}>研学项目</button>{caps.templates&&<button className="ws-btn" onClick={()=>select("study-templates")}>模板中心</button>}</div></div></section>:<WelcomeBanner onStart={() => startPrompt(START_PROMPT)} />}
           <OverviewCards state={overview} runningCount={runningCount} />
           <QuickActions caps={caps} onAction={onQuick} />
           <RecentProjects

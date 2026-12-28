@@ -116,3 +116,12 @@ export function setPayload(doc:DeskDoc,plan:Plan,selected:Choice[],theme:string)
     }),
   }
 }
+
+/** 仅更新清单草稿。保留手动分批、数量和规格，不触发预览、保存或计费。 */
+export function deferOverflow(plan:Plan,rows:Choice[]):Plan {
+  const edits={...plan.edits}
+  for (const row of rows.filter(r=>r.picked && !r.later).slice(batchLimit)) {
+    edits[row.key]={...edits[row.key],later:true}
+  }
+  return {...plan,edits}
+}

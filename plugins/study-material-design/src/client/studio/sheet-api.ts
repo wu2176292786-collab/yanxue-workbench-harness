@@ -161,6 +161,7 @@ export interface SheetForm {
   extra: string
 }
 export interface SheetAddItem {
+  quantity?: number
   materialId: string
   sizeIndex?: number
   customSize?: { w: number; h: number; unit: MaterialSize['unit'] }

@@ -247,16 +247,17 @@ export function RemoveMemberDialog({ open, member, onClose, onConfirm }: {
 
 const BRAND_SWATCHES = ['#A8C5EE', '#9FD3B4', '#E8B98F', '#B9A8EA', '#D8A7C2', '#8FB4E8']
 
-export function CreateWorkspaceDialog({ open, onClose, onCreate }: {
+export function CreateWorkspaceDialog({ open, onClose, onCreate, initial }: {
+  initial?: Workspace
   open: boolean
   onClose: () => void
   onCreate: (name: string, brandColor: string | null) => Promise<Workspace>
 }) {
-  const [name, setName] = useState('')
+  const [name, setName] = useState(initial?.name ?? '')
   const [color, setColor] = useState<string | null>(BRAND_SWATCHES[0]!)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  useEffect(() => { if (open) { setName(''); setColor(BRAND_SWATCHES[0]!); setBusy(false); setError('') } }, [open])
+  useEffect(() => { if (open) { setName(initial?.name ?? ''); setColor(initial ? initial.brandColor : BRAND_SWATCHES[0]!); setBusy(false); setError('') } }, [open])
   const valid = name.trim().length >= 1 && name.trim().length <= 40
   const submit = async () => {
     if (!valid || busy) return
@@ -270,8 +271,8 @@ export function CreateWorkspaceDialog({ open, onClose, onCreate }: {
       setBusy(false)
     }
   }
-  return <Modal open={open} onClose={onClose} width={520} title="新建团队空间"
-    subtitle="创建后你是所有者，可以邀请成员并共享素材。">
+  return <Modal open={open} onClose={onClose} width={520} title={initial?"空间设置":"新建团队空间"}
+    subtitle={initial?"调整空间名称和品牌色":"创建后你是所有者，可以邀请成员并共享素材。"}>
     <div className="cl-form">
       <label className="cl-field">
         <span>空间名称</span>
@@ -294,7 +295,7 @@ export function CreateWorkspaceDialog({ open, onClose, onCreate }: {
         <button type="button" className="mini-btn" onClick={onClose} disabled={busy}>取消</button>
         <button type="button" className="mini-btn pj-primary" onClick={() => void submit()} disabled={!valid || busy}>
           {busy ? <LoaderCircle size={15} className="cl-spin" aria-hidden /> : <UsersRound size={15} aria-hidden />}
-          {busy ? '正在创建…' : '创建团队空间'}
+          {initial ? (busy?'保存中…':'保存修改') : busy ? '正在创建…' : '创建团队空间'}
         </button>
       </div>
     </div>
