@@ -86,11 +86,13 @@ export function CreditsPill({ variant = 'top' }: CreditsPillProps) {
   const place = () => {
     const rect = wrapRef.current?.getBoundingClientRect()
     if (!rect) return
-    const right = Math.max(12, Math.min(window.innerWidth - 12, window.innerWidth - rect.right))
+    // The mobile toolbar puts credits on the left. Keep the entire popover on screen.
+    const width = Math.min(340, window.innerWidth - 24)
+    const right = Math.max(12, Math.min(window.innerWidth - width - 12, window.innerWidth - rect.right))
     if (variant === 'settings') {
       setAnchor({ top: 12, right: Math.max(12, (window.innerWidth - 340) / 2) })
     } else if (variant === 'dock') setAnchor({ bottom: window.innerHeight - rect.top + 10, right })
-    else setAnchor({ top: rect.bottom + 10, right })
+    else setAnchor({ top: Math.max(12, Math.min(rect.bottom + 10, window.innerHeight - 250)), right })
   }
 
   const openPanel = (next: View) => {
@@ -168,7 +170,8 @@ export function CreditsPill({ variant = 'top' }: CreditsPillProps) {
         role="dialog"
         aria-modal="false"
         aria-label="我的积分"
-        style={{ top: anchor.top, bottom: anchor.bottom, right: anchor.right }}
+        style={{ top: anchor.top, bottom: anchor.bottom, right: anchor.right,
+          maxHeight: `calc(100dvh - ${(anchor.top ?? anchor.bottom ?? 0) + 12}px)`, overflowY: 'auto', boxSizing: 'border-box' }}
       >
         {view === 'overview' && <Overview
           status={credits.status}

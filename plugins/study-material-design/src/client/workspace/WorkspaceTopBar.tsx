@@ -20,7 +20,7 @@ export function WorkspaceTopBar({ messages, showMessages,projects,openProject,op
   const team=useRef<HTMLButtonElement>(null)
   const [spaces,setSpaces]=useState<Workspace[]>([])
   const [spaceId,setSpaceId]=useState<string>()
-  const [load,setLoad]=useState<'loading'|'ready'|'error'>('loading')
+  const [load,setLoad]=useState<'loading'|'ready'|'login'|'error'>('loading')
   const active=currentSpace(spaces,spaceId)
   const account=active?.kind==='team'?active.name:'研学运营部'
   useEffect(()=>{
@@ -32,7 +32,7 @@ export function WorkspaceTopBar({ messages, showMessages,projects,openProject,op
       setSpaces(rows)
       setSpaceId(currentSpace(rows)?.id)
       setLoad('ready')
-    },()=>{if(live){setSpaces([]);setLoad('error')}})
+    },err=>{if(live){setSpaces([]);setLoad(err?.status===401?'login':'error')}})
     return ()=>{live=false}
   },[spaceOpen])
   useEffect(()=>{
@@ -117,9 +117,9 @@ export function WorkspaceTopBar({ messages, showMessages,projects,openProject,op
             spaces.map(w=><button key={w.id} type="button" role="menuitemradio" aria-checked={w.id===active?.id}
               className="ws-menu-item" onClick={()=>{chooseSpace(w.id);setSpaceId(w.id);setSpaceOpen(false);team.current?.focus()}}>
               {w.name}{w.id===active?.id&&<Check size={15} aria-hidden/>}
-            </button>) : <span role="status">{load==='error'?'空间读取失败，请在团队协作中检查登录':'暂无可切换的团队空间'}</span> :
+            </button>) : <span role="status">{load==='login'?'请先在团队协作中验证手机号':load==='error'?'暂时无法读取空间，请重新打开菜单':'暂无可切换的团队空间'}</span> :
             <button type="button" role="menuitemradio" aria-checked="true" className="ws-menu-item is-current">研学实践宝 · 默认空间</button>}
-          {inkEnabled&&openTeam?<button type="button" role="menuitem" className="ws-menu-item" onClick={()=>{setSpaceOpen(false);openTeam()}}>管理团队空间</button>:
+          {inkEnabled&&openTeam?<button type="button" role="menuitem" className="ws-menu-item" onClick={()=>{setSpaceOpen(false);openTeam()}}>{load==='login'?'前往团队验证':'管理团队空间'}</button>:
           <button type="button" role="menuitem" className="ws-menu-item" disabled title="空间切换即将上线">
             切换 / 新建空间（即将上线）
           </button>}
