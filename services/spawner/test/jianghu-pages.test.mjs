@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { renderHomePage, renderLoginPage, renderRegisterPage } from "../src/http/pages.ts";
+import { renderHomePage, renderLoginPage, renderRegisterPage, renderPrivacyPage } from "../src/http/pages.ts";
 import { inkFiles } from "../src/http/jianghu.ts";
 
 test("real forms, private data and navigation survive the Jianghu theme", () => {
@@ -65,4 +65,10 @@ test("home uses the supplied wallet, workspace and permissions", () => {
   assert.match(admin, /href="\/admin"/);
   assert.match(admin, /action="\/instance\/ensure"/);
   assert.doesNotMatch(admin, /class="panel wallet"/);
+});
+
+test("wide privacy page stays readable outside the account dashboard", () => {
+  const html = renderPrivacyPage();
+  assert.match(html, /返回登录/);
+  assert.doesNotMatch(html, /id="lobby"|<script|jianghu-38/);
 });

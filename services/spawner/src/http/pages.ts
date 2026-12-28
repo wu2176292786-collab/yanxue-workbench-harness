@@ -425,8 +425,7 @@ function passwordEyeButton(targetId: string): string {
         </button>`;
 }
 
-function layout(title: string, body: string, wide = false, nonce: string | null = null, headerRight = ""): string {
-  const ink = wide || title === "登录" || title === "注册";
+function layout(title: string, body: string, wide = false, nonce: string | null = null, headerRight = "", ink = false): string {
   const toggle = nonce
     ? `<style>${AUTH_TOGGLE_CSS}</style>
 <script nonce="${escapeHtml(nonce)}">${AUTH_TOGGLE_JS}</script>`
@@ -485,6 +484,8 @@ export function renderLoginPage(
     </main>`,
     false,
     options.nonce ?? null,
+    "",
+    true,
   );
 }
 
@@ -528,6 +529,8 @@ export function renderRegisterPage(
     </main>`,
     false,
     options.nonce ?? null,
+    "",
+    true,
   );
 }
 
@@ -783,6 +786,7 @@ export function renderHomePage(
     true,
     null,
     menu,
+    true,
   );
 }
 
