@@ -8,6 +8,7 @@ export interface DeskContextValue {
   run(command: string, payload: Record<string, unknown>, revision?: number): Promise<DeskDoc>
   reload(): Promise<void>
   openStudio(): void
+  pickedFormat?: string
   intent: DeskIntent
   setIntent(intent: DeskIntent): void
 }

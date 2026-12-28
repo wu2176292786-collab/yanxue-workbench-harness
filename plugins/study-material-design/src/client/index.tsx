@@ -108,6 +108,17 @@ export function apply(ctx: Context): void {
     void navigation.syncSession(id).catch(error => console.warn('study: session project sync failed', error))
   }
   // 首页和项目空间原有入口不等待 Promise，由页面的 ToastHost 显示打开失败。
+  if(inkEnabled)ctx.effect(()=>{
+    const go=(event:Event)=>{
+      const to=(event as CustomEvent).detail
+      if(!['study-projects','study-templates','study-assets','study-team','study-context'].includes(to))return
+      if(to==='study-context'){
+        void api<{plugins:{name:string}[]}>('plugins').then(({plugins})=>select(plugins.some(p=>p.name==='dsh-study-context-hub')?to:'study-org'),()=>select('study-org'))
+      }else select(to)
+    }
+    window.addEventListener('study:ink-guild',go)
+    return ()=>window.removeEventListener('study:ink-guild',go)
+  }, 'study: ink guild navigation')
   const openFromPage: OpenProject = (id, name, sessionId) => {
     void openProject(id, name, sessionId).catch(error => toast(error instanceof Error ? error.message : '项目打开失败', { tone: 'error' }))
   }

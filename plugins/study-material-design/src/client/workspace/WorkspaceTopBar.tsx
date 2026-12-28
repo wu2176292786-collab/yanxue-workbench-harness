@@ -4,10 +4,11 @@ import { useEffect, useRef, useState } from 'react'
 import { Bell, ChevronDown } from 'lucide-react'
 import { CreditsPill } from '../credits/CreditsPill.tsx'
 
-export function WorkspaceTopBar({ messages, showMessages,projects,openProject,openTeam }: {
+export function WorkspaceTopBar({ messages, showMessages,projects,openProject,openTeam,onCreate }: {
   projects?: WorkspaceProjectRow[]
   openProject?:(id:string,name:string)=>void
   openTeam?:()=>void
+  onCreate?:()=>void
   messages: number; showMessages: () => void }) {
   const [query,setQuery]=useState('')
   const keywords=query.trim().toLowerCase()
@@ -29,7 +30,8 @@ export function WorkspaceTopBar({ messages, showMessages,projects,openProject,op
     }
   }, [spaceOpen])
 
-  return <header className="ws-top">
+  return <header className={inkEnabled?'ws-top inkBoardLine':'ws-top'}>
+    {inkEnabled&&<h1>工作看板</h1>}
     {inkEnabled&&<div className="ws-ink-find" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setQuery('')}}
       onKeyDown={e=>{if(e.key==='Escape')setQuery('')}}>
       <input type="search" aria-label="搜索看板项目" placeholder="搜索看板项目、学校或地点" value={query} onChange={e=>setQuery(e.target.value)}
@@ -66,5 +68,6 @@ export function WorkspaceTopBar({ messages, showMessages,projects,openProject,op
         </div>}
       </div>
     </div>
+    {inkEnabled&&onCreate&&<button type="button" className="inkNewActivity" onClick={onCreate}>＋ 新建活动</button>}
   </header>
 }

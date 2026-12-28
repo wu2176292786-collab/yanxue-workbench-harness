@@ -73,6 +73,8 @@ export function RadarHero({ updated, onRefresh, onScan, onCreate,onRun }: {
 export function RadarPage({ startPrompt }: RadarPageProps) {
   const [scan,setScan]=useState<{ruleId:string;runId:string}|null>(null)
   const [skillOpen, setSkillOpen] = useState(false)
+  const [section,setSection]=useState(0)
+  const openIntel=(index:number)=>{setSection(index);setSkillOpen(index!==0)}
   const [tab, setTab] = useState<Tab>('all')
   const [type, setType] = useState<string | null>(null)
   const [today, setToday] = useState(false)
@@ -193,9 +195,13 @@ export function RadarPage({ startPrompt }: RadarPageProps) {
   return <div data-radar="">
     {ink&&<InkRadar scan={scan} />}
     <div className="rd-page">
-      {skillOpen ? <SkillPanel onBack={() => setSkillOpen(false)} /> : <>
+      {ink&&<nav className="inkIntel" aria-label="情报栏目">
+        {['商机雷达','研学日报','全国信息库','公开电话查询'].map((text,i)=>
+          <button type="button" key={text} aria-current={i===section} onClick={()=>openIntel(i)}>{text}</button>)}
+      </nav>}
+      {skillOpen ? <SkillPanel onBack={() => openIntel(0)} section={section} onSection={setSection}/> : <>
       <RadarHero onRun={ink&&enabled.length===1&&!enabled[0]!.running?()=>void ruleAction(enabled[0]!,'run'):undefined} updated={ov ? (ov.provider.lastSuccessAt ? `数据更新于 ${fmtDateTime(ov.provider.lastSuccessAt)}` : '数据源尚未同步') : undefined}
-        onScan={() => setSkillOpen(true)} onRefresh={refreshAll} onCreate={unavailable ? undefined : () => setEditing('new')} />
+        onScan={() => openIntel(1)} onRefresh={refreshAll} onCreate={unavailable ? undefined : () => setEditing('new')} />
 
       {unavailable && <div className="rd-banner" role="alert"><TriangleAlert size={16} /><div><b>商机雷达暂不可用。</b>{overview.error}<button type="button" className="rd-link" style={{ marginLeft: 8 }} onClick={refreshAll}>重试</button></div></div>}
       {ov && !ov.provider.configured && <div className="rd-banner"><TriangleAlert size={16} /><div>

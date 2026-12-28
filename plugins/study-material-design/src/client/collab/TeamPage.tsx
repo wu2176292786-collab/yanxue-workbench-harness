@@ -39,7 +39,7 @@ interface TeamPageProps {
 }
 
 export function StudyTeamPage({ select }: TeamPageProps) {
-  return <PageFrame id="team"><TeamPage select={select} /></PageFrame>
+  return <PageFrame id="team" select={select}><TeamPage select={select} /></PageFrame>
 }
 
 export function TeamPage({ select }: TeamPageProps) {

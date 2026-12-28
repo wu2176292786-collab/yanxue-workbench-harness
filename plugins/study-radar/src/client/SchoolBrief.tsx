@@ -39,16 +39,17 @@ function Item({item,today,contactsView=false}:{item:Brief;today:string;contactsV
         {d?.documentsRule&&<span><Clock3 size={13}/>申领文件期限 · {d.documentsRule}</span>}
         {d?.signup&&<span><Clock3 size={13}/>报名或参会材料截止 {d.signup}</span>}
         {d?.deadline&&<span><Clock3 size={13}/>投标或交材料截止 {d.deadline}</span>}
-        {people.slice(0,contactsView?people.length:1).map(c=><a key={c.role+c.phone} href={'tel:'+c.phone.replace(/转/g,',')}><Phone size={13}/>{ROLES[c.role]} {c.person||''} {c.phone}{/^\d{8}$/.test(c.phone)&&'（原文未列区号）'}</a>)}
+        {people.slice(0,contactsView?people.length:1).map(c=><a key={c.role+c.phone} href={'tel:'+c.phone.replace(/转/g,',')}><Phone size={13}/>{c.purpose||ROLES[c.role]} {c.person||''} {c.phone}{/^\d{8}$/.test(c.phone)&&'（原文未列区号）'}</a>)}
         {!contactsView&&people.length>1&&<button className="sk-more-numbers" type="button" onClick={()=>toggle(!open)}>{open?'收起电话':'另有 '+(people.length-1)+' 个电话'}</button>}
       </div>}
       {summary&&<div className="sk-summary">{summary}</div>}
+      {d?.contactSource&&safeUrl(d.contactSource.url)&&<a className="sk-follow" href={d.contactSource.url} target="_blank" rel="noopener noreferrer">{d.contactSource.label} ↗</a>}
       {related&&safeUrl(related.url)&&<a className="sk-follow" href={related.url} rel="noopener noreferrer" target="_blank">相关进展 · {related.kind}　{related.published} <ArrowUpRight size={12}/></a>}
       <div className="sk-suggest">{note}</div>
       {open&&<div className="sk-detail">
         <span>发布于 {row.published}　{row.source}</span>
         {d?.project&&<span>项目编号　{d.project}</span>}
-        {people.map(c=><div key={c.phone+c.role}>{ROLES[c.role]}　{c.organization||c.person||''} <a href={'tel:'+c.phone.replace(/转/g,',')}>{c.phone}{/^\d{8}$/.test(c.phone)&&'（原文未列区号）'}</a></div>)}
+        {people.map(c=><div key={c.phone+c.role}>{c.purpose||ROLES[c.role]}　{c.organization||c.person||''} <a href={'tel:'+c.phone.replace(/转/g,',')}>{c.phone}{/^\d{8}$/.test(c.phone)&&'（原文未列区号）'}</a></div>)}
         {(school||review)&&!people.length&&<span>暂无核验通过的公开业务电话，请查阅原公告及附件。</span>}
         <span>命中词　{row.keyword}{d?.status==='verified'?'　已核对原文标题和日期':''}</span>
       </div>}

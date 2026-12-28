@@ -17,11 +17,13 @@ function Chart({rows,label,field,chosen,onChange}:{rows:Entry[];label:string;fie
       <span>{name}</span><i><i style={{width:(100*a.length/top)+'%'}}/></i><b>{a.length}</b>
     </button>)}</div></div>
 }
-function Contacts({row}:{row:RecordRow}){
+function Contacts({row,reference}:{row:RecordRow;reference?:Entry['reference']}){
+  if(reference)return <div><small>{reference.label}</small><span style={{whiteSpace:'pre-line'}}>{reference.phone}</span><br/><Source r={reference.source} label="电话出处"/></div>
   if(row.detail?.status!=='verified')return <small>待核原文</small>
   const a=rankedContacts(row)
   if(!a.length)return <small>未提取到</small>
-  return <>{a.map((c,i)=><div key={i}><small>{ROLES[c.role]} {c.person}</small><a href={'tel:'+c.phone.replace(/[^\d+]/g,'')}>{c.phone}</a></div>)}</>
+  const source=row.detail.contactSource
+  return <>{source&&safeUrl(source.url)&&<a href={source.url} target="_blank" rel="noopener noreferrer"><small>{source.label} ↗</small></a>}{a.map((c,i)=><div key={i}><small>{c.purpose||ROLES[c.role]} {c.person}</small><a href={'tel:'+c.phone.replace(/[^\d+]/g,'')}>{c.phone}</a></div>)}</>
 }
 function Record({item:v,news}:{item:Entry;news:boolean}){
   const [open,setOpen]=useState(false)
@@ -34,13 +36,13 @@ function Record({item:v,news}:{item:Entry;news:boolean}){
       <td><b>{news?v.kind:r.province}</b><small>{news?r.source:v.buyer||'采购人待核'}</small></td>
       {news?<td colSpan={2}>{v.summary||v.row.keyword}<small>{v.action}</small></td>:<>
         <td>{v.price!=null?<><b>{money(v.price)} 万</b><small>{v.basis}</small></>:<span>—</span>}<small>{v.deadline||(r.detail?.signup?'报名至 '+r.detail.signup:'')}</small></td>
-        <td className="wb-phone"><Contacts row={r}/></td></>}
+        <td className="wb-phone"><Contacts row={r} reference={v.reference}/></td></>}
       <td><Source r={r}/></td>
     </tr>
     {open&&<tr className="wb-detail"><td colSpan={5}>
       <b>{r.source}　·　{v.row.kind}　·　{v.proof}</b>
       {v.summary&&<div>{v.summary}</div>}<div>{v.action}</div>
-      {news&&bid&&<div>{v.buyer} {v.price&&v.basis+' '+money(v.price)+' 万元'} {v.deadline&&'截止 '+v.deadline}<Contacts row={r}/></div>}
+      {news&&bid&&<div>{v.buyer} {v.price&&v.basis+' '+money(v.price)+' 万元'} {v.deadline&&'截止 '+v.deadline}<Contacts row={r} reference={v.reference}/></div>}
       {v.history.map(h=><div key={h.id}>{h.published}　<Source r={h} label={h.title}/>　{h.detail?.status==='verified'&&rankedContacts(h).map(c=>ROLES[c.role]+' '+c.phone).join(' / ')}</div>)}
     </td></tr>}
   </>
@@ -52,7 +54,7 @@ export function ReportBoard({scan,rows,now,loading,school}:{scan:SearchResult;ro
   const clear=()=>{setQuery('');setStatus('');setPhone(false);setZone('');setCat('');setRegion('');setMonth('');setPage(1)}
   const d=useMemo(()=>reportData(scan,rows,now,week),[scan,rows,now,week])
   const entries=news?d.all:d.bids
-  const filtered=entries.filter(v=>(!status||status===v.status)&&(!phone||v.phone)&&(!zone||zone===v.zone)&&(!cat||v.category===cat)&&(!month||v.row.published.startsWith(month))&&(!region||region===v.row.province)&&(!query||matchesText(v.row,query)||[v.phone,v.category,v.summary,v.status].some(s=>s.includes(query.trim()))))
+  const filtered=entries.filter(v=>(!status||status===v.status)&&(!phone||v.phone)&&(!zone||zone===v.zone)&&(!cat||v.category===cat)&&(!month||v.row.published.startsWith(month))&&(!region||region===v.row.province)&&(!query||matchesText(v.row,query)||[v.phone,v.reference?.phone||'',v.category,v.summary,v.status].some(s=>s.includes(query.trim()))))
   const pages=Math.max(1,Math.ceil(filtered.length/12)),cur=Math.min(pages,page)
   const reset=()=>setPage(1)
   const available=Math.round((Date.parse(scan.to)-Date.parse(scan.from))/86400000)+1

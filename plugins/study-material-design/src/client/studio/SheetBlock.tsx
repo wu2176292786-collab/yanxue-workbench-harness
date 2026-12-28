@@ -1,3 +1,5 @@
+import {inkEnabled} from '../ink.ts'
+import {samples} from '../samples.ts'
 /**
  * 左栏里的「本项目物料清单」：这个项目要做哪些物料、各自做到哪一步。
  * 助手提议的行在这里等用户确认；点一行就把它的内容放进右边的表单。
@@ -70,7 +72,7 @@ export function SheetBlock({ store, snap, icons, onOpen, checkbox, onLocate }: {
       {checkbox?.(item)}
       <button type="button" className="yx-ms-sheet-open" disabled={!item.supported} title={item.supported ? item.values?.title || '打开这一行' : item.note}
         aria-pressed={snap.activeRowId === item.rowId} onClick={() => { track('ui.sheet_open_row', projectId, { state: item.state ?? 'unsupported' }); onOpen(item) }}>
-        <span className="yx-ms-item-icon" aria-hidden="true">{(item.materialId && icons[item.materialId]) || '📦'}</span>
+        <span className="yx-ms-item-icon" aria-hidden="true">{inkEnabled&&item.materialId&&samples[item.materialId]?<img className="materialSample" src={samples[item.materialId]} alt=""/>:(item.materialId && icons[item.materialId]) || '📦'}</span>
         <span className="yx-ms-sheet-text">
           <span className="yx-ms-item-name">{item.name}{item.quantity > 1 && <small> ×{item.quantity}</small>}</span>
           {item.values?.title && item.values.title !== item.name && <small className="yx-ms-sheet-title">{item.values.title}</small>}

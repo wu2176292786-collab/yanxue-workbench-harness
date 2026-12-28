@@ -36,6 +36,7 @@ import { BannerStudio, bannerModel, bannerRatio, type BannerRequest } from './Ba
 import { inkEnabled } from '../ink.ts'
 import { CustomPlan } from '../desk/CustomPlan.tsx'
 import { deskEnabled } from '../desk/api.ts'
+import {samples} from '../samples.ts'
 import { openDesk } from '../desk/entry.ts'
 import { track } from '../telemetry.ts'
 
@@ -291,7 +292,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
     {checkbox(m)}
     <button type="button" className={`yx-ms-item${s.materialId === m.id ? ' is-active' : ''}`}
     aria-pressed={s.materialId === m.id} title={`${sizeLabel(m.sizes[defaultSizeIndex(m)]!)} · ${m.delivery}`} onClick={() => { pickMaterial(api, m.id); onPicked?.() }}>
-    <span className="yx-ms-item-icon" aria-hidden="true">{MATERIAL_ICON[m.id]}</span><span className="yx-ms-item-name">{m.name}</span>
+    <span className="yx-ms-item-icon" aria-hidden="true">{inkEnabled?<img className="materialSample" src={samples[m.id]} alt=""/>:MATERIAL_ICON[m.id]}</span><span className="yx-ms-item-name">{m.name}</span>
     {hasDraft(s, m.id) && <i className="yx-ms-draft" title="填过内容" />}
     </button>
   </div>
@@ -339,10 +340,10 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
       {inkTools}
       <div className="yx-ms-topbar">
         <button type="button" className="yx-ms-picker" aria-haspopup="dialog" aria-expanded={menu} onClick={() => setMenu(v => !v)}>
-          <span aria-hidden="true">{current ? MATERIAL_ICON[current.id] : '＋'}</span><b>{current ? current.name : '自定义创建'}</b><ChevronDown size={14} />
+          <span aria-hidden="true">{current ? (inkEnabled&&samples[current.id]?<img className="materialSample" src={samples[current.id]} alt=""/>:MATERIAL_ICON[current.id]) : '＋'}</span><b>{inkEnabled?'选择物料':current ? current.name : '自定义创建'}</b><ChevronDown size={14} />
         </button>
         {layout === 'tabs'
-          ? <div className="yx-ms-viewtabs" role="tablist" aria-label="工作区">{tab('settings', '设置')}{tab('canvas', '画布')}{tab('history', '历史')}</div>
+          ? <div className="yx-ms-viewtabs" role="tablist" aria-label="工作区">{tab('settings', inkEnabled?'规格与内容':'设置')}{tab('canvas', '画布')}{tab('history', '历史')}</div>
           : <div className="yx-ms-viewtabs"><button type="button" aria-pressed={s.view === 'history'} className={s.view === 'history' ? 'is-active' : ''} onClick={() => update({ view: s.view === 'history' ? 'canvas' : 'history' })}>历史</button></div>}
       </div>
       {menu && <>
@@ -362,7 +363,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
     return <aside ref={root} className="yx-ms-library is-collapsed" aria-label="研学物料库">
       <button type="button" className="yx-ms-icon-btn" title="展开物料库" onClick={() => update({ libraryOpen: true })}><PanelLeftOpen size={15} /></button>
       {materialsByGroup().flatMap(sec => sec.items).map(m => <button key={m.id} type="button" title={m.name}
-        className={`yx-ms-mini${s.materialId === m.id ? ' is-active' : ''}`} onClick={() => pickMaterial(api, m.id)}>{MATERIAL_ICON[m.id]}</button>)}
+        className={`yx-ms-mini${s.materialId === m.id ? ' is-active' : ''}`} onClick={() => pickMaterial(api, m.id)}>{inkEnabled?<img className="materialSample" src={samples[m.id]} alt=""/>:MATERIAL_ICON[m.id]}</button>)}
       <button type="button" title="自定义创建" className={`yx-ms-mini${s.materialId === null ? ' is-active' : ''}`} onClick={() => pickMaterial(api, null)}><Plus size={14} /></button>
     </aside>
   }
@@ -370,7 +371,7 @@ export function MaterialLibrary({ api }: { api: StudioApi }) {
     {dialog}
     {handoverDialog}
     <div className="yx-ms-library-head">
-      <b>研学物料</b>
+      <b>{inkEnabled?"选择物料":"研学物料"}</b>
       <button type="button" className="yx-ms-icon-btn" title="收起物料库" onClick={() => update({ libraryOpen: false })}><PanelLeftClose size={15} /></button>
     </div>
     {inkTools || deskLink}
@@ -388,11 +389,13 @@ export function CanvasEmpty({ api }: { api: StudioApi }) {
   const size = material ? currentSize(s, material) : null
   return <div className="yx-ms-stage">
     <div className={`yx-ms-artboard${!size || size.w >= size.h ? ' is-wide' : ' is-tall'}`} style={size ? { aspectRatio: `${size.w} / ${size.h}` } : undefined}>
-      <span aria-hidden="true">{material ? MATERIAL_ICON[material.id] : '＋'}</span>
+      {inkEnabled&&material&&samples[material.id]&&size&&size.w/size.h<3
+        ? <img className="inkSampleArt" src={samples[material.id]} alt="物料示意图"/>
+        : <span aria-hidden="true">{material ? MATERIAL_ICON[material.id] : '＋'}</span>}
       <b>{material ? material.name : '自定义创建'}</b>
       {size && <small>目标 {size.w} × {size.h} {size.unit}</small>}
     </div>
-    {!api.panelOpen && <button type="button" className="yx-ms-stage-btn" onClick={() => api.openPanel()}>设置</button>}
+    {!api.panelOpen && <button type="button" className="yx-ms-stage-btn" onClick={() => api.openPanel()}>{inkEnabled?'规格与内容':'设置'}</button>}
   </div>
 }
 

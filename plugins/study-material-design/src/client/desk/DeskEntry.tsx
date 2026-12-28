@@ -1,3 +1,4 @@
+import {inkEnabled} from '../ink.ts'
 import { GenerationJobs } from './GenerationJobs.tsx'
 import { ArrowLeft, Maximize, Minimize, Moon, Send, Sun } from 'lucide-react'
 import { useLayoutEffect, useEffect, useRef, useState, type ReactNode } from 'react'
@@ -194,14 +195,14 @@ export function DeskEntry({ select, children }: Props) {
   <section className="md-entry" data-focus={focus} data-night={dark} aria-label="物料设计台" ref={root} style={{display:mode==='studio'?'none':undefined,visibility: checking ? 'hidden' : 'visible'}}>
     <style>{deskCss}</style>
     <header className="md-head">
-      <strong><Send size={17}/>物料设计台</strong>
+      <strong>{inkEnabled?<span className="atelierName">丹青阁</span>:<Send size={17}/>}物料设计台</strong>
       {doc && <select aria-label="切换项目" value={doc.projectId} onChange={e => void enter(e.target.value)}>
         {data.projects.map(p => <option key={p.projectId} value={p.projectId}>{p.name}
           {p.deskUpdatedAt ? ' · 最近编辑 ' + new Date(p.deskUpdatedAt).toLocaleDateString('zh-CN') : ''}</option>)}
       </select>}
       <button type="button" title={dark?'切换浅色':'切换深色'} aria-label={dark?'切换浅色':'切换深色'} onClick={()=>setDark(!dark)}>{dark?<Sun size={16}/>:<Moon size={16}/>}</button>
       <button ref={focusButton} type="button" title={focus?'退出专注':'进入专注'} aria-label={focus?'退出专注':'进入专注'} onClick={()=>setFocus(!focus)}>{focus?<Minimize size={16}/>:<Maximize size={16}/>}</button>
-      <button type="button" onClick={openStudio}>原图像工作台</button>
+      <button type="button" onClick={openStudio}>{inkEnabled?'图像工作台':'原图像工作台'}</button>
       <button type="button" onClick={() => select(null)}><ArrowLeft size={15}/>返回对话</button>
     </header>
     {doc ? <ProjectDesk proposalRowId={proposal.current} key={JSON.stringify([doc.projectId, doc.access.actorId])} doc={doc} run={run} reload={reload} openStudio={openStudio}/>

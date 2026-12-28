@@ -72,6 +72,18 @@ export function createExpertWorkbench(host: Workspace) {
         choose(id, key)
       }
     },
+    handoff(id:string,key:string) {
+      if (host.current() !== id || !find(key)) return false
+      const input = host.input(id)
+      if (!input) return false
+      const state=input.state.getSnapshot()
+      // 用户已在输入时，禁止把草稿改派给另一位专家。
+      if((state.phase&&state.phase!=='plain') || (state.draft&&!untouched(id,state)))return false
+      if(untouched(id,state))input.setDraft('')
+      recommended.delete(id)
+      choose(id,key)
+      return true
+    },
     remove(id: string) {
       const input = host.input(id)
       if (input && untouched(id, input.state.getSnapshot())) input.setDraft('')

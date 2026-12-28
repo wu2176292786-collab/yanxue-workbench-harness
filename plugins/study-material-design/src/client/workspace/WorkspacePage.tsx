@@ -1,3 +1,6 @@
+import { useState as useInkState } from 'react'
+import {CreateProjectModal} from '../pages/Projects.tsx'
+import {deskVisible} from '../desk/api.ts'
 import {inkEnabled} from '../ink.ts'
 import { useDraftReminders } from './DraftReminders.tsx'
 /**
@@ -43,7 +46,17 @@ const PROMPTS: Partial<Record<QuickActionKey, string>> = {
 
 export function WorkspacePage({ useSessionList, openProject, openSession, newSession, startPrompt, select }: WorkspacePageProps) {
   const overview = useOverview()
-  const latestInk = overview.data?.projects?.[0]
+  const [creating,setCreating]=useInkState(false)
+  const showSection=(id:string)=>{
+    const el=document.getElementById(id)
+    if(!el)return
+    el.tabIndex=-1
+    el.focus({preventScroll:true})
+    el.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'instant':'smooth'})
+  }
+  const recent = overview.data?.projects ?? []
+  const latestInk = recent.find(p=>p.name && p.name!=='新建研学活动' && (p.school || p.activityDate || p.headcount))
+    ?? recent.find(p=>p.name && p.name!=='新建研学活动') ?? recent[0]
   const reminders = useDraftReminders()
   const caps = usePluginCaps()
   const { starred, toggle } = useStarredProjects()
@@ -59,6 +72,12 @@ export function WorkspacePage({ useSessionList, openProject, openSession, newSes
   const hardFailure = overview.data === null && (overview.status === 'error' || overview.status === 'forbidden' || overview.status === 'expired')
 
   const onQuick = (key: QuickActionKey) => {
+    if(inkEnabled&&key==='design'){
+      const signal=AbortSignal.timeout(5000)
+      void deskVisible(signal).then(ok=>select(ok?'study-material-studio':'study-templates'),()=>select('study-templates'))
+      return
+    }
+    if(inkEnabled&&key==='schedule'){showSection('ws-cal-title');return}
     if (key === 'design') { select('study-templates'); return }
     if (key === 'schedule') return
     const prompt = PROMPTS[key]
@@ -67,7 +86,8 @@ export function WorkspacePage({ useSessionList, openProject, openSession, newSes
 
   return <div className="study-page-host ws-host" data-study-pages="" data-study-page="workspace">
     <div className="ws-shell">
-      <WorkspaceTopBar projects={overview.data?.projects} openProject={openWithSession} openTeam={()=>select('study-team')} messages={reminders.count} showMessages={reminders.showMessages} />
+      {creating&&<CreateProjectModal onClose={()=>setCreating(false)} onCreated={p=>{setCreating(false);overview.reload();openWithSession(p.projectId,p.name)}}/>}
+      <WorkspaceTopBar onCreate={()=>setCreating(true)} projects={overview.data?.projects} openProject={openWithSession} openTeam={()=>select('study-team')} messages={reminders.count} showMessages={reminders.showMessages} />
       {reminders.dialog}
 
       <StaleBanner status={overview.status} lastSuccessAt={overview.lastSuccessAt} onRetry={overview.reload} />
@@ -79,7 +99,8 @@ export function WorkspacePage({ useSessionList, openProject, openSession, newSes
  <div className="ws-welcome-copy"><h1>{latestInk?.name||'开始新的研学活动'}</h1>
  <p className="meta27">{[latestInk?.school,latestInk?.activityDate,latestInk?.headcount?latestInk.headcount+" 名学生":null].filter(Boolean).join('　·　')}</p>
  <div className="hero27actions">{latestInk?.projectId&&<button className="mainBtn" onClick={()=>openWithSession(latestInk.projectId,latestInk.name)}>继续策划 →</button>}
- <button className="ws-btn" onClick={()=>startPrompt("请根据当前项目，先和我核对物料清单、尺寸和预计费用，确认后再生成。")}>开始做物料</button><button className="ws-btn" onClick={()=>select('study-projects')}>研学项目</button>{caps.templates&&<button className="ws-btn" onClick={()=>select("study-templates")}>模板中心</button>}</div></div></section>:<WelcomeBanner onStart={() => startPrompt(START_PROMPT)} />}
+ {!latestInk?.projectId&&<button className="ws-btn" onClick={()=>setCreating(true)}>新建活动</button>}
+ <button className="ws-btn" onClick={()=>showSection('ws-agent-title')}>执行进度</button>{caps.templates&&<button className="ws-btn" onClick={()=>select("study-templates")}>模板中心</button>}</div></div></section>:<WelcomeBanner onStart={() => startPrompt(START_PROMPT)} />}
           <OverviewCards state={overview} runningCount={runningCount} />
           <QuickActions caps={caps} onAction={onQuick} />
           <RecentProjects
@@ -111,10 +132,10 @@ export function WorkspacePage({ useSessionList, openProject, openSession, newSes
         </aside>
       </div>
 
-      <footer className="ws-foot">
+      {!inkEnabled&&<footer className="ws-foot">
         <span>{overview.data?.dataNote ?? '统计只来自你的项目与物料状态；没有数据来源的模块会明确留空。'}</span>
         {overview.lastSuccessAt !== null && <span className="ws-foot-time">每 30 秒刷新 · 最近刷新 {new Date(overview.lastSuccessAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</span>}
-      </footer>
+      </footer>}
     </div>
     <ToastHost />
   </div>
