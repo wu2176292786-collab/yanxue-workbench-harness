@@ -104,22 +104,8 @@ html body [data-phase]:has(>.inkDialogue,>header .inkDialogue),html body [data-c
 html body header[data-window-drag]:has(.inkDialogue){padding:0;background:#faf9f3;min-width:0;height:auto}
 .inkDialogue{container:talk / inline-size;min-width:0;max-width:100%;--st-accent:#26513f;--st-accent-text:#244e3f;--st-accent-soft:#e4ecdf}
 html body .inkDialogue .inkProjectName{padding:10px 15px;font:600 18px/1.4 var(--x-book);background-image:linear-gradient(90deg,#fbf5e9 8%,#fbf4e7cf 43%,#fbf4e72b),var(--inkBridge)}
-html body [data-study-shell].inkDialogue .st-top:has(.inkTalk){padding:7px 12px 3px;gap:7px;flex-wrap:nowrap;border:0;background:#faf9f3}
-html body .inkDialogue .st-top .st-iconbtn{order:-1;width:20px;padding:0;display:inline-flex;flex-shrink:0;justify-content:center}
-html body .inkDialogue .st-top .st-avatar{display:none}
-html body .inkDialogue .st-top .st-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:0 7px;flex-shrink:0}
 html body .inkDialogue .inkLink{color:#486555;font:12px system-ui;white-space:nowrap;flex:none}
 html body .inkDialogue button.inkLink{padding:6px;border:1px solid #d7b99a;background:#fff6e9;color:#8a3d20;border-radius:5px;cursor:pointer}
-html body [data-study-shell].inkDialogue .st-tabbar{height:auto;padding:4px 12px 9px;min-height:0;border-bottom:1px solid #dadcca;background:#faf9f3}
-html body .inkDialogue .st-tab-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;align-items:center;gap:6px;width:100%}
-html body .inkDialogue .st-top :is(.st-btn,.st-projswitch),html body .inkDialogue .st-tab-actions :is(.st-btn,.st-newchat-btn,.st-recent-btn){
- box-sizing:border-box;font:14px system-ui;background:#fffdf6;color:#1f4b3a;box-shadow:none;border:1px solid #d3dbc9;height:33px;min-height:33px;padding:0 10px;border-radius:6px;cursor:pointer;gap:5px;white-space:nowrap
-}
-html body .inkDialogue .st-top .st-title{background:none}
-html body .inkDialogue .st-tab-actions .st-btn{background:#22533f;color:#fffdf4;border-color:#1f4737;outline:1px solid #cdb57f88;outline-offset:-4px}
-html body .inkDialogue .st-recent-count{color:#355845;background:#e7eddf}
-html body .inkDialogue .st-recent-btn svg{color:#315640}
-html body .inkDialogue :is(.st-newchat-btn,.st-recent-btn,.st-projswitch):hover{background:#e7ede0}
 html body [data-study-shell].st-recent-pop{border:1px solid #d5c9aa;box-shadow:0 9px 28px #243c3022;background:#fffdf5;border-radius:10px}
 html body [data-study-shell].st-recent-pop .st-recent-item:hover{background:#e7eddf}
 html body [data-conversation-scroll]{background:#faf9f3;color:#20382f}
@@ -142,63 +128,93 @@ html body [data-composer-card] :is(button[class*="_primary"],button[data-sending
 html body [data-composer-card] button[class*="_primary"]:disabled{background:#708a7b}
 html body [data-composer-card] [class*="_add"]{background:#f4f4ea;color:#284937}
 html body [data-composer-card] [class*="_triggerLabel"]{color:#234938;max-width:min(184px,43cqw)}
-html body [data-composer-dock]{color:#627268;font-size:12px}
-@container talk (max-width:555px){
- html body .inkDialogue .st-top .st-btn .st-lbl,html body .inkDialogue .st-top .stcr-info,html body .inkDialogue .st-top .stcr-pill-suffix{display:none}
- html body .inkDialogue .st-top .st-btn{padding:0 6px}
- html body .inkDialogue .st-top .stcr-wrap{gap:5px}
-}
-@container talk (max-width:475px){
- html body [data-study-shell].inkDialogue .st-top:has(.inkTalk){flex-wrap:wrap;gap:5px;padding-inline:8px}
- html body .inkDialogue .st-top .stcr-wrap{display:none}
- html body .inkDialogue .st-tab-actions :is(.st-btn,.st-newchat-btn,.st-recent-btn){font-size:13px;padding-inline:7px}
- html body .inkDialogue .st-tab-actions{justify-content:space-between}
- html body .inkDialogue .st-tabbar .st-recent-count{display:none}
-}
-@container talk (max-width:355px){
- html body .inkDialogue .st-tab-actions :is(.st-btn,.st-newchat-btn,.st-recent-btn){font-size:12px;padding-inline:5px;gap:3px}
- html body .inkDialogue .st-tab-actions :is(.st-newchat-btn,.st-recent-btn) svg{display:none}
- html body .inkDialogue .st-top .inkTalk{font-size:17px}
-}
-
 html body .inkDialogue .inkProjectName{display:flex;gap:8px;align-items:center;overflow:visible;position:relative;z-index:32;padding-block:6px}
-.inkProjectName>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;flex:1}
 html body .inkDialogue .inkProjectName .st-avatar{display:inline-flex}
 html body .inkProjectName .st-avatar-btn i{border-radius:50%;background:#edf0e5;color:#1c4737;box-shadow:none;font:19px var(--x-title);border:3px double #81987f}
 .inkProjectName .st-avatar-btn .st-lbl{display:none}
 .inkProjectName .st-avatar-pop{font:14px system-ui;max-width:83cqw}
-html body .inkDialogue .st-top .st-btn svg{display:block;width:17px;height:17px;flex:none}
-html body .inkDialogue .st-tab-actions :is(.st-newchat-btn>span,.st-recent-label){display:inline}
 html body [data-composer-seat] [data-composer-card] [class*="_trigger"] [class*="_triggerLabel"]{max-width:min(180px,56cqw)}
 html body [data-composer-card] :is([class*="_tools"],[class*="_modes"]) button:not(.sx-dock button){color:#244839;border-radius:6px;border:1px solid #d9dfd1;background:#fcfcf6;box-shadow:none}
 html body [data-composer-card] [class*="_tools"] button:is([aria-pressed=true],[aria-expanded=true]){background:#e0ebda;border-color:#80977c}
 html body [data-composer-card] .sx-dock button{height:auto;min-height:31px}
 html body [data-composer-card] textarea{color:#203c32}
-@container talk (max-width:355px){
- html body .inkDialogue .st-top .st-btn{padding:0 5px}
- html body .inkDialogue .st-top .st-projswitch{padding:0 6px}
- html body .inkDialogue .st-top .st-projswitch .st-title{font-size:13px}
-}
 @container board (max-width:550px){
  html body .ws-host[data-study-pages] .ws-shell .ws-welcome{background-image:linear-gradient(90deg,#fbefdc 1%,#f9efdfaf 55%,#f9efdf80),var(--ink-scene37)}
  html body .ws-host .ws-welcome .meta27 span+span:before{margin:0 8px}
 }
 
-html body .inkDialogue .st-tab-actions .st-newchat-btn{width:auto}
 html body .inkDialogue .inkProjectName .st-avatar-btn{padding:0;background:none;border:0;box-shadow:none}
-html body .inkDialogue .st-top .st-btn,html body .inkDialogue .st-top .st-projswitch{margin:0;flex-shrink:0}
 html body .inkDialogue button.inkLink{padding-inline:4px}
 html body .inkDialogue .inkProjectName .st-avatar-pop{white-space:normal}
 html body .inkDialogue .inkProjectName .st-avatar-btn:hover i{background:#d7e6ce}
-html body .inkDialogue .st-top .st-projswitch .st-title{padding:0}
-@container talk (max-width:355px){
- html body [data-study-shell].inkDialogue .st-top:has(.inkTalk){gap:3px;flex-wrap:nowrap}
- html body .inkDialogue .st-top .st-projswitch{padding:0 4px;gap:2px}
- html body .inkDialogue .st-top .st-projswitch .st-title{font-size:12px}
- html body .inkDialogue .st-top .st-btn{padding-inline:4px}
- html body .inkDialogue .st-top .st-iconbtn{min-width:0;width:16px}
+html body [data-composer-dock]{color:#627268;font-size:12px}
+html body .inkDialogue .inkProjectName{padding:5px 12px 5px 6px;gap:6px;min-height:42px;box-sizing:border-box}
+.inkSubject{flex:1;min-width:0;text-overflow:ellipsis;overflow:hidden}
+.inkProjectName .inkBalance{position:absolute;right:12px;bottom:0;visibility:hidden;pointer-events:none;height:0;overflow:hidden}
+html body .inkProjectName .inkLink,html body .inkProjectName .st-chip{padding:3px 6px;background:#fdfbf0df;color:#42604d;border-radius:4px;font:12px system-ui}
+html body .inkProjectName .st-avatar-pop{background:#fffdf6;color:#244739;border:1px solid #d9d5c3;box-shadow:0 12px 28px #324c3421;border-radius:9px}
+html body .inkProjectName .st-avatar-pop button[role=menuitem] em{color:#83582e}
+html body .inkProjectName .st-avatar-pop button[role=menuitem]:hover{background:#e9efe4}
+html body .inkDialogue .inkConversationBar{display:flex;align-items:center;gap:5px;padding:6px 12px 7px 16px;border-bottom:1px solid #d8d9cb;position:relative;z-index:30;background:#faf9f3;flex-wrap:wrap}
+.inkConversationBar .inkTalk{margin-right:auto;font-size:21px}
+html body .inkDialogue .inkConversationBar .st-projswitch{box-sizing:border-box;flex:none;min-height:34px;gap:6px;font:600 13px system-ui;background:#eef2e9;color:#244b3f;border:1px solid #d2dbcc;border-radius:6px;padding:0 10px;margin:0}
+html body .inkDialogue .inkConversationBar .st-projswitch .st-title{font:inherit;color:inherit;padding:0}
+html body .inkDialogue .st-projswitch .st-chev{color:inherit}
+.inkChatTools{display:inline-flex;align-items:center;gap:3px}
+.inkChatTools:before{content:"";width:1px;height:17px;background:#d7dcca;margin:0 5px}
+.inkMore{position:relative}
+html body .inkDialogue :is(.inkChatTools button,.inkMore>button,.inkProjectName .st-iconbtn){
+ box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;flex:none;gap:5px;min-width:34px;height:34px;padding:0 7px;width:auto;
+ background:none;box-shadow:none;border:none;border-radius:6px;color:#254e3e;font:14px system-ui;cursor:pointer
 }
-@container talk (max-width:300px){
- html body [data-study-shell].inkDialogue .st-top:has(.inkTalk){flex-wrap:wrap}
+html body .inkDialogue .inkChatTools :is(.st-recent-count,.st-chev){display:none}
+html body .inkDialogue .inkChatTools :is(.st-recent-label,.st-newchat-btn>span){display:inline}
+html body .inkDialogue .inkChatTools svg{width:17px;height:17px;color:inherit}
+.inkMoreList{position:absolute;top:calc(100% + 6px);right:0;padding:6px;border-radius:9px;border:1px solid #d6d7c7;box-shadow:0 10px 32px #283d2e22;background:#fffdf5;min-width:164px}
+html body .inkDialogue .inkMoreList button{display:flex;align-items:center;gap:10px;cursor:pointer;width:100%;justify-content:flex-start;height:39px;padding:0 12px;color:#234937;font:14px system-ui;background:none;border:0;border-radius:5px;box-shadow:none}
+html body .inkDialogue .inkMoreList button.st-btn{justify-content:center;margin-bottom:4px}
+html body .inkDialogue .inkConversationBar button:is(:hover,[aria-expanded=true]),html body .inkDialogue .st-iconbtn:hover{background:#e5ecdf}
+html body .inkDialogue button:focus-visible{outline:2px solid #637f66;outline-offset:1px}
+html body .inkDialogue .inkChatTools button:focus-visible{outline:2px solid #637f66}
+html body:has(.inkDialogue) [data-composer-card] button.dsh-image-quick-button{display:none!important}
+html body [data-composer-card] [class$="_tools"] button:is([class$="_add"],[aria-label^="访问模式"]){border-color:transparent;background:transparent}
+html body [data-composer-card] [class$="_tools"] button:is([class$="_add"],[aria-label^="访问模式"]):hover{background:#e8eee2}
+html body [data-composer-card] .dsh-ig-pill-button{background:#fcfbf4!important;border:1px solid #d6ddce!important;color:#2a4d3e!important;min-height:32px}
+html body [data-composer-card] .dsh-ig-pill-button svg{display:none}
+html body [data-composer-card] [class$="_trailing"] button[class$="_primary"]{background:#245340;color:#fffdf7;box-shadow:none}
+html body [data-composer-card] [class$="_trailing"] button[class$="_primary"]:disabled{background:#718879}
+@container talk (max-width:478px){
+ html body .inkDialogue .inkChatTools :is(.st-recent-label,.st-newchat-btn>span){display:none}
+ html body .inkDialogue .inkChatTools button,html body .inkDialogue .inkMore>button{width:36px;padding:0}
+ html body .inkDialogue .inkConversationBar{padding-inline:12px 7px;gap:2px}
+ html body .inkDialogue .inkProjectName{font-size:16px}
+}
+@container talk (max-width:360px){
+ .inkConversationBar .inkTalk{font-size:18px}
+ .inkChatTools:before{display:none}
+ html body .inkDialogue .inkConversationBar .st-projswitch{padding:0 5px;gap:3px}
+ html body .inkDialogue .inkConversationBar .st-projswitch>svg{display:none}
+}
+@container composer (max-width:510px){
+ html body [data-composer-seat] [data-composer-card] [class$="_trigger"] [class$="_triggerLabel"]{max-width:clamp(90px,calc(100cqw - 356px),142px);font-size:12px}
+ html body [data-composer-card] [class$="_row"]:has(.sx-dock){gap:4px;padding-inline:7px}
+}
+@container composer (max-width:400px){
+ html body [data-composer-seat] [data-composer-card] [class$="_trigger"] [class$="_triggerLabel"]{max-width:17cqw}
+ html body [data-composer-card] [class$="_tools"] button[aria-label^="访问模式"]{padding:2px;width:30px;justify-content:center}
+ html body [data-composer-card] [class$="_tools"] button[aria-label^="访问模式"] svg:not(:first-child){display:none}
+}
+
+@media(max-width:900px){
+ body:has([class$="_leadingSeat"] button[aria-label="打开侧边栏"]) .inkProjectName .st-iconbtn{visibility:hidden}
+}
+html body [data-composer-seat] [data-composer-card] [class$="_tools"] button:is([class$="_add"],[aria-label^="访问模式"]):not(:hover){
+ background:transparent;border-color:transparent
+}
+html body [data-composer-seat] [data-composer-card] [class$="_trailing"] button[class$="_primary"]:disabled{background:#728b7c;color:white}
+@container composer (max-width:370px){
+ html body [data-composer-card] [class$="_row"]:has(.sx-dock){gap:7px;padding-inline:10px}
+ html body [data-composer-card] [class$="_tools"]:has(.sx-dock){gap:8px;flex:1 0 100%}
+ html body [data-composer-seat] [data-composer-card] [class$="_trigger"] [class$="_triggerLabel"]{max-width:calc(100cqw - 175px)}
 }
 `
