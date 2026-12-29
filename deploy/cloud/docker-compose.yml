@@ -16,7 +16,7 @@
 #                  实例由 Spawner 动态创建并加入此网络；static IP 供实例直连
 #                  （runsc 下 Docker 内嵌 DNS 不可用，R3 §5.8-6）。
 #   yx-egress-net  普通 bridge，需要出公网的成员（litellm→mock 上游、compose 拉镜像）。
-#   yx-spawner-net Spawner ↔ 自己的 PostgreSQL 的私有网段。
+#   yx-spawner-net Spawner / radar ↔ 自己的 PostgreSQL 的私有网段。
 #
 # 端口：只有 Spawner 9500 对外开放；LiteLLM 管理面绑 127.0.0.1:9511（排障用）。
 # 上游永远是 mock（billing-gate/mock-upstream.mjs 的服务形态），不产生任何费用。
@@ -912,6 +912,9 @@ services:
       YX_TRUST_PROXY: "true"
       YX_INSTANCE_CPUS: ${YX_INSTANCE_CPUS:-2.0}
       YX_RADAR_PROXY: ${YX_RADAR_PROXY:-}
+      # 生产雷达走独立进程；浏览器仍打 Spawner 同源桥，由 Spawner 鉴权后转发。
+      YX_RADAR_SERVICE_URL: http://radar:8091
+      YX_RADAR_INTERNAL_TOKEN: ${YX_RADAR_INTERNAL_TOKEN:?set in .env}
       # A5 试点（2026-12-21 并入；评审返修后由 YX_A5_PILOT_ON 硬门控）。
       # 开关为空时全空注入——spawner 不签发 A5 证明、不认试点用户。输入变量以
       # YX_A5_* 正名优先、旧键名兜底（兼容存量 env-file），但必须为开关为 1
@@ -1058,6 +1061,60 @@ services:
       gateway-front:
         condition: service_started
       docker-api-proxy:
+        condition: service_started
+      radar:
+        condition: service_started
+
+  # ── 商机雷达（独立进程；库表在 schema radar，不承载登录或反代）────────
+  radar:
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
+    build:
+      context: ../../services
+      dockerfile: radar/Dockerfile
+      args:
+        YX_REVISION: ${YX_REVISION:-}
+    image: ${YX_RADAR_IMAGE:?set by deploy.sh in release-manifest.env}
+    restart: unless-stopped
+    mem_limit: "768m"
+    pids_limit: 256
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8091/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    environment:
+      NODE_ENV: production
+      YX_APP_ENV: production
+      YX_RADAR_PORT: "8091"
+      YX_DATABASE_URL: postgres://yx:${YX_SPAWNER_PG_PASSWORD}@spawner-pg:5432/yx_spawner
+      YX_RADAR_INTERNAL_TOKEN: ${YX_RADAR_INTERNAL_TOKEN:?set in .env}
+      YX_PLATFORM_DIR: /etc/yx/agent-config
+      YX_PLATFORM_CONFIG_TOKEN: ${YX_PLATFORM_CONFIG_TOKEN:?set in .env}
+      YX_INSTANCE_WEB_PROXY_BASE: http://web-proxy:8099/v1/tools
+      YX_RADAR_PROXY: ${YX_RADAR_PROXY:-}
+      YX_RADAR_PUBLIC_DAILY: ${YX_RADAR_PUBLIC_DAILY:-off}
+      YX_RADAR_CONTACT_DAILY_LIMIT: ${YX_RADAR_CONTACT_DAILY_LIMIT:-50}
+      YX_RADAR_DAILY_CALL_LIMIT: ${YX_RADAR_DAILY_CALL_LIMIT:-50}
+      YX_RADAR_DAILY_COIN_LIMIT: ${YX_RADAR_DAILY_COIN_LIMIT:-1000}
+      YX_RADAR_MAX_PAGES_PER_RUN: ${YX_RADAR_MAX_PAGES_PER_RUN:-5}
+      YX_RADAR_LOOKBACK_DAYS: ${YX_RADAR_LOOKBACK_DAYS:-2}
+      YX_CREDITS_ENABLED: "true"
+      YX_CREDIT_CNY_PER_CREDIT: "0.1"
+      YX_CREDIT_TEXT_MARKUP: "1.2"
+      YX_CREDIT_DAILY_FREE_CREDITS: "50"
+      YX_USD_PER_CNY: ${YX_USD_PER_CNY:-0.1390}
+    expose:
+      - "8091"
+    volumes:
+      - ${YX_HOST_ETC:-/etc/yx}/agent-config:/etc/yx/agent-config:rw
+    networks:
+      spawner-net: {}
+      egress-net: {}
+    depends_on:
+      spawner-pg:
+        condition: service_healthy
+      web-proxy:
         condition: service_started
 
 volumes:

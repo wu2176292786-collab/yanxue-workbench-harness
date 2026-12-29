@@ -8,7 +8,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
-const { extractContactsText, isStubDetail } = await import("../src/radar/extract-contacts.ts");
+const { extractContactsText, isStubDetail } = await import("../src/extract-contacts.ts");
 
 describe("extractContactsText", () => {
   test("提取正文中的手机号", () => {

@@ -107,7 +107,10 @@ export class AppError extends Error {
 }
 
 export function isAppError(value: unknown): value is AppError {
-  return value instanceof AppError;
+  if (value instanceof AppError) return true;
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as { name?: unknown; code?: unknown; status?: unknown };
+  return candidate.name === "AppError" && typeof candidate.code === "string" && typeof candidate.status === "number";
 }
 
 export function errorBody(error: AppError): {

@@ -11,7 +11,8 @@
 
 | 层 | 目录 | 生产上是什么 |
 |---|---|---|
-| 平台层 | `services/spawner` | 账号、会话、实例调度、积分、商机雷达后台、管理台；公网入口经 Caddy 到它 |
+| 平台层 | `services/spawner` | 账号、会话、实例调度、积分、管理台；公网入口经 Caddy 到它，雷达请求由它鉴权后转给 radar |
+| 平台层 | `services/radar` | 商机雷达爬虫、丰富管线与内部 HTTP；独立进程，库表在 PostgreSQL schema `radar` |
 | 平台层 | `services/gateway-front`、`services/image-quota`、`deploy/gateway` | 模型网关前置、生图配额、LiteLLM 配置与钩子 |
 | 平台层 | `services/web-proxy`、`services/browser` | 实例的联网搜索、抓取、地图和浏览代理 |
 | 平台层 | `services/shared` | 上面几个服务共用的纯函数 |

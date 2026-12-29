@@ -66,7 +66,7 @@ printf '%s  study-mock/seeds/tiny.bin\n' "$seed_hash" > "$WORK/base/deploy/cloud
 # 引用两类手工/自动键（2026-12-22 发布脚本修复发现 #7 的自测接缝）：
 #   SELFTEST_MANUAL_SECRET   手工必填键（deploy.sh 不自动生成）——缺失时前置
 #                            必须明确失败（场景 21）；
-#   四个 AUTOGEN 令牌       deploy.sh 自动生成的令牌——.env 缺失时用临时占位
+#   AUTOGEN 令牌            deploy.sh 自动生成的令牌——.env 缺失时用临时占位
 #                           补位渲染校验，不阻断发布（场景 22，列表驱动全覆盖）。
 cat > "$WORK/base/deploy/cloud/docker-compose.yml" <<'EOF'
 services:
@@ -78,6 +78,7 @@ services:
       YX_BROWSER_TOKEN: ${YX_BROWSER_TOKEN:?set in .env}
       YX_BROWSER_PROXY_TOKEN: ${YX_BROWSER_PROXY_TOKEN:?set in .env}
       YX_BROWSER_PROOF_KEY: ${YX_BROWSER_PROOF_KEY:?set in .env}
+      YX_RADAR_INTERNAL_TOKEN: ${YX_RADAR_INTERNAL_TOKEN:?set in .env}
 EOF
 
 # .gitignore：与真实仓库一致，.env 不进 git（服务器本地配置）——场景 21 需要
@@ -1341,7 +1342,7 @@ printf 'SELFTEST_MANUAL_SECRET=x\n' >> "$CLOUD/.env"
 # 占位值不出现在发布日志。
 echo
 echo "── 场景 22：自动生成令牌缺失——临时占位补位渲染（不写 .env）"
-AUTOGEN_TOKEN_LIST="YX_PLATFORM_CONFIG_TOKEN YX_BROWSER_TOKEN YX_BROWSER_PROXY_TOKEN YX_BROWSER_PROOF_KEY"
+AUTOGEN_TOKEN_LIST="YX_PLATFORM_CONFIG_TOKEN YX_RADAR_INTERNAL_TOKEN YX_BROWSER_TOKEN YX_BROWSER_PROXY_TOKEN YX_BROWSER_PROOF_KEY"
 env_before="$(shasum -a 256 "$CLOUD/.env" 2>/dev/null | cut -d' ' -f1 || sha256sum "$CLOUD/.env" | cut -d' ' -f1)"
 run_release PH STUB_DEPLOY_SLEEP=0.3
 env_after="$(shasum -a 256 "$CLOUD/.env" 2>/dev/null | cut -d' ' -f1 || sha256sum "$CLOUD/.env" | cut -d' ' -f1)"
@@ -1354,7 +1355,7 @@ if [ "$(rc_of PH)" = "0" ] \
    && [ -z "$missing_token" ] \
    && grep -q "compose config 渲染通过" "$WORK/out-PH.log" \
    && [ "$env_before" = "$env_after" ]; then
-  ok "场景 22：全部 4 个 AUTOGEN 令牌缺失不阻断——日志逐个点名、占位渲染通过、发布成功、.env 本体零改动（前置零副作用语义保持）"
+  ok "场景 22：全部 AUTOGEN 令牌缺失不阻断——日志逐个点名、占位渲染通过、发布成功、.env 本体零改动（前置零副作用语义保持）"
 else
   bad "场景 22：rc=$(rc_of PH) env变化=$([ "$env_before" = "$env_after" ] && echo 无 || echo 有) 日志未点名:${missing_token:-无}——$(tail -5 "$WORK/out-PH.log")"
 fi

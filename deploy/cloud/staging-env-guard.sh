@@ -55,6 +55,7 @@ manifest_allowed_keys() {
   printf '%s\n' \
     YX_LITELLM_IMAGE \
     YX_SPAWNER_IMAGE \
+    YX_RADAR_IMAGE \
     YX_GATEWAY_FRONT_IMAGE \
     YX_WEB_PROXY_IMAGE \
     YX_BROWSER_IMAGE \
@@ -74,7 +75,7 @@ validate_release_manifest() {
   bad="$(python3 - "$manifest" <<'PYEOF'
 import re, sys
 path = sys.argv[1]
-allowed = set("""YX_LITELLM_IMAGE YX_SPAWNER_IMAGE YX_GATEWAY_FRONT_IMAGE
+allowed = set("""YX_LITELLM_IMAGE YX_SPAWNER_IMAGE YX_RADAR_IMAGE YX_GATEWAY_FRONT_IMAGE
 YX_WEB_PROXY_IMAGE YX_BROWSER_IMAGE YX_STUDY_BACKEND_IMAGE
 YX_STUDY_PRESS_IMAGE YX_PHOTO_DECK_IMAGE YX_DOCKER_PROXY_IMAGE YX_A5_KEYDIR_BIND_SOURCE""".split())
 assign = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")

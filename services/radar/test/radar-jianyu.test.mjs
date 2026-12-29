@@ -9,9 +9,9 @@ import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const { RadarProviderHolder } = await import("../src/radar/provider-store.ts");
-const { callTool, parseRpcBody, classifyMessage, mcpCall } = await import("../src/radar/jianyu.ts");
-const { buildSearchArgs, provinceOf, parseSearchResult, parseDetailResult, htmlToText, sanitizeNoticeHtml, JianyuProvider } = await import("../src/radar/jianyu-provider.ts");
+const { RadarProviderHolder } = await import("../src/provider-store.ts");
+const { callTool, parseRpcBody, classifyMessage, mcpCall } = await import("../src/jianyu.ts");
+const { buildSearchArgs, provinceOf, parseSearchResult, parseDetailResult, htmlToText, sanitizeNoticeHtml, JianyuProvider } = await import("../src/jianyu-provider.ts");
 
 const KEY = "jy_test_key_1234567890abcd"; // 测试夹具，不是凭据
 

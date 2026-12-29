@@ -6,8 +6,8 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
-const { parseRuleInput, matchNotice, nextRunAt, remainingDays, queryFingerprint } = await import("../src/radar/spec.ts");
-const { contentHash, changeKind } = await import("../src/radar/engine.ts");
+const { parseRuleInput, matchNotice, nextRunAt, remainingDays, queryFingerprint } = await import("../src/spec.ts");
+const { contentHash, changeKind } = await import("../src/engine.ts");
 
 const LIMITS = { minIntervalHours: 2 };
 const NOW = new Date("2026-12-07T02:00:00Z"); // 北京时间 2026-12-07 10:00
@@ -41,7 +41,7 @@ function notice(over = {}) {
 }
 
 test("radar counts calls and estimated provider coins separately", async () => {
-  const { loadConfig } = await import("../src/config.ts");
+  const { loadConfig } = await import("../../spawner/src/config.ts");
   const base = {
     YX_DATABASE_URL: "postgres://127.0.0.1/radar_test", YX_PUBLIC_BASE_URL: "http://127.0.0.1:8080",
     YX_SESSION_SECRET: "s".repeat(48), YX_TENANT_TOKEN_SECRET: "t".repeat(48),

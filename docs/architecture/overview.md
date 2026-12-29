@@ -17,6 +17,7 @@ flowchart TD
   I -->|搜索、抓取、地图、知识库| W[web-proxy]
   W --> K[yanxue-kb]
   S -->|/__yx/photo-deck| P[photo-deck]
+  S -->|/__yx/radar 内部转发| RD[radar]
   B -->|sqlite 队列| X[study-press]
   S -->|DOCKER_HOST tcp://docker-api-proxy:2375| D[docker-api-proxy]
   D -->|docker.sock| H[宿主机 Docker]
@@ -54,9 +55,10 @@ spawner 不再挂载 `/var/run/docker.sock`。实例的创建、停止和 LiteLL
 | 容器 | 层 | 源码 | 说明 |
 |---|---|---|---|
 | `caddy` | 平台 | `deploy/cloud/caddy` | 公网入口，TLS，落地页静态文件 |
-| `spawner` | 平台 | `services/spawner` | 账号与会话、实例生命周期、积分、管理台、商机雷达后台、实例子域代理、photo-deck 桥。经 docker-api-proxy 操作 Docker |
+| `spawner` | 平台 | `services/spawner` | 账号与会话、实例生命周期、积分、管理台、实例子域代理、photo-deck 桥；雷达浏览器路径鉴权后转发。Docker 操作经 docker-api-proxy |
 | `docker-api-proxy` | 平台 | `services/docker-api-proxy` | 持有 `/var/run/docker.sock`，只挂在 `docker-net`，按正向白名单转发 Docker API |
-| `spawner-pg` | 平台 | 无 | 平台库：用户、会话、实例、积分、雷达 |
+| `radar` | 平台 | `services/radar` | 商机雷达爬虫、丰富管线与内部 HTTP。只接受 Spawner 的内部令牌与身份头，库表在 schema `radar` |
+| `spawner-pg` | 平台 | 无 | 平台库：用户、会话、实例、积分；雷达表在 schema `radar` |
 | `gateway-front` | 平台 | `services/gateway-front`、`services/image-quota` | 模型网关前置：并发、错误归一、生图计量 |
 | `litellm`、`litellm-pg` | 平台 | `deploy/gateway` | 模型路由、虚拟密钥、用量明细；钩子 `hooks/yanxue_guard.py` 做白名单和积分预留 |
 | `redis` | 平台 | 无 | 生图配额计数 |
@@ -75,7 +77,7 @@ spawner 不再挂载 `/var/run/docker.sock`。实例的创建、停止和 LiteLL
 
 | 存放处 | 内容 | 谁写 |
 |---|---|---|
-| `spawner-pg` | 用户、会话、实例、积分账、雷达 | spawner |
+| `spawner-pg` | 用户、会话、实例、积分账；雷达表在 schema `radar` | spawner、radar |
 | `litellm-pg` | 虚拟密钥、用量明细 | LiteLLM |
 | `redis` | 每日生图计数 | gateway-front |
 | 卷 `study-data`（JSONL 文件） | 项目、策划、企业库、素材索引、模板、埋点 | study-backend |
@@ -114,7 +116,7 @@ spawner 不再挂载 `/var/run/docker.sock`。实例的创建、停止和 LiteLL
 3. 对第三方生图插件在镜像构建时打补丁（历史遗留：spawner 代理的在线补丁层已删除）。
 4. PPT 有三套实现：`study-deck-studio`、gateway-front 里的 showcase 通道、`study-photo-deck`。
 5. 团单数据在实例的租户卷里，和研学后端的项目不连。
-6. spawner 除了平台职责，还承担商机雷达后台和 photo-deck 桥。
+6. spawner 除了平台职责，还承担 photo-deck 桥，并把雷达浏览器路径鉴权后转给独立的 radar 服务。
 7. 默认链上所有租户的业务数据仍是同一个卷里的 JSONL 文件，没有事务；PostgreSQL 切换由 `YX_STUDY_PG_ON` 门控，默认关闭。
 8. 默认编排已收成单文件 `deploy/cloud/docker-compose.yml`。A5 试点用 profile 门控，手册渲染留在可选 overlay。
 9. 发布镜像带提交号标签，并写入 `org.opencontainers.image.revision`。

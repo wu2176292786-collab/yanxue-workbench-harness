@@ -32,3 +32,6 @@ services:
       YX_INSTANCE_PRODUCTION_PLUGINS: ${YX_INSTANCE_PRODUCTION_PLUGINS:?verified plugin pins required}
       YX_INSTANCE_WEB_PROXY_TOKEN: ${YX_INSTANCE_WEB_PROXY_TOKEN:?independent web proxy token required}
       YX_RADAR_PUBLIC_DAILY: ${YX_RADAR_PUBLIC_DAILY:-off}
+  radar:
+    environment:
+      YX_RADAR_PUBLIC_DAILY: ${YX_RADAR_PUBLIC_DAILY:-off}

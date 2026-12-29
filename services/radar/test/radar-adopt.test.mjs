@@ -10,12 +10,13 @@
 import { test, describe, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 
-const { loadConfig } = await import("../src/config.ts");
+const { loadConfig } = await import("../../spawner/src/config.ts");
 const { createPool } = await import("../src/db.ts");
-const { runMigrations } = await import("../src/migrate.ts");
-const { RadarEngine, DEFAULT_RADAR_CONFIG } = await import("../src/radar/engine.ts");
-const { RadarService } = await import("../src/radar/service.ts");
-const { FixtureProvider } = await import("../src/radar/provider.ts");
+const { createPool: createMigratePool } = await import("../../spawner/src/db.ts");
+const { runMigrations } = await import("../../spawner/src/migrate.ts");
+const { RadarEngine, DEFAULT_RADAR_CONFIG } = await import("../src/engine.ts");
+const { RadarService } = await import("../src/service.ts");
+const { FixtureProvider } = await import("../src/provider.ts");
 
 const TEST_DB = process.env.YX_TEST_DATABASE_URL;
 const describeDb = TEST_DB ? describe : describe.skip;
@@ -59,8 +60,10 @@ describeDb("radar adopt", () => {
       YX_COOKIE_SECURE: "false",
       YX_GATEWAY_MODE: "mock",
     });
+    const migrator = createMigratePool(config);
+    await runMigrations(migrator);
+    await migrator.end();
     pool = createPool(config);
-    await runMigrations(pool);
   });
   after(async () => { await pool?.end(); });
 

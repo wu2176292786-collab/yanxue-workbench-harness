@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
-import { serveRadarBridge } from "../src/radar/bridge.ts";
-import { RadarService } from "../src/radar/service.ts";
+import { serveRadarBridge } from "../src/bridge.ts";
+import { RadarService } from "../src/service.ts";
 
 async function post(radar, path, body, originVerified = true) {
   const request = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), {
@@ -42,8 +42,8 @@ test("服务绑定公开雷达，非法时间范围和过期检索均在请求�
 });
 
 test("只向固定来源发送预设查询，核验限定本账号检索结果且具有时效", async () => {
-  const { publicFeeds } = await import("../src/radar/public-feeds.ts");
-  const { PublicRadarScan } = await import("../src/radar/public-scan.ts");
+  const { publicFeeds } = await import("../src/public-feeds.ts");
+  const { PublicRadarScan } = await import("../src/public-scan.ts");
   const feeds = publicFeeds().filter(f => f.name === "全国公共资源交易平台 · 研学");
   assert.equal(feeds.length, 1);
   let now = new Date("2026-12-25T03:00:00Z");
@@ -84,7 +84,7 @@ test("只向固定来源发送预设查询，核验限定本账号检索结果�
 });
 
 test("校方模式只读取学校来源，限流后不重试也不伪装为空结果", async () => {
-  const { PublicRadarScan } = await import("../src/radar/public-scan.ts");
+  const { PublicRadarScan } = await import("../src/public-scan.ts");
   const requests = [];
   const scan = new PublicRadarScan(async url => {
     requests.push(url);
@@ -99,8 +99,8 @@ test("校方模式只读取学校来源，限流后不重试也不伪装为空�
 });
 
 test("daily scan shares the 30-day list, restricts verification to each account and validates school attachments", async t => {
-  const { PublicRadarScan } = await import("../src/radar/public-scan.ts");
-  const { attachmentOf } = await import("../src/radar/public-notice.ts");
+  const { PublicRadarScan } = await import("../src/public-scan.ts");
+  const { attachmentOf } = await import("../src/public-notice.ts");
   const item = {
     id: "demo-school", section: "招标商机", kind: "招标采购", school: true,
     title: "合成学校研学采购项目招标公告", published: "2026-12-24",

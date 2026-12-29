@@ -40,6 +40,7 @@ import { RadarEngine } from "./radar/engine.ts";
 import { OfficialContactProvider } from "./radar/official-contacts.ts";
 import { RadarService } from "./radar/service.ts";
 import { RadarProviderHolder } from "./radar/provider-store.ts";
+import { RadarRemote } from "./radar-remote.ts";
 
 interface GatewayWiring {
   keys: VirtualKeyIssuer;
@@ -146,26 +147,30 @@ async function main(): Promise<void> {
     logger: (line) => console.log(line),
   });
   const budget = new CreditBudgetService(pool);
-  // 商机雷达：平台后台定时监测（不在用户实例里，也不走模型循环）。
-  // 数据源由管理台配置（密钥存 platform.dir/radar-provider.json，0600），运行中可切换。
-  const radarProvider = new RadarProviderHolder({ dir: config.platform.dir, fixture: config.radar.providerKind === "fixture" });
-  const radarEngine = new RadarEngine({
-    pool,
-    provider: radarProvider,
-    config: config.radar,
-    logger: (line) => console.log(line),
-  });
-  const { webProxyBaseUrl, webProxyToken } = config.instances;
-  const contacts = webProxyToken ? new OfficialContactProvider(webProxyBaseUrl, webProxyToken) : null;
-  const radar = new RadarService(pool, radarEngine, credits, contacts);
-  // 自动化丰富管线：新命中公告后台免费补齐联系方式/预算/截止时间。
-  const { AutoEnricher } = await import("./radar/auto-enrich.ts");
-  radarEngine.autoEnricher = new AutoEnricher(pool);
-  radarEngine.start();
-  if (process.env.YX_RADAR_PUBLIC_DAILY === "on") radar.publicScan.startDaily();
+  // 商机雷达：生产走独立 radar 进程；未配置 YX_RADAR_SERVICE_URL 时保留进程内引擎，便于测试与本机开发。
+  const radarRemote = RadarRemote.fromEnv();
+  let radarProvider: RadarProviderHolder | null = null;
+  let radarEngine: RadarEngine | null = null;
+  let radar: RadarService | null = null;
+  if (!radarRemote) {
+    radarProvider = new RadarProviderHolder({ dir: config.platform.dir, fixture: config.radar.providerKind === "fixture" });
+    radarEngine = new RadarEngine({
+      pool,
+      provider: radarProvider,
+      config: config.radar,
+      logger: (line) => console.log(line),
+    });
+    const { webProxyBaseUrl, webProxyToken } = config.instances;
+    const contacts = webProxyToken ? new OfficialContactProvider(webProxyBaseUrl, webProxyToken) : null;
+    radar = new RadarService(pool, radarEngine, credits, contacts);
+    const { AutoEnricher } = await import("./radar/auto-enrich.ts");
+    radarEngine.autoEnricher = new AutoEnricher(pool);
+    radarEngine.start();
+    if (process.env.YX_RADAR_PUBLIC_DAILY === "on") radar.publicScan.startDaily();
+  }
 
   // 实例子域的 /__yx/credits/* 与 /__yx/radar/* 由 Spawner 直接应答（实例零配置、无控制面凭据）。
-  const proxy = new InstanceProxy({ config, pool, auth, manager: instances, credits, radar });
+  const proxy = new InstanceProxy({ config, pool, auth, manager: instances, credits, radar, radarRemote });
   let creditsLitellmPool: Pool | null = null;
   let creditsRedis: RedisClient | null = null;
   let creditsScheduler: CreditsScheduler | null = null;
@@ -208,7 +213,7 @@ async function main(): Promise<void> {
     // 不再依赖会随密钥轮换而丢失归属的 LiteLLM api_key。
     usageFromLedger: config.credits.enabled,
   });
-  const app = createApp({ config, pool, auth, instances, proxy, admin, platform, credits, budget, radar, radarProvider });
+  const app = createApp({ config, pool, auth, instances, proxy, admin, platform, credits, budget, radar, radarProvider, radarRemote });
 
   app.server.listen(config.port, "0.0.0.0", () => {
     console.log(`[spawner] listening on :${config.port} (${describeConfig(config)} schema=${schemaVersion})`);
@@ -233,8 +238,8 @@ async function main(): Promise<void> {
     try {
       creditsScheduler?.stop();
       stopLearningWorker?.();
-      radar.publicScan.stopDaily();
-      radarEngine.stop();
+      radar?.publicScan.stopDaily();
+      radarEngine?.stop();
       await app.close();
       await instances.shutdown();
       await creditsLitellmPool?.end().catch(() => undefined);
