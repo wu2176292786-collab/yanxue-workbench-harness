@@ -33,6 +33,7 @@ import { clearSessionCookie, parseCookies } from "../http/cookies.ts";
 import { clientIp } from "../http/request.ts";
 import { InstancesRepository, type InstanceRow } from "../instances/repository.ts";
 import { RADAR_BRIDGE_PREFIX, serveRadarBridge } from "../radar/bridge.ts";
+import type { RadarRemote } from "../radar-remote.ts";
 import { PHOTO_DECK_BRIDGE_PREFIX, servePhotoDeckBridge } from "../photo-deck/bridge.ts";
 import type { RadarService } from "../radar/service.ts";
 import type { InstanceManager, RuntimeSessionView } from "../instances/manager.ts";
@@ -115,6 +116,7 @@ export interface InstanceProxyDeps {
   credits?: CreditsBridgeSource | null;
   /** 商机雷达；未启用时为 null，桥返回 503。 */
   radar?: RadarService | null;
+  radarRemote?: RadarRemote | null;
   radarUpgradeDir?: string;
   logger?: (line: string) => void;
 }
@@ -232,6 +234,7 @@ export class InstanceProxy {
   private readonly repo: InstancesRepository;
   private readonly credits: CreditsBridgeSource | null;
   private readonly radar: RadarService | null;
+  private readonly radarRemote: RadarRemote | null;
   private readonly radarUpgrade: Buffer | null;
   private readonly logger: (line: string) => void;
 
@@ -243,6 +246,7 @@ export class InstanceProxy {
     this.repo = deps.repo ?? new InstancesRepository(deps.pool);
     this.credits = deps.credits ?? null;
     this.radar = deps.radar ?? null;
+    this.radarRemote = deps.radarRemote ?? null;
     this.radarUpgrade = readRadarUpgrade(deps.radarUpgradeDir ?? join(import.meta.dirname, "../../radar-upgrade"));
     this.logger = deps.logger ?? createRedactingLogger((line) => console.log(`[proxy] ${line}`));
   }
@@ -330,6 +334,13 @@ export class InstanceProxy {
     if (new URL(req.url ?? "/", "http://local").pathname.startsWith(RADAR_BRIDGE_PREFIX)) {
       const origin = req.headers.origin;
       if (!this.sameDocumentOrigin(req)) return writeJson(res, 403, { error: "forbidden" });
+      if (this.radarRemote) {
+        await this.radarRemote.forwardBridge(user, req, res, {
+          ip: clientIp(req, this.config),
+          originVerified: Boolean(origin) && this.sameDocumentOrigin(req),
+        });
+        return;
+      }
       await serveRadarBridge(this.radar, {
         user,
         ip: clientIp(req, this.config),

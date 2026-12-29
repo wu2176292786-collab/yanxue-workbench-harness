@@ -93,9 +93,11 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: services/spawner/package-lock.json
-      - name: Spawner（连数据库）
-        run: node scripts/check.mjs --install --only services/spawner
+          cache-dependency-path: |
+            services/spawner/package-lock.json
+            services/radar/package-lock.json
+      - name: Spawner 与 Radar（连数据库）
+        run: node scripts/check.mjs --install --only services/spawner,services/radar
       - name: 学习引擎 PG 用例（study-mock，连数据库）
         # learning*.test.mjs 里带 YX_TEST_DATABASE_URL 门控的 PostgreSQL 用例：本地无库时 skip，这里必须真实执行。
         run: |
@@ -127,8 +129,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            study-mock/server/package-lock.json
+            services/spawner/package-lock.json
+            services/radar/package-lock.json
+            plugins/study-material-design/package-lock.json
+            plugins/study-deck-studio/package-lock.json
+            plugins/study-planning/package-lock.json
+            plugins/study-context-hub/package-lock.json
       - run: |
-          for package in study-mock/server services/spawner plugins/study-material-design plugins/study-deck-studio plugins/study-planning plugins/study-context-hub; do
+          for package in study-mock/server services/spawner services/radar plugins/study-material-design plugins/study-deck-studio plugins/study-planning plugins/study-context-hub; do
             (cd "$package" && npm ci --no-audit --no-fund)
           done
       # 文字合成（batch.ts）要仓库自带字体，缺字体时后端 503 fonts_missing，验收回归会超时。

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { OfficialContactProvider, officialUrl, verifyOfficialPage } from "../src/radar/official-contacts.ts";
+import { OfficialContactProvider, officialUrl, verifyOfficialPage } from "../src/official-contacts.ts";
 
 const url = "https://www.ccgp.gov.cn/cggg/dfgg/jzxcs/202612/example.htm";
 const target = {

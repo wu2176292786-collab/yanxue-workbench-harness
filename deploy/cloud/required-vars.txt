@@ -22,6 +22,8 @@ YX_TENANT_TOKEN_SECRET
 YX_BROWSER_PROOF_KEY
 # 平台级模型/插件分发令牌（deploy.sh 自动生成；也用于实例 → web-proxy 认证）
 YX_PLATFORM_CONFIG_TOKEN
+# Spawner ↔ radar 内部调用令牌（deploy.sh 自动生成；雷达进程不读会话 Cookie）
+YX_RADAR_INTERNAL_TOKEN
 # 内网浏览器服务调用令牌（web-proxy → yx-browser；deploy.sh 自动生成）
 YX_BROWSER_TOKEN
 # 浏览器 CONNECT 代理认证令牌（Chromium → web-proxy:8098；deploy.sh 自动生成）
@@ -45,6 +47,8 @@ YX_DECK_INTERNAL_SECRET
 YX_LITELLM_IMAGE
 # Spawner 镜像
 YX_SPAWNER_IMAGE
+# 商机雷达镜像
+YX_RADAR_IMAGE
 # 网关前端镜像
 YX_GATEWAY_FRONT_IMAGE
 # 内网 web 代理镜像

@@ -46,6 +46,7 @@ mkdir -p "$TMP/repo/deploy/cloud/a5-vkey-placeholder"
 cat > "$TMP/repo/deploy/cloud/release-manifest.staging.env" <<'EOF'
 YX_LITELLM_IMAGE=yx-litellm:test
 YX_SPAWNER_IMAGE=yx-spawner:test
+YX_RADAR_IMAGE=yx-radar:test
 YX_GATEWAY_FRONT_IMAGE=yx-gateway-front:test
 YX_WEB_PROXY_IMAGE=yx-web-proxy:test
 YX_BROWSER_IMAGE=yx-browser:test
@@ -132,7 +133,7 @@ print('MASTER_KEY', (cfg['services'].get('litellm', {}).get('environment', {}) o
 cat "$TMP/caseA.out" | grep -v "^ Container\|^$" | head -12
 
 A_COUNT=$(grep -oE 'SERVICE_COUNT [0-9]+' "$TMP/caseA.out" | head -1 | awk '{print $2}')
-if [ "${A_COUNT:-0}" = "15" ] \
+if [ "${A_COUNT:-0}" = "16" ] \
    && grep -q "HAS_A5 False" "$TMP/caseA.out" \
    && grep -q "LEAKS none" "$TMP/caseA.out" \
    && grep -q "STUDIO_LLM mock-upstream-key" "$TMP/caseA.out" \
@@ -140,7 +141,7 @@ if [ "${A_COUNT:-0}" = "15" ] \
    && grep -q "PAID_PILOT $" "$TMP/caseA.out" \
    && ! grep -q "SESSION_SECRET prod-canary" "$TMP/caseA.out" \
    && ! grep -q "MASTER_KEY sk-prod-canary" "$TMP/caseA.out"; then
-  ok "复制生产全量 canary .env：15 服务、密钥全独立、A5 不存在、付费端点全 mock"
+  ok "复制生产全量 canary .env：16 服务、密钥全独立、A5 不存在、付费端点全 mock"
 else
   bad "生产 canary 复制隔离" "$(cat "$TMP/caseA.out" | grep -E 'SERVICE_COUNT|HAS_A5|LEAKS|STUDIO|SEARCH|PAID|SESSION|MASTER' | head -8 | tr '\n' ' ')"
 fi
@@ -360,7 +361,7 @@ else
 fi
 
 # ── 用例 K：release-manifest.staging.env 注入 → guard 拒绝渲染（三审 P2-2）──
-# 评审实测：仅向 manifest 追加键即可让渲染多出 A5 服务、激活 A5、替换 master。
+# 评审实测：仅向 manifest 追加键即可让渲染 18 服务、激活 A5、替换 master。
 # 修复后 compose_isolated 每次调用前 fail-closed 校验键白名单。
 (
   cd "$TMP/repo/deploy/cloud"
@@ -403,7 +404,7 @@ except Exception:
     && echo "CLEAN_RENDER_RC0" || echo "CLEAN_RENDER_FAILED"
 ) > "$TMP/caseK.out" 2>&1 || true
 if grep -q "INJECTION_REFUSED" "$TMP/caseK.out" && ! grep -q "INJECTION_RENDERED" "$TMP/caseK.out" \
-   && grep -qE "ctrl-count=17" "$TMP/caseK.out" \
+   && grep -qE "ctrl-count=18" "$TMP/caseK.out" \
    && grep -q "ctrl-master=sk-manifest-canary" "$TMP/caseK.out" \
    && grep -q "CLEAN_RENDER_RC0" "$TMP/caseK.out"; then
   ok "release-manifest 注入（A5/master/owner）被白名单校验拒绝（对照组穿透实证，合法清单不误伤）"
@@ -543,6 +544,7 @@ fi
   cat > release-manifest.env <<'PRODMANI'
 YX_LITELLM_IMAGE=yx-litellm:prod-tag
 YX_SPAWNER_IMAGE=yx-spawner:prod-tag
+YX_RADAR_IMAGE=yx-radar:prod-tag
 YX_GATEWAY_FRONT_IMAGE=yx-gateway-front:prod-tag
 YX_WEB_PROXY_IMAGE=yx-web-proxy:prod-tag
 YX_BROWSER_IMAGE=yx-browser:prod-tag

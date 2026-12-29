@@ -5,8 +5,8 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
-const { loadAgencies, matchAgency } = await import("../src/radar/agencies.ts");
-const { AGENCY_SITES, htmlToText } = await import("../src/radar/agency-sites.ts");
+const { loadAgencies, matchAgency } = await import("../src/agencies.ts");
+const { AGENCY_SITES, htmlToText } = await import("../src/agency-sites.ts");
 
 describe("loadAgencies", () => {
   test("加载快照（83+ 家），字段完整", () => {

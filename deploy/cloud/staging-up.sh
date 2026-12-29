@@ -75,7 +75,7 @@ fi
 #     误 export 的生产值（含非 YX_ 前缀的 LITELLM_MASTER_KEY/COMPOSE_PROFILES）
 #     无法击穿 --env-file（PR #33 返修 P1-2、二审 2-1 env -i 范式）；
 #   - 每次调用前校验 release-manifest.staging.env 键白名单+keydir 值锁（四审 P2-2——后加载的
-#     env-file 可整体覆盖分类强制，只允许 8 镜像行 + YX_A5_KEYDIR_BIND_SOURCE）；
+#     env-file 可整体覆盖分类强制，只允许 10 镜像行 + YX_A5_KEYDIR_BIND_SOURCE）；
 #   - 白名单旋钮（平台/镜像标签/超时等不触碰隔离边界的构建参数）原样透传。
 # shellcheck source=deploy/cloud/staging-env-guard.sh
 . "$CLOUD_DIR/staging-env-guard.sh"
@@ -203,7 +203,7 @@ echo "[staging-up] .env.staging 与宿主配置树就绪"
 if [ "$MODE" != "build" ]; then
 if [ -f release-manifest.env ]; then
   {
-    grep -E '^YX_(LITELLM|SPAWNER|GATEWAY_FRONT|WEB_PROXY|BROWSER|STUDY_BACKEND|STUDY_PRESS|PHOTO_DECK|DOCKER_PROXY)_IMAGE=' release-manifest.env || true
+    grep -E '^YX_(LITELLM|SPAWNER|RADAR|GATEWAY_FRONT|WEB_PROXY|BROWSER|STUDY_BACKEND|STUDY_PRESS|PHOTO_DECK|DOCKER_PROXY)_IMAGE=' release-manifest.env || true
     printf 'YX_A5_KEYDIR_BIND_SOURCE=./a5-vkey-placeholder\n'
   } > release-manifest.staging.env.tmp
   if ! grep -q '^YX_SPAWNER_IMAGE=' release-manifest.staging.env.tmp; then
@@ -264,6 +264,7 @@ if [ "$MODE" = "build" ]; then
 # 发布清单：staging-up.sh --build 生成（与 deploy.sh 同一格式），勿手改；不进 git。
 YX_LITELLM_IMAGE=${YX_LITELLM_IMAGE}
 YX_SPAWNER_IMAGE=yx-spawner:${YX_TAG}
+YX_RADAR_IMAGE=yx-radar:${YX_TAG}
 YX_GATEWAY_FRONT_IMAGE=yx-gateway-front:${YX_TAG}
 YX_WEB_PROXY_IMAGE=yx-web-proxy:${YX_TAG}
 YX_BROWSER_IMAGE=yx-browser:${YX_TAG}
@@ -293,7 +294,7 @@ EOF_MANIFEST
   trap 'rm -f "$REPO_ROOT/services/spawner/docker-cli-binary"' EXIT
   # 预发不承载 A5 试点：构建清单固定为无钉全集（试点钉只可能出现于生产 .env，
   # 而预发验证的是默认链；带钉服务在生产由 deploy.sh 处理）。
-  BUILD_LIST="web-proxy browser photo-deck study-press docker-api-proxy spawner gateway-front study-backend"
+  BUILD_LIST="web-proxy browser photo-deck study-press docker-api-proxy radar spawner gateway-front study-backend"
   # shellcheck disable=SC2086
   compose_isolated build $BUILD_LIST || fail "服务镜像构建失败"
   sh "$REPO_ROOT/deploy/images/harness/verify-inventory.sh" "$INSTANCE_IMAGE" "yx-spawner:$YX_TAG" \
@@ -331,7 +332,7 @@ for i in $(seq 1 90); do
   [ "$i" = "90" ] && fail "litellm 90 秒未就绪（日志：docker logs ${PROJECT}-litellm-1）"
   sleep 2
 done
-compose_isolated up -d gateway-front study-backend browser web-proxy photo-deck study-press docker-api-proxy spawner caddy \
+compose_isolated up -d gateway-front study-backend browser web-proxy photo-deck study-press docker-api-proxy radar spawner caddy \
   || fail "compose up 失败"
 
 # ── 数据库迁移（与生产同一步骤）────────────────────────────────────────────

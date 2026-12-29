@@ -36,7 +36,7 @@ import secrets
 import stat
 import sys
 
-# ── 归类表（107 键 = base docker-compose.yml 105 个插值变量〔已含 COMPOSE_PROFILES 与 LITELLM_MASTER_KEY〕+ handbook overlay 独有 2 个〔YX_HANDBOOK_ADMIN_TOKEN、YX_TAG〕）──
+# ── 归类表（110 键 = base docker-compose.yml 108 个插值变量〔已含 COMPOSE_PROFILES、LITELLM_MASTER_KEY、ink59 与 radar〕+ handbook overlay 独有 2 个〔YX_HANDBOOK_ADMIN_TOKEN、YX_TAG〕）──
 # 评审核对口径：每个变量恰好一类；新增 compose 变量不在表内时 --check 报错。
 # 类别语义见文件头。structure 的取值在 STRUCTURE_VALUES；pin 在 PIN_KEYS；
 # mock 的取值在 MOCK_VALUES；a5/build/prod-pin 全部 force-empty。
@@ -53,6 +53,7 @@ TABLE = {
     "YX_TENANT_TOKEN_SECRET": ("pin", "租户 JWT 签名密钥"),
     "YX_BROWSER_PROOF_KEY": ("pin", "浏览器操作证明密钥"),
     "YX_PLATFORM_CONFIG_TOKEN": ("pin", "平台配置令牌"),
+    "YX_RADAR_INTERNAL_TOKEN": ("pin", "Spawner↔radar 内部调用令牌"),
     "YX_BROWSER_TOKEN": ("pin", "browser 服务令牌"),
     "YX_BROWSER_PROXY_TOKEN": ("pin", "web-proxy→browser 令牌"),
     "YX_DECK_INTERNAL_SECRET": ("pin", "photo-deck 内部密钥"),
@@ -93,6 +94,7 @@ TABLE = {
     "YX_REVISION": ("build", "构建溯源号"),
     "YX_LITELLM_IMAGE": ("build", "发布清单镜像"),
     "YX_SPAWNER_IMAGE": ("build", "发布清单镜像"),
+    "YX_RADAR_IMAGE": ("build", "发布清单镜像（独立 radar 进程）"),
     "YX_GATEWAY_FRONT_IMAGE": ("build", "发布清单镜像"),
     "YX_WEB_PROXY_IMAGE": ("build", "发布清单镜像"),
     "YX_BROWSER_IMAGE": ("build", "发布清单镜像"),
@@ -155,6 +157,7 @@ TABLE = {
     "YX_RADAR_CONTACT_DAILY_LIMIT": ("knob", "雷达联系人日上限（不产生上游费用）"),
     "YX_RADAR_LOOKBACK_DAYS": ("knob", "雷达回看天数"),
     "YX_RADAR_MAX_PAGES_PER_RUN": ("knob", "雷达单轮页数"),
+    "YX_RADAR_PUBLIC_DAILY": ("knob", "公开公告日扫开关"),
     "YX_SESSION_COOKIE_DOMAIN": ("knob", "会话 cookie 域"),
     "YX_STUDIO_BACKGROUND": ("knob", "studio 后台执行开关（LLM key 已 mock，零费用）"),
     "YX_STUDIO_BACKGROUND_CONCURRENCY": ("knob", "后台并发度"),

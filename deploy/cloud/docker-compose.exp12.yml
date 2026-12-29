@@ -55,6 +55,9 @@ services:
       YX_STUDENT_A5_BROWSER_PROOF_KEY: ${YX_STUDENT_A5_BROWSER_PROOF_KEY:?preserve A5 proof}
       YX_PREWARM_HOLD_IDS: ${YX_EXP12_HOLD_IDS:?verified legacy pool required}
       YX_RADAR_PUBLIC_DAILY: "on"
+  radar:
+    environment:
+      YX_RADAR_PUBLIC_DAILY: "on"
       YX_PLATFORM_CONFIG_TOKEN: ${YX_EXP12_PLATFORM_TOKEN:?new platform credential required}
       YX_INSTANCE_CATALOG_TOKEN: ${YX_INSTANCE_CATALOG_TOKEN:?new reader required}
       YX_INSTANCE_WEB_PROXY_TOKEN: ${YX_PLATFORM_CONFIG_TOKEN:?preserve web proxy credential}

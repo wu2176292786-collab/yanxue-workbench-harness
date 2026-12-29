@@ -5,7 +5,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
-const { extractBudgetCny, extractDeadlineAt } = await import("../src/radar/auto-enrich.ts");
+const { extractBudgetCny, extractDeadlineAt } = await import("../src/auto-enrich.ts");
 
 describe("extractBudgetCny", () => {
   test("万元与元两种量级", () => {

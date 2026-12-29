@@ -12,12 +12,19 @@ import type { SpawnerConfig } from "./config.ts";
 export type Queryable = Pick<PgPool | PoolClient, "query">;
 
 export function createPool(config: Pick<SpawnerConfig, "databaseUrl">): PgPool {
+  // Isolated-schema tests pass `options=-c search_path=...` on the URL.
+  // Do not override that; production URLs have no options and use public,radar.
+  const urlHasSearchPath = /(?:\?|&)options=/.test(config.databaseUrl);
   return new pg.Pool({
     connectionString: config.databaseUrl,
     max: 25,
     idleTimeoutMillis: 60_000,
     connectionTimeoutMillis: 5_000,
     application_name: "yx-spawner",
+    // Radar tables live in schema `radar` after migration 017. public stays
+    // first so auth/credits keep resolving as before; radar names remain
+    // reachable for the unlock grant that still shares a credits transaction.
+    ...(urlHasSearchPath ? {} : { options: "-c search_path=public,radar" }),
   });
 }
 

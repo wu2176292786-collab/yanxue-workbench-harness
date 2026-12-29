@@ -35,7 +35,11 @@ RUN npm ci --registry="$NPM_REGISTRY" --replace-registry-host=always --no-audit 
 WORKDIR /app
 COPY shared ./shared
 COPY image-quota ./image-quota
+COPY radar ./radar
 COPY spawner ./spawner
+# Radar shims re-export ../radar/src; Node resolves `pg` from the importing
+# file, so radar sources need a node_modules directory of their own.
+RUN ln -s /app/spawner/node_modules /app/radar/node_modules
 COPY --from=harness /opt/harness/builtin-plugin-inventory.json /app/spawner/src/platform/builtin-plugin-inventory.json
 ENV YX_BAKED_INVENTORY=1
 

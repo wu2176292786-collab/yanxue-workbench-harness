@@ -6,7 +6,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
 const { searchTjCcgp, fetchTjCcgpDetail, parseSearchResults, isErrorPage, matchHitByTitle, extractPhonesFromText, htmlToPlainText } =
-  await import("../src/radar/tj-ccgp.ts");
+  await import("../src/tj-ccgp.ts");
 
 const SEARCH_HTML = `<html><body>
   <a href="/viewer.do?id=684858201&ver=2">天津市滨海新区人民政府北塘街道办事处机关 "北塘思政研学"品牌建设辅助服务项目</a>

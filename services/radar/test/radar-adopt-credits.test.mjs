@@ -11,13 +11,14 @@
 import { test, describe, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 
-const { loadConfig } = await import("../src/config.ts");
+const { loadConfig } = await import("../../spawner/src/config.ts");
 const { createPool } = await import("../src/db.ts");
-const { runMigrations } = await import("../src/migrate.ts");
-const { RadarEngine, DEFAULT_RADAR_CONFIG } = await import("../src/radar/engine.ts");
-const { RadarService } = await import("../src/radar/service.ts");
-const { FixtureProvider } = await import("../src/radar/provider.ts");
-const { CreditsService } = await import("../src/credits/service.ts");
+const { createPool: createMigratePool } = await import("../../spawner/src/db.ts");
+const { runMigrations } = await import("../../spawner/src/migrate.ts");
+const { RadarEngine, DEFAULT_RADAR_CONFIG } = await import("../src/engine.ts");
+const { RadarService } = await import("../src/service.ts");
+const { FixtureProvider } = await import("../src/provider.ts");
+const { CreditsService } = await import("../../spawner/src/credits/service.ts");
 
 const TEST_DB = process.env.YX_TEST_DATABASE_URL;
 const describeDb = TEST_DB ? describe : describe.skip;
@@ -82,8 +83,10 @@ describeDb("radar adopt credits", () => {
       YX_COOKIE_SECURE: "false",
       YX_GATEWAY_MODE: "mock",
     });
+    const migrator = createMigratePool(config);
+    await runMigrations(migrator);
+    await migrator.end();
     pool = createPool(config);
-    await runMigrations(pool);
   });
   after(async () => { await pool?.end(); });
 
@@ -265,7 +268,7 @@ describeDb("radar adopt credits", () => {
 
   const id = "paidfix:a";
   async function list(user, params = "") {
-    const { parseListQuery } = await import("../src/radar/service.ts");
+    const { parseListQuery } = await import("../src/service.ts");
     return (await service.listOpportunities(user, parseListQuery(new URLSearchParams(params)))).items;
   }
   async function rerun() {
@@ -274,7 +277,7 @@ describeDb("radar adopt credits", () => {
   }
   test("owner-only current detail drives list, deadlines, counts and explicit refresh", async () => {
     await seedWallet(pool, ALICE, 100);
-    const { parseDetailResult } = await import("../src/radar/jianyu-provider.ts");
+    const { parseDetailResult } = await import("../src/jianyu-provider.ts");
     provider.notices = [notice("a", { budgetCny: null, deadlineDate: null, sourceUrl: null })];
     await rerun();
     let amount = 1000100;
@@ -336,7 +339,7 @@ describeDb("radar adopt credits", () => {
     const summary = await service.adminSummary();
     assert.equal(summary.callsToday, searches + 1);
     assert.equal(summary.coinsToday, cost);
-    const { renderAdminRadarPage } = await import("../src/http/admin-pages.ts");
+    const { renderAdminRadarPage } = await import("../../spawner/src/http/admin-pages.ts");
     const html = renderAdminRadarPage(summary);
     assert.match(html, /今日数据源调用/);
     assert.match(html, /今日预估成本/);
@@ -452,7 +455,7 @@ describeDb("radar adopt credits", () => {
 
   test("an expired credit hold cannot be settled or grant access, cached retry is safe", async () => {
     await seedWallet(pool, ALICE, 30);
-    const { CreditBudgetService } = await import("../src/credits/budget.ts");
+    const { CreditBudgetService } = await import("../../spawner/src/credits/budget.ts");
     const real = provider.detail.bind(provider);
     provider.detail = async key => {
       await pool.query("UPDATE credit_reservations SET expires_at=now()-interval '1 minute' WHERE user_id=$1",[ALICE.userId]);
@@ -504,7 +507,7 @@ describeDb("radar adopt credits", () => {
 
   test("date-only signup remains actionable until Beijing midnight, expired times excluded", async () => {
     await seedWallet(pool, ALICE, 100);
-    const { parseDetailResult } = await import("../src/radar/jianyu-provider.ts");
+    const { parseDetailResult } = await import("../src/jianyu-provider.ts");
     provider.detail = async () => parseDetailResult("【基本信息】\n  报名截止: 2026-12-07\n  投标截止: 2026-12-07 09:00");
     const first = (await service.adoptNotice(ALICE, id)).notice;
     assert.equal(first.signupDeadlineAt, null);

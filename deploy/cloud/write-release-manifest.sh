@@ -58,7 +58,7 @@ if [ "$MODE" = "print-build-list" ]; then
     if [ "${!1+x}" = "x" ]; then printf '%s' "${!1}"; return 0; fi
     grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- || true
   }
-  list="web-proxy browser photo-deck study-press docker-api-proxy"
+  list="web-proxy browser photo-deck study-press docker-api-proxy radar"
   [ -z "$(penvval YX_A5_SPAWNER_IMAGE)" ] && list="$list spawner"
   [ -z "$(penvval YX_A5_GATEWAY_IMAGE)" ] && list="$list gateway-front"
   [ -z "$(penvval YX_A5_STUDY_BACKEND_IMAGE)" ] && list="$list study-backend"

@@ -100,7 +100,7 @@ if (since) {
 }
 
 // 没有纳入的测试（各自需要专门的环境，见 CONTRIBUTING 第 6 节）：
-//   services/spawner 里连数据库的用例：设了 YX_TEST_DATABASE_URL 才跑（CI 里有一个带 PostgreSQL 的任务专门跑它）；
+//   services/spawner 与 services/radar 里连数据库的用例：设了 YX_TEST_DATABASE_URL 才跑（CI 里有一个带 PostgreSQL 的任务专门跑它们）；
 //   deploy/images/student-a5-renderer/layout/tests（要排版镜像里的 Python 依赖和字体）；
 //   plugins/study-manual/tests（要 Office 排版用的 Python 环境）。
 const failCount = output => {
@@ -152,7 +152,7 @@ for (const pkg of selected) {
   for (const step of STEPS) {
     if (!pkg.scripts[step]) continue
     // Spawner 连数据库的用例只在设了 YX_TEST_DATABASE_URL 时才跑；两种跑法的结果分开记，基线也分开。
-    const withDb = step === 'test' && pkg.dir === 'services/spawner' && process.env.YX_TEST_DATABASE_URL
+    const withDb = step === 'test' && (pkg.dir === 'services/spawner' || pkg.dir === 'services/radar') && process.env.YX_TEST_DATABASE_URL
     results.push(run(`${pkg.dir}:${step}${withDb ? '+db' : ''}`, ['npm', 'run', '--silent', step], cwd))
   }
 }

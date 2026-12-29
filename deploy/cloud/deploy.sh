@@ -191,7 +191,7 @@ fi
 #   YX_BROWSER_TOKEN        web-proxy → yx-browser 的调用令牌
 #   YX_BROWSER_PROXY_TOKEN  浏览器 Chromium → web-proxy:8098 的 CONNECT 认证
 # 两者都不进实例；实例只拿平台统一令牌。
-for token_name in YX_BROWSER_TOKEN YX_BROWSER_PROXY_TOKEN; do
+for token_name in YX_BROWSER_TOKEN YX_BROWSER_PROXY_TOKEN YX_RADAR_INTERNAL_TOKEN; do
   if grep -q "^${token_name}=" .env; then
     echo "  ${token_name} 已存在，跳过"
   else
@@ -277,6 +277,7 @@ cat > "$MANIFEST" <<EOF_MANIFEST
 #（清单不含该键，.env 的值自然生效）；A5 镜像钉 YX_A5_*_IMAGE 同理。
 YX_LITELLM_IMAGE=${YX_LITELLM_IMAGE}
 YX_SPAWNER_IMAGE=yx-spawner:${YX_TAG}
+YX_RADAR_IMAGE=yx-radar:${YX_TAG}
 YX_GATEWAY_FRONT_IMAGE=yx-gateway-front:${YX_TAG}
 YX_WEB_PROXY_IMAGE=yx-web-proxy:${YX_TAG}
 YX_BROWSER_IMAGE=yx-browser:${YX_TAG}
