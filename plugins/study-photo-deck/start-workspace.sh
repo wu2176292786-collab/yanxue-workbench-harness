@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 OLD=$(lsof -nP -iTCP:4199 -sTCP:LISTEN -t 2>/dev/null)
 [ -n "$OLD" ] && kill $OLD 2>/dev/null && sleep 1
 echo "启动 PPT 工作区…"
-npx tsx server/workspace.ts &
+npx tsx ../../backend/photo-deck/workspace.ts &
 SERVER_PID=$!
 sleep 2
 echo ""

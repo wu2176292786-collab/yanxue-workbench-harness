@@ -35,7 +35,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test \"tests/*.test.ts\"",
     "demo": "node scripts/generate-demo.ts",
-    "workspace": "node server/workspace.ts"
+    "workspace": "npx tsx ../../backend/photo-deck/workspace.ts"
   },
   "engines": {
     "dsh": "^0.2.3-alpha.2"

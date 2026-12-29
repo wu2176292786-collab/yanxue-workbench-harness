@@ -7,14 +7,14 @@ import {mkdir, readFile, writeFile} from 'node:fs/promises'
 import {join, resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {createRequire} from 'node:module'
-import {scanTextResidue, closeOcr} from '../../../study-mock/server/src/studio/compositor/ocr.ts'
+import {scanTextResidue, closeOcr} from '../../../backend/study/src/studio/compositor/ocr.ts'
 import {deskBrowser} from './desk-browser.mjs'
 
 const baseline = process.env.DESK_BASELINE_ROOT
 const output = process.env.DESK_EVIDENCE && resolve(process.env.DESK_EVIDENCE, baseline?'改版前':'集成版')
 const desktop = {width:1440,height:960}
 const mobile = {width:390,height:844}
-const require = createRequire(new URL('../../../study-mock/server/package.json',import.meta.url))
+const require = createRequire(new URL('../../../backend/study/package.json',import.meta.url))
 const title = '沿着海河读天津'
 const materials = ['海报','条幅','胸牌母版','手册封面']
 
@@ -23,7 +23,7 @@ async function start(t) {
   const options = {viewport:desktop}
   if (baseline) {
     const root = resolve(baseline)
-    const {pilot} = await import(pathToFileURL(join(root,'study-mock/server/test/desk-pilot-fixture.mjs')))
+    const {pilot} = await import(pathToFileURL(join(root,'backend/study/test/desk-pilot-fixture.mjs')))
     options.fixture = await pilot(t,{allTenants:true})
     options.client = join(root,'plugins/study-material-design/lib/client.js')
   }

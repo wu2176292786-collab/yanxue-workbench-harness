@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { pilot } from '../../study-mock/server/test/desk-pilot-fixture.mjs';
+import { pilot } from '../../backend/study/test/desk-pilot-fixture.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const secret = () => randomBytes(32).toString('hex');
@@ -82,7 +82,7 @@ test('两个个人项目和三份付费结果迁移、分别保存后，按旧�
   await f.app.close();
 
   const migration = spawnSync(process.execPath, [
-    join(root, 'study-mock/server/src/studio/desk/migrate.mjs'), source, scoped,
+    join(root, 'backend/study/src/studio/desk/migrate.mjs'), source, scoped,
   ], {env: {YX_DATA_DIR: f.dir, YX_DESK_PILOT_TENANT: tenant}, encoding: 'utf8'});
   assert.equal(migration.status, 0, migration.stderr);
   const {count, paid, reviews} = JSON.parse(migration.stdout);

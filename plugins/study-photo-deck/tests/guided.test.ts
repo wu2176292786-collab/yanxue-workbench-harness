@@ -2,8 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { designRequest, foldEntry, patchPhoto, photoPlan, requestedCount, validCount } from '../src/entry.ts'
 import { apply, joinUrl } from '../src/host/index.ts'
-import { bindPhoto, checkCount } from '../server/deck-plan.ts'
-import { generateContent, contentToSpecs } from '../server/content-gen.ts'
+import { bindPhoto, checkCount } from '../../../backend/photo-deck/deck-plan.ts'
+import { generateContent, contentToSpecs } from '../../../backend/photo-deck/content-gen.ts'
 
 test('chat opens design for a real request, not diagnosis, negation, or export', () => {
   for (const s of ['帮我给「【验收测试】湿地生态一日研学」设计一份家长会上用的 PPT，图文并茂。', '帮我做个PPT', '请把方案做成幻灯片', '我想要一份１２页演示文稿', '帮我设计一个20页的ppt']) assert.equal(designRequest(s),true,s)
@@ -96,7 +96,7 @@ test('one confirmed entry sends exact page count and project to the relay, never
 })
 
 test('identical project themes on unrelated tasks are disambiguated using their own activity text', async () => {
-  const { taskHeadings } = await import('../server/deck-plan.ts')
+  const { taskHeadings } = await import('../../../backend/photo-deck/deck-plan.ts')
   const headings = taskHeadings([
     {heading:'从一滴水认识湿地',body:'每个人完成观察记录，写清看到的现象。'},
     {heading:'从一滴水认识湿地',body:'学生带着个人记录参加小组讨论，对每条现象进行判断。'},

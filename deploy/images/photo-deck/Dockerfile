@@ -1,4 +1,4 @@
-# PPT 工作区服务镜像（plugins/study-photo-deck/server）
+# PPT 工作区服务镜像（backend/photo-deck）
 #
 # 高性能架构版（2026-12-18）：
 # - 引入原生 C++/SIMD libvips (sharp) 异步多核图像处理，彻底消除单线程事件循环阻塞
@@ -9,13 +9,12 @@
 ARG NODE_IMAGE=node:24-bookworm-slim
 ARG NPM_REGISTRY=https://registry.npmmirror.com
 
-# ── 运行时依赖（pptxgenjs + jszip + tsx + sharp 原生图像引擎）──
+# ── 运行时依赖（backend/photo-deck/package.json：pptxgenjs + jpeg-js + tsx + sharp）──
 FROM ${NODE_IMAGE} AS deps
 ARG NPM_REGISTRY
 WORKDIR /deps
-RUN printf '{"name":"yx-photo-deck-runtime","private":true,"type":"module"}\n' > package.json \
-  && npm install --registry="$NPM_REGISTRY" --omit=dev --no-fund --no-audit \
-     pptxgenjs@4.0.1 jszip@3.10.1 tsx@4.20.6 sharp@0.34.5 \
+COPY backend/photo-deck/package.json backend/photo-deck/package-lock.json ./
+RUN npm ci --registry="$NPM_REGISTRY" --omit=dev --no-fund --no-audit \
   && npm cache clean --force
 
 # ── runtime ──
@@ -27,12 +26,12 @@ ENV NODE_ENV=production \
 WORKDIR /app
 
 COPY --from=deps /deps/node_modules ./node_modules
-# 服务代码（server 引 ../src，两级都要）
-COPY plugins/study-photo-deck/src ./src
-COPY plugins/study-photo-deck/server ./server
+# 服务按相对路径引用插件里的版式代码，镜像布局与仓库一致
+COPY plugins/study-photo-deck/src ./plugins/study-photo-deck/src
+COPY backend/photo-deck ./backend/photo-deck
 # 仅保留轻量的映射清单与空 stock 目录（2026-12-18 起不再混入 27MB 遗留航天库存图）
-RUN mkdir -p /app/.photo-cache/stock /data
-COPY plugins/study-photo-deck/.photo-cache/key-map.json ./.photo-cache/key-map.json
+RUN mkdir -p /app/plugins/study-photo-deck/.photo-cache/stock /data
+COPY plugins/study-photo-deck/.photo-cache/key-map.json ./plugins/study-photo-deck/.photo-cache/key-map.json
 
 # 非 root 运行；/data 是唯一可写状态卷（用户 workspace-state/照片/导出）
 RUN chown -R node:node /data /app
@@ -40,4 +39,4 @@ USER node
 ARG YX_REVISION=
 LABEL org.opencontainers.image.revision="${YX_REVISION}"
 EXPOSE 4199
-CMD ["node_modules/.bin/tsx", "server/workspace.ts"]
+CMD ["node_modules/.bin/tsx", "backend/photo-deck/workspace.ts"]

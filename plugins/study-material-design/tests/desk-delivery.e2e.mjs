@@ -91,7 +91,7 @@ test('审稿按问题类型分组，以成员简称显示作者',async t=>{
 })
 
 test('校方审稿包只含一张胸牌母版，机构清单仅列有效终稿，下载不登记交付',async t=>{
-  const require=createRequire(new URL('../../../study-mock/server/package.json',import.meta.url))
+  const require=createRequire(new URL('../../../backend/study/package.json',import.meta.url))
   const {page,go,button,seed,read}=await setup(t)
   await seed('badge',true)
   await seed('poster')

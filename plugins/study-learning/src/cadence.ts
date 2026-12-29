@@ -7,7 +7,7 @@
  * 译自 NousResearch/hermes-agent v1.0.8（a6a7059）：agent/turn_context.py `_tick_memory_nudge`、
  * agent/review_signals.py `skill_review_due`、agent/turn_finalizer.py `_mirror_turn_to_memory`（有回复、未打断才触发）
  * 与 L961（复盘后清零）、agent/tool_executor.py L716–719（前台主动写过就清零）、恢复会话时按历史回填计数。
- * Copyright (c) 2025 Nous Research，MIT 许可，全文见 study-mock/server/src/learning/LICENSE-hermes.txt。
+ * Copyright (c) 2025 Nous Research，MIT 许可，全文见 backend/study/src/learning/LICENSE-hermes.txt。
  *
  * 和原版的差异：原版用户回合只触发记忆复盘；按用户的规则，这里一并更新方法，所以也清零工具计数。
  */

@@ -3,7 +3,7 @@
  * 更早的压成每回合一两行；保留的一段不以工具结果开头。手机号、身份证号先抹掉。
  *
  * 译自 NousResearch/hermes-agent v1.0.8（a6a7059）agent/background_review.py：`_msg_text`、`_digest_history`。
- * Copyright (c) 2025 Nous Research，MIT 许可，全文见 study-mock/server/src/learning/LICENSE-hermes.txt。
+ * Copyright (c) 2025 Nous Research，MIT 许可，全文见 backend/study/src/learning/LICENSE-hermes.txt。
  */
 
 /** dsh 会话消息里用到的最小形状（@deepseek-ai/dsh-llm 的 Message）。 */

@@ -1,7 +1,7 @@
 /**
  * 实例子域的 PPT 工作区桥 `/__yx/photo-deck/*`（反向代理式，与雷达桥同一安家位置）。
  *
- * PPT 工作区是独立运行的平台侧服务（plugins/study-photo-deck/server/workspace.ts），
+ * PPT 工作区是独立运行的平台侧服务（backend/photo-deck/workspace.ts），
  * 按 x-yx-user 头隔离每用户的 state/照片/导出。浏览器在工作台同源访问；
  * Spawner 在解析实例之前代理到上游，请求不进容器、实例零配置。
  *

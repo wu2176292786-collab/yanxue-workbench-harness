@@ -31,12 +31,12 @@ test('双版入库、真实 Word/PDF/PPTX、审核由人完成，并在改稿后
   })
   process.env.YX_TENANT_TOKEN = unsigned + '.' + createHmac('sha256', process.env.TENANT_TOKEN_SECRET).update(unsigned).digest('base64url')
   t.after(() => rmSync(temp, { recursive:true, force:true }))
-  const { buildApp } = await import('../study-mock/server/src/app.ts')
-  const { JsonlProjectStore } = await import('../study-mock/server/src/projects/store.ts')
-  const { JsonlPlanningStore } = await import('../study-mock/server/src/planning/store.ts')
-  const { MemoryAuthStore } = await import('../study-mock/server/src/auth/store.ts')
-  const { LocalStorageDriver } = await import('../study-mock/server/src/storage/index.ts')
-  const { LogSmsSender } = await import('../study-mock/server/src/auth/sms.ts')
+  const { buildApp } = await import('../backend/study/src/app.ts')
+  const { JsonlProjectStore } = await import('../backend/study/src/projects/store.ts')
+  const { JsonlPlanningStore } = await import('../backend/study/src/planning/store.ts')
+  const { MemoryAuthStore } = await import('../backend/study/src/auth/store.ts')
+  const { LocalStorageDriver } = await import('../backend/study/src/storage/index.ts')
+  const { LogSmsSender } = await import('../backend/study/src/auth/sms.ts')
   const { generateStoredHandbook } = await import('../plugins/study-deck-studio/src/stored-handbook.ts')
   const app = buildApp({ projectStore:new JsonlProjectStore(join(temp,'projects.jsonl')),
     planningStore:new JsonlPlanningStore(join(temp,'planning.jsonl')), storage:new LocalStorageDriver(),

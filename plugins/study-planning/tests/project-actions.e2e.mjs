@@ -19,12 +19,12 @@ test('Agent 顶栏新建、切换、取消删除、删除其它项目、当前�
   delete process.env.YX_TENANT_TOKEN
   delete process.env.YX_TENANT_TOKEN_FILE
   delete process.env.YX_TENANT_ID
-  const { buildApp } = await import('../../../study-mock/server/src/app.ts')
-  const { JsonlProjectStore } = await import('../../../study-mock/server/src/projects/store.ts')
-  const { JsonlPlanningStore } = await import('../../../study-mock/server/src/planning/store.ts')
-  const { MemoryAuthStore } = await import('../../../study-mock/server/src/auth/store.ts')
-  const { LogSmsSender } = await import('../../../study-mock/server/src/auth/sms.ts')
-  const { LocalStorageDriver } = await import('../../../study-mock/server/src/storage/index.ts')
+  const { buildApp } = await import('../../../backend/study/src/app.ts')
+  const { JsonlProjectStore } = await import('../../../backend/study/src/projects/store.ts')
+  const { JsonlPlanningStore } = await import('../../../backend/study/src/planning/store.ts')
+  const { MemoryAuthStore } = await import('../../../backend/study/src/auth/store.ts')
+  const { LogSmsSender } = await import('../../../backend/study/src/auth/sms.ts')
+  const { LocalStorageDriver } = await import('../../../backend/study/src/storage/index.ts')
   const projectStore = new JsonlProjectStore(join(dir, 'projects.jsonl'))
   const backend = buildApp({ projectStore, planningStore:new JsonlPlanningStore(join(dir, 'planning.jsonl')),
     authStore:new MemoryAuthStore(), smsSender:new LogSmsSender(), storage:new LocalStorageDriver(), drivers:{storage:'local',authStore:'memory'} })

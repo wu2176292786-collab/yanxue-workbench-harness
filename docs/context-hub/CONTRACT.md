@@ -4,7 +4,7 @@
 
 ## 0. 范围与铁律
 
-- 后端：`study-mock/server/src/context/`（新模块），挂到 `app.ts`；存储双驱动（JSONL / PG 迁移 `015_context_hub.sql`），照搬 `planning/store.ts` 的模式。
+- 后端：`backend/study/src/context/`（新模块），挂到 `app.ts`；存储双驱动（JSONL / PG 迁移 `015_context_hub.sql`），照搬 `planning/store.ts` 的模式。
 - 前端：新插件 `plugins/study-context-hub`（Client：企业空间页面；Host：Agent 只读工具 + 技能）；`study-material-design` 改代理前缀/导航/项目空间入口卡片；`study-planning` 资源计调阶段接入企业库。
 - **租户**：作用域 `scope` 只由服务端决定：`tenantIdOf(req)` → 否则 `AUTH_REQUIRED=true` 时 `user:<req.user.id>`（未登录 401）→ 否则 `'local'`（本机单用户开发池）。请求体/查询里的任何 tenantId 一律忽略。跨作用域访问一律 **404**（和不存在同一响应）。
 - **Agent 只读**：请求头 `x-yx-actor: agent` 时，所有 `/api/context/*` 写操作返回 `403 user_only`。唯一例外是 `POST /api/context/imports/:batchId/proposal`（只给导入批次提「表头行 + 列对应」建议，不碰企业库；导入仍由用户确认）。Agent 读到的供应商**不含电话、地址**（`contact.phone`/`contact.address` 置 null，`contactRedacted: true`）；Agent 读到的导入批次**不含原表和原始单元格**（`sheet` 去掉、`raw` 为空），只给脱敏的结构预览 `GET /imports/:batchId/sheet`（连续 4 位以上的数字、10 位以上的编号隐去，长文本只留开头 8 个字）。界面（actor=user）可见完整联系方式。

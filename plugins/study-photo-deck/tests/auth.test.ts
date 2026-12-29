@@ -28,14 +28,14 @@ const SECRET = 'test-tenant-secret'
 const INTERNAL = 'test-internal-secret'
 
 test('JWT 验证：合法 token 解出租户', async () => {
-  const { verifyTenantJwt } = await import('../server/auth.ts')
+  const { verifyTenantJwt } = await import('../../../backend/photo-deck/auth.ts')
   withEnv({ YX_TENANT_TOKEN_SECRET: SECRET, YX_TENANT_TOKEN_ISSUER: undefined, YX_TENANT_TOKEN_AUDIENCE: undefined }, () => {
     assert.equal(verifyTenantJwt(mintJwt(validClaims(), SECRET)), 't_abc123')
   })
 })
 
 test('JWT 验证：签名错/issuer错/过期/aud错 一律拒', async () => {
-  const { verifyTenantJwt } = await import('../server/auth.ts')
+  const { verifyTenantJwt } = await import('../../../backend/photo-deck/auth.ts')
   withEnv({ YX_TENANT_TOKEN_SECRET: SECRET, YX_TENANT_TOKEN_ISSUER: undefined, YX_TENANT_TOKEN_AUDIENCE: undefined }, () => {
     assert.equal(verifyTenantJwt(mintJwt(validClaims(), 'wrong-secret')), null)
     assert.equal(verifyTenantJwt(mintJwt(validClaims({ iss: 'evil' }), SECRET)), null)
@@ -46,14 +46,14 @@ test('JWT 验证：签名错/issuer错/过期/aud错 一律拒', async () => {
 })
 
 test('身份解析：本地模式（无密钥配置）回落 local', async () => {
-  const { resolveIdentity } = await import('../server/auth.ts')
+  const { resolveIdentity } = await import('../../../backend/photo-deck/auth.ts')
   withEnv({ YX_TENANT_TOKEN_SECRET: undefined, YX_DECK_INTERNAL_SECRET: undefined }, () => {
     assert.deepEqual(resolveIdentity({ headers: {} }), { tenant: 'local' })
   })
 })
 
 test('身份解析：生产模式无凭据 → null（必须 401）', async () => {
-  const { resolveIdentity } = await import('../server/auth.ts')
+  const { resolveIdentity } = await import('../../../backend/photo-deck/auth.ts')
   withEnv({ YX_TENANT_TOKEN_SECRET: SECRET, YX_DECK_INTERNAL_SECRET: INTERNAL }, () => {
     assert.equal(resolveIdentity({ headers: {} }), null)
     // 光伪造 x-yx-tenant 没内部密钥——拒
@@ -62,7 +62,7 @@ test('身份解析：生产模式无凭据 → null（必须 401）', async () =
 })
 
 test('身份解析：内部密钥+租户头（桥通路）', async () => {
-  const { resolveIdentity } = await import('../server/auth.ts')
+  const { resolveIdentity } = await import('../../../backend/photo-deck/auth.ts')
   withEnv({ YX_TENANT_TOKEN_SECRET: SECRET, YX_DECK_INTERNAL_SECRET: INTERNAL }, () => {
     assert.deepEqual(
       resolveIdentity({ headers: { 'x-yx-internal': INTERNAL, 'x-yx-tenant': 't_abc123' } }),
@@ -74,7 +74,7 @@ test('身份解析：内部密钥+租户头（桥通路）', async () => {
 })
 
 test('身份解析：Bearer JWT（实例 Agent 通路）优先于伪造头', async () => {
-  const { resolveIdentity } = await import('../server/auth.ts')
+  const { resolveIdentity } = await import('../../../backend/photo-deck/auth.ts')
   withEnv({ YX_TENANT_TOKEN_SECRET: SECRET, YX_DECK_INTERNAL_SECRET: INTERNAL }, () => {
     const jwt = mintJwt(validClaims(), SECRET)
     assert.deepEqual(

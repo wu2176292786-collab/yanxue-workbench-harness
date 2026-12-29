@@ -535,12 +535,12 @@ async function planningHarness(t) {
     }
     rmSync(dir, {recursive:true, force:true})
   })
-  const {buildApp} = await import('../../../study-mock/server/src/app.ts')
-  const {JsonlProjectStore} = await import('../../../study-mock/server/src/projects/store.ts')
-  const {JsonlPlanningStore} = await import('../../../study-mock/server/src/planning/store.ts')
-  const {MemoryAuthStore} = await import('../../../study-mock/server/src/auth/store.ts')
-  const {LocalStorageDriver} = await import('../../../study-mock/server/src/storage/index.ts')
-  const {LogSmsSender} = await import('../../../study-mock/server/src/auth/sms.ts')
+  const {buildApp} = await import('../../../backend/study/src/app.ts')
+  const {JsonlProjectStore} = await import('../../../backend/study/src/projects/store.ts')
+  const {JsonlPlanningStore} = await import('../../../backend/study/src/planning/store.ts')
+  const {MemoryAuthStore} = await import('../../../backend/study/src/auth/store.ts')
+  const {LocalStorageDriver} = await import('../../../backend/study/src/storage/index.ts')
+  const {LogSmsSender} = await import('../../../backend/study/src/auth/sms.ts')
   const app = buildApp({
     projectStore:new JsonlProjectStore(resolve(dir,'projects.jsonl')),
     planningStore:new JsonlPlanningStore(resolve(dir,'planning.jsonl')),
@@ -821,7 +821,7 @@ for (const expert of [null, 'material-designer']) test('评测两组仅允许指
   const session = expert ? 'D' : 'C', project = 'p' + session
   const rpc = expert ? 'study-expert/v1/D/material-designer/' + versionOf(expert) + '/once' : 'once'
   // A fresh, dispatchable one-shot grant exists in memory only. No approval endpoint or worker.
-  const { newRows, itemView } = await import('../../../study-mock/server/src/studio/sheet.ts')
+  const { newRows, itemView } = await import('../../../backend/study/src/studio/sheet.ts')
   const { fixtureApproval } = await import('../../../evals/experts/fixture-approval.mjs')
   const [poster] = newRows([{ materialId: 'poster', values: { title: '湿地观察' } }], 'user', {}, 0, Date.now())
   const { approved: row, run } = fixtureApproval(poster)
@@ -865,7 +865,7 @@ for (const expert of [null, 'material-designer']) test('评测两组仅允许指
 
 test('课程字段与教学章节契约，两端分别判权，批次摘要跨端一致', async () => {
   const {authorizeTool} = await import('../../../plugins/study-material-design/src/expert-policy.ts')
-  const {courseBatch, checkCourseDraft} = await import('../../../study-mock/server/src/planning/course-receipt.ts')
+  const {courseBatch, checkCourseDraft} = await import('../../../backend/study/src/planning/course-receipt.ts')
   const {courseDigest} = await import('../../../plugins/study-planning/src/host/index.ts')
   const check = (client,server,allowed) => {
     assert.equal(authorizeTool({name:'study_planning_update',kind:'write',sessionId:'s',
@@ -1107,7 +1107,7 @@ if (process.env.YX_EXP09_ROUND === '1') test('EXP09 isolated paired round', asyn
 
 test('实网回放：仅核对时旧批准不授权派单，专家看不到通用生图提示，下一轮重新判权', async t => {
   const image = 'study_generate_approved_image'
-  const {newRows,itemView} = await import('../../../study-mock/server/src/studio/sheet.ts')
+  const {newRows,itemView} = await import('../../../backend/study/src/studio/sheet.ts')
   const [poster] = newRows([{materialId:'poster',values:{title:'湿地观察'}}],'user',{},0,Date.now())
   const projectId = 'p_test', rowId = poster.id
   const {fixtureApproval} = await import('../../../evals/experts/fixture-approval.mjs')

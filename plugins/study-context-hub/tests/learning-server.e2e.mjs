@@ -5,13 +5,13 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { openLearning } from './learning-browser.mjs'
-import { registerLearningRoutes } from '../../../study-mock/server/src/learning/routes.ts'
-import { JsonlContextStore } from '../../../study-mock/server/src/context/store.ts'
-import { learningConfig } from '../../../study-mock/server/src/learning/model.ts'
-import { DIRECTORY, sharedScope, personalScope } from '../../../study-mock/server/src/learning/identity.ts'
-import { recordMetric } from '../../../study-mock/server/src/learning/metrics.ts'
+import { registerLearningRoutes } from '../../../backend/study/src/learning/routes.ts'
+import { JsonlContextStore } from '../../../backend/study/src/context/store.ts'
+import { learningConfig } from '../../../backend/study/src/learning/model.ts'
+import { DIRECTORY, sharedScope, personalScope } from '../../../backend/study/src/learning/identity.ts'
+import { recordMetric } from '../../../backend/study/src/learning/metrics.ts'
 
-const fastify = createRequire(new URL('../../../study-mock/server/package.json', import.meta.url))('fastify')
+const fastify = createRequire(new URL('../../../backend/study/package.json', import.meta.url))('fastify')
 
 async function learningServer(t) {
   process.env.NODE_ENV = 'test'

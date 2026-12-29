@@ -223,7 +223,7 @@ COPY --from=export /src/deploy/images/harness/entrypoint.mjs /src/deploy/images/
 COPY deploy/images/harness/plugin-controls.mjs deploy/images/harness/production.mjs deploy/images/harness/healthcheck.mjs /opt/harness/bin/
 # 生图能力表：全仓库唯一的一份（研学后端与模板中心读的是同一个文件），入口脚本
 # 从同目录读它来生成 openaiCompatSizes。漏了这一行实例仍能启动，但不会下发比例表。
-COPY study-mock/server/src/image-model-capabilities.json /opt/harness/bin/image-model-capabilities.json
+COPY backend/study/src/image-model-capabilities.json /opt/harness/bin/image-model-capabilities.json
 COPY deploy/images/harness/image-capabilities.mjs /opt/harness/bin/image-capabilities.mjs
 
 # 非 root 运行用户；/data 是唯一可写目录（命名卷首次挂载会继承此处的属主）。

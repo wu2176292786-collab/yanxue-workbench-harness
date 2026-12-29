@@ -49,7 +49,7 @@ while IFS= read -r line; do
   if [ "$kind" = "pip" ]; then
     pyver="${rest%%|*}"
     reqs="${rest#*|}"
-    target_dir="study-mock/server/artwork/wheelhouse/$pyver"
+    target_dir="backend/study/artwork/wheelhouse/$pyver"
     # 逐文件按 manifest 校验存在+哈希（第二轮评审 P2：只查存在会让损坏的 wheel
     # 永远修不好——verify 检出哈希不符，provision 却因「文件齐全」跳过，死循环）。
     # 全部通过才跳过；任一缺失/不符/多余则整组清空重下（pip download 不清理
@@ -134,7 +134,7 @@ while IFS= read -r line; do
       # 运维按 README 顺序执行必然自锁。生成器的 import 链只有 node 内建模块与
       # 服务器 .ts 源码（已核查 seed/model/errors/materials/image-capabilities），
       # 所以优先用服务器已装的 tsx；没有时在临时目录装一个独立 tsx（不碰仓库）。
-      TSX="$REPO_ROOT/study-mock/server/node_modules/.bin/tsx"
+      TSX="$REPO_ROOT/backend/study/node_modules/.bin/tsx"
       if [ ! -x "$TSX" ]; then
         if [ ! -x "$TMP/tsxenv/node_modules/.bin/tsx" ]; then
           echo "[seeds] 服务器未装依赖，在临时目录安装独立 tsx（不触碰仓库文件）…" >&2

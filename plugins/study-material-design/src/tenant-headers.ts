@@ -2,7 +2,7 @@
  * 租户凭据的读取与请求头构造（TASK-5.2 / 契约 3 §5）。
  *
  * 单独成模块：没有 @deepseek-ai 依赖，便于用真实 Node 直接做端到端回归
- * （见 study-mock/scripts/m5-tenant-e2e.mjs）。
+ * （见 backend/study/scripts/m5-tenant-e2e.mjs）。
  */
 import { existsSync, readFileSync } from 'node:fs'
 

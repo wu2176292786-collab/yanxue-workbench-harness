@@ -16,17 +16,17 @@ import { apply } from '../lib/index.js'
 process.env.NODE_ENV = 'test'
 process.env.YX_LOCAL_TRUST_BROWSER = '1'
 for (const k of ['YX_TENANT_TOKEN_FILE','YX_TENANT_TOKEN','YX_TENANT_ID','YX_TENANT_REQUIRED']) delete process.env[k]
-const server = createRequire(new URL('../../../study-mock/server/package.json', import.meta.url))
+const server = createRequire(new URL('../../../backend/study/package.json', import.meta.url))
 const load = createRequire(realpathSync(process.env.DSH_BIN))
 const mod = name => import(load.resolve('@deepseek-ai/' + name))
 const { Context } = await mod('cordis')
 const { LlmAdapter, createUserMessage } = await mod('dsh-llm')
-const { JsonlContextStore } = await import('../../../study-mock/server/src/context/store.ts')
-const { registerLearningRoutes } = await import('../../../study-mock/server/src/learning/routes.ts')
-const { manageLearning } = await import('../../../study-mock/server/src/learning/admin-routes.ts')
-const { learningConfig } = await import('../../../study-mock/server/src/learning/model.ts')
-const { runDueReviews } = await import('../../../study-mock/server/src/learning/review.ts')
-const { enrollFixture } = await import('../../../study-mock/server/evals/pilot-fixture.mjs')
+const { JsonlContextStore } = await import('../../../backend/study/src/context/store.ts')
+const { registerLearningRoutes } = await import('../../../backend/study/src/learning/routes.ts')
+const { manageLearning } = await import('../../../backend/study/src/learning/admin-routes.ts')
+const { learningConfig } = await import('../../../backend/study/src/learning/model.ts')
+const { runDueReviews } = await import('../../../backend/study/src/learning/review.ts')
+const { enrollFixture } = await import('../../../backend/study/evals/pilot-fixture.mjs')
 
 async function harness(t) {
   const ctx = new Context()

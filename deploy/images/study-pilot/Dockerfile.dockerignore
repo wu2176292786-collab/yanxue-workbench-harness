@@ -1,5 +1,5 @@
 **
-!study-mock/server/package.json
-!study-mock/server/package-lock.json
-!study-mock/server/src/
-!study-mock/server/src/**
+!backend/study/package.json
+!backend/study/package-lock.json
+!backend/study/src/
+!backend/study/src/**

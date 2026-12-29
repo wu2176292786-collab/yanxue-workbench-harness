@@ -6,12 +6,12 @@
 #   pip=按 wheelhouse 需求文件下载 manylinux x86_64 wheels。
 # 只有校验不过或文件缺失的条目会被实际下载（幂等）。
 
-raw|study-mock/server/fonts/SourceHanSansCN-Regular.otf|https://raw.githubusercontent.com/adobe-fonts/source-han-sans/release/SubsetOTF/CN/SourceHanSansCN-Regular.otf
-raw|study-mock/server/fonts/SourceHanSansCN-Bold.otf|https://raw.githubusercontent.com/adobe-fonts/source-han-sans/release/SubsetOTF/CN/SourceHanSansCN-Bold.otf
-zip-member|study-mock/server/fonts/SmileySans-Oblique.ttf|https://github.com/atelier-anchor/smiley-sans/releases/download/v2.0.1/smiley-sans-v2.0.1.zip|SmileySans-Oblique.ttf
-zip-member|study-mock/server/fonts/LXGWWenKai-Regular.ttf|https://github.com/lxgw/LxgwWenKai/releases/download/v1.530/lxgw-wenkai-v1.530.zip|LXGWWenKai-Regular.ttf
-gz-from-raw|study-mock/server/ocrdata/chi_sim.traineddata.gz|https://github.com/tesseract-ocr/tessdata_fast/raw/main/chi_sim.traineddata
-gen-templates|study-mock/data/templates.jsonl|deploy/cloud/seeds/gen-templates-jsonl.mts
+raw|backend/study/fonts/SourceHanSansCN-Regular.otf|https://raw.githubusercontent.com/adobe-fonts/source-han-sans/release/SubsetOTF/CN/SourceHanSansCN-Regular.otf
+raw|backend/study/fonts/SourceHanSansCN-Bold.otf|https://raw.githubusercontent.com/adobe-fonts/source-han-sans/release/SubsetOTF/CN/SourceHanSansCN-Bold.otf
+zip-member|backend/study/fonts/SmileySans-Oblique.ttf|https://github.com/atelier-anchor/smiley-sans/releases/download/v2.0.1/smiley-sans-v2.0.1.zip|SmileySans-Oblique.ttf
+zip-member|backend/study/fonts/LXGWWenKai-Regular.ttf|https://github.com/lxgw/LxgwWenKai/releases/download/v1.530/lxgw-wenkai-v1.530.zip|LXGWWenKai-Regular.ttf
+gz-from-raw|backend/study/ocrdata/chi_sim.traineddata.gz|https://github.com/tesseract-ocr/tessdata_fast/raw/main/chi_sim.traineddata
+gen-templates|backend/data/templates.jsonl|deploy/cloud/seeds/gen-templates-jsonl.mts
 
 # wheelhouse：pip download 的需求文件与目标标签。全部直接+传递依赖钉死精确版本
 # （pip 传递依赖解析随 pip 版本浮动，不钉死则不同机器取回不同内容、verify 必失败；

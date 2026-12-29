@@ -64,10 +64,10 @@ spawner 不再挂载 `/var/run/docker.sock`。实例的创建、停止和 LiteLL
 | `redis` | 平台 | 无 | 生图配额计数 |
 | `web-proxy` | 平台 | `services/web-proxy` | 实例的搜索、抓取、地图、知识库查询出口；上游密钥只在这里 |
 | `browser` | 平台 | `services/browser` | 无头浏览器，供实例浏览网页 |
-| `study-backend` | 业务后端 | `study-mock/server` | 项目、策划、企业库、物料、模板、素材、A5 手册、印前处理 |
+| `study-backend` | 业务后端 | `backend/study` | 项目、策划、企业库、物料、模板、素材、A5 手册、印前处理 |
 | `study-pg` | 业务后端 | 无 | 研学后端 PostgreSQL。profile `study-pg` 门控，默认不启动 |
-| `study-press` | 业务后端 | `study-mock/server/artwork/press` | 制版工人，无网络，经 sqlite 队列与后端通信 |
-| `photo-deck` | 业务后端 | `plugins/study-photo-deck/server`、`deploy/images/photo-deck` | 实景照片 PPT 工作区服务 |
+| `study-press` | 业务后端 | `backend/study/artwork/press` | 制版工人，无网络，经 sqlite 队列与后端通信 |
+| `photo-deck` | 业务后端 | `backend/photo-deck`、`deploy/images/photo-deck` | 实景照片 PPT 工作区服务 |
 | `a5-renderer` | 业务后端 | `deploy/images/student-a5-renderer` | A5 学生手册渲染。profile `a5-pilot` 门控，默认不启动 |
 | `handbook-render` | 业务后端 | `services/handbook-render` | 手册隔离渲染签名。只在可选 overlay `docker-compose.handbook.yml`，默认链不携带 |
 | `yx-inst-*` | Agent 运行时 | `deploy/images/harness`、`plugins/*` | 每个用户一个实例，由 spawner 经 docker-api-proxy 创建 |
@@ -88,7 +88,7 @@ spawner 不再挂载 `/var/run/docker.sock`。实例的创建、停止和 LiteLL
 | `yanxue-kb` 的 sqlite | 知识库索引 | yanxue-kb |
 | 浏览器本地存储 | 图像工作台各物料的填写内容与历史 | 界面 |
 
-研学后端的代码同时支持 PostgreSQL（迁移在 `study-mock/server/migrations`）。默认链不设置 `DATABASE_URL`，此时用 JSONL；打开 `YX_STUDY_PG_ON` 后切到 `study-pg`，连不上库就失败，不回落 JSONL。
+研学后端的代码同时支持 PostgreSQL（迁移在 `backend/study/migrations`）。默认链不设置 `DATABASE_URL`，此时用 JSONL；打开 `YX_STUDY_PG_ON` 后切到 `study-pg`，连不上库就失败，不回落 JSONL。
 
 ## 身份与隔离
 
@@ -111,7 +111,7 @@ spawner 不再挂载 `/var/run/docker.sock`。实例的创建、停止和 LiteLL
 
 这些是核对时确认的事实，处理方案见 [repo-restructure-plan.md](repo-restructure-plan.md) 和 `OPS-HANDOVER.md`。
 
-1. 生产业务后端的目录叫 `study-mock`，镜像叫 `yx-study-backend`。
+1. 生产业务后端的目录叫 `backend/study`，镜像叫 `yx-study-backend`。
 2. photo-deck 是独立服务，源码却在插件目录里。
 3. 对第三方生图插件在镜像构建时打补丁（历史遗留：spawner 代理的在线补丁层已删除）。
 4. PPT 有三套实现：`study-deck-studio`、gateway-front 里的 showcase 通道、`study-photo-deck`。

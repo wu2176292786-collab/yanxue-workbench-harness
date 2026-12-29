@@ -38,9 +38,9 @@ dsh-home/profiles/study/*.log
 dsh-home-a2/
 
 # ── 运行时数据与生成物 ────────────────────────────────────────────
-study-mock/data/
-study-mock/server/data/
-study-mock/server/config.local.json
+backend/data/
+backend/study/data/
+backend/study/config.local.json
 shots/
 manual-demo/
 .playwright-cli/

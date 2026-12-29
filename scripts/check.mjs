@@ -5,7 +5,7 @@
  *
  *   node scripts/check.mjs                 跑全部
  *   node scripts/check.mjs --install       缺 node_modules 的包先 npm ci
- *   node scripts/check.mjs --only plugins/study-planning,study-mock/server
+ *   node scripts/check.mjs --only plugins/study-planning,backend/study
  *   node scripts/check.mjs --changed origin/main   只跑相对这个提交有改动的包（跨包检查总是跑）
  *   node scripts/check.mjs --json out.json 另存一份机器可读的结果
  *
@@ -27,8 +27,7 @@ const flag = name => argv.includes(`--${name}`)
 const value = name => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined }
 
 const STEPS = ['test', 'typecheck', 'build']
-const packages = ['plugins', 'services'].flatMap(group => readdirSync(join(root, group)).map(name => `${group}/${name}`))
-  .concat('study-mock/server')
+const packages = ['plugins', 'services', 'backend'].flatMap(group => readdirSync(join(root, group)).map(name => `${group}/${name}`))
   .filter(dir => existsSync(join(root, dir, 'package.json')))
   .map(dir => ({ dir, scripts: JSON.parse(readFileSync(join(root, dir, 'package.json'), 'utf8')).scripts ?? {} }))
   .filter(pkg => STEPS.some(step => pkg.scripts[step]))
@@ -42,18 +41,18 @@ const EXTRA = [
   { id: 'repo:studio-core-mirror', title: '图像工作台物料层两份文件一致', cmd: ['node', 'scripts/sync-studio-core.mjs', '--check'] },
   // 一小组只查「肯定是错」的规则（没用到的 import 和变量、switch 漏 break、先用后声明……），不管代码风格。
   { id: 'repo:lint', title: 'lint（biome.json）', needs: ['scripts/lint'], cmd: ['scripts/lint/node_modules/.bin/biome', 'lint', '--max-diagnostics=200'] },
-  { id: 'repo:evals-self-test', title: 'Agent 评测的自检（检查项分得出好坏）', needs: ['study-mock/server', 'plugins/study-material-design'], cmd: ['node', 'evals/run.mjs', '--self-test'] },
+  { id: 'repo:evals-self-test', title: 'Agent 评测的自检（检查项分得出好坏）', needs: ['backend/study', 'plugins/study-material-design'], cmd: ['node', 'evals/run.mjs', '--self-test'] },
   { id: 'repo:evals-gate', title: '评测门槛判定的测试', cmd: ['node', '--test', 'evals/gate.test.mjs'] },
   { id: 'repo:gateway-hook', title: '网关钩子（白名单与错误映射）', cmd: ['python3', '-m', 'unittest', 'discover', '-s', 'deploy/gateway/hooks', '-p', 'test_*.py'] },
   // 镜像测试还会导入专家、工作台、策划插件和本地后端源码。即使 --only 未选中插件，也需要其锁文件依赖。
-  { id: 'repo:harness-image-scripts', title: '实例镜像的构建期补丁与入口脚本', needs: ['runtime', 'plugins/study-context-hub', 'plugins/study-rag', 'plugins/study-manual', 'plugins/study-agent-guard', 'plugins/study-experts', 'plugins/study-material-design', 'plugins/study-planning', 'study-mock/server'], cmd: ['node', '--test', ...readdirSync(join(root, 'deploy/images/harness')).filter(f => f.endsWith('.test.mjs')).map(f => `deploy/images/harness/${f}`)] },
+  { id: 'repo:harness-image-scripts', title: '实例镜像的构建期补丁与入口脚本', needs: ['runtime', 'plugins/study-context-hub', 'plugins/study-rag', 'plugins/study-manual', 'plugins/study-agent-guard', 'plugins/study-experts', 'plugins/study-material-design', 'plugins/study-planning', 'backend/study'], cmd: ['node', '--test', ...readdirSync(join(root, 'deploy/images/harness')).filter(f => f.endsWith('.test.mjs')).map(f => `deploy/images/harness/${f}`)] },
   // 生产 compose 链校验：要 docker compose（本机没有时该步按环境不满足退出 2，记 fail——CI 必跑）。
   { id: 'repo:compose-validatable', title: '生产 compose 链可校验（变量覆盖/渲染/内网地址）', cmd: ['node', 'scripts/check-compose.mjs'] },
   { id: 'repo:compose-addresses-selftest', title: '内网地址冲突检查器的自检', cmd: ['node', 'scripts/check-compose-addresses.mjs', '--self-test'] },
   // 插件供应链固定（工作包 2-4）：锁文件与 frozen 安装可复现、许可证随包分发。需要联网下 npm 包。
   { id: 'repo:supply-chain', title: 'dsh-image-gen 供应链可复现（pnpm-lock + frozen 安装）', cmd: ['node', 'scripts/check-supply-chain.mjs'] },
   // PG 对拍路由清单对账：src/ 扫描 ↔ catalog.mjs ↔ probes.mjs 三向一致（不连库，全平台）。
-  { id: 'repo:pgparity-catalog', title: 'PG 对拍路由清单三向对账', needs: ['study-mock/server'], cmd: ['node', 'study-mock/server/scripts/pgparity/catalog-probe.mjs'] },
+  { id: 'repo:pgparity-catalog', title: 'PG 对拍路由清单三向对账', needs: ['backend/study'], cmd: ['node', 'backend/study/scripts/pgparity/catalog-probe.mjs'] },
   // 预发隔离守卫的负例自测（生产 canary 复制/dotenv 异形/shell 导出穿透/
   // HOST_ROOT 逃逸/manifest 注入/fail-closed 与自愈）。env -i 范式无平台
   // 差异，全用例在所有平台执行。
@@ -96,7 +95,8 @@ if (since) {
   }
   // 插件之间有直接引用源码的情况：改了任何插件，就把所有插件都跑一遍，免得漏掉被连带弄坏的。
   const pluginTouched = files.some(file => file.startsWith('plugins/'))
-  selected = selected.filter(pkg => files.some(file => file.startsWith(`${pkg.dir}/`)) || (pluginTouched && pkg.dir.startsWith('plugins/')))
+  const photoDeckTouched = files.some(file => file.startsWith('backend/photo-deck/'))
+  selected = selected.filter(pkg => files.some(file => file.startsWith(`${pkg.dir}/`)) || (pluginTouched && pkg.dir.startsWith('plugins/')) || (photoDeckTouched && pkg.dir === 'plugins/study-photo-deck'))
 }
 
 // 没有纳入的测试（各自需要专门的环境，见 CONTRIBUTING 第 6 节）：
@@ -133,7 +133,8 @@ const results = []
 // 插件会直接引用其他包的 TS 源码。先装齐依赖，再进行任何一次类型检查。
 // 单独检查 deck-studio 也需要后端类型（pg、fastify 等）。
 const installDirs = new Set(selected.map(pkg => pkg.dir))
-if (installDirs.has('plugins/study-deck-studio')) installDirs.add('study-mock/server')
+if (installDirs.has('plugins/study-deck-studio')) installDirs.add('backend/study')
+if (installDirs.has('plugins/study-photo-deck') || selected.some(pkg => pkg.dir === 'backend/photo-deck')) installDirs.add('backend/photo-deck')
 const unavailable = new Set()
 for (const dir of installDirs) {
   const cwd = join(root, dir)

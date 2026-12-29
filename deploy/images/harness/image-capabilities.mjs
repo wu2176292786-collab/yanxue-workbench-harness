@@ -1,13 +1,13 @@
 /**
  * 生图模型能力表（比例 ↔ 像素 ↔ 哪些模型真的接受）的读取与求交集。
  *
- * 数据只有一份：`study-mock/server/src/image-model-capabilities.json`。
+ * 数据只有一份：`backend/study/src/image-model-capabilities.json`。
  * 镜像构建时把它拷到 /opt/harness/bin/（见 Dockerfile），本模块默认从同目录读；
  * 在仓库里直接跑时回落到源码里的那一份——同一份文件，没有第二份数据。
  *
- * 与 study-mock/server/src/templates/image-capabilities.ts 是同一套算法的两个
+ * 与 backend/study/src/templates/image-capabilities.ts 是同一套算法的两个
  * 实现（实例入口是纯 node、不能 import TS；研学后端 tsc 的 rootDir 够不到这里）。
- * 两边由 study-mock/server/test/image-capabilities.test.mjs 的交叉校验盯着，
+ * 两边由 backend/study/test/image-capabilities.test.mjs 的交叉校验盯着，
  * 任何一边改了算法而另一边没改，测试会红。
  */
 import { readFileSync } from 'node:fs'
@@ -37,7 +37,7 @@ function assertCapabilities(value) {
 function candidates() {
   return [
     new URL('./image-model-capabilities.json', import.meta.url),
-    new URL('../../../study-mock/server/src/image-model-capabilities.json', import.meta.url),
+    new URL('../../../backend/study/src/image-model-capabilities.json', import.meta.url),
   ]
 }
 

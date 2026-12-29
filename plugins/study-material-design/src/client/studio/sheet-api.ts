@@ -1,5 +1,5 @@
 /**
- * 物料任务单的界面入口：读写 /study/api/projects/:id/studio/sheet（后端 study-mock/server/src/studio/sheet.ts）。
+ * 物料任务单的界面入口：读写 /study/api/projects/:id/studio/sheet（后端 backend/study/src/studio/sheet.ts）。
  * Agent 工具读写的是同一份；规则（待确认、谁填的谁说了算、版本冲突）都在后端，这里只转发和整理错误。
  */
 import type { MaterialSize } from './materials.ts'

@@ -1,7 +1,7 @@
 /**
  * 策划工作台数据层。全部走 dsh-study-material-design 已有的同源代理
  * `/study/api/projects/:id/planning/*`（实例里由它带上租户凭据转给研学数据后端），
- * 账号身份由服务端确认，前端只在分享时选择接收成员。契约与 study-mock/server/src/planning 对齐。
+ * 账号身份由服务端确认，前端只在分享时选择接收成员。契约与 backend/study/src/planning 对齐。
  */
 
 export type StageKey = 'requirements' | 'curriculum' | 'resources' | 'proposal' | 'handbook' | 'delivery'

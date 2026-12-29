@@ -1,6 +1,6 @@
 # 从本轮资料或对话学习企业方法
 
-<!-- 流程参考 NousResearch/hermes-agent v1.0.8 agent/learn_prompt.py，Copyright (c) 2025 Nous Research，MIT，见 study-mock/server/src/learning/LICENSE-hermes.txt。 -->
+<!-- 流程参考 NousResearch/hermes-agent v1.0.8 agent/learn_prompt.py，Copyright (c) 2025 Nous Research，MIT，见 backend/study/src/learning/LICENSE-hermes.txt。 -->
 
 先用 study_method_search 搜一次主题或确切名称。只读取检索返回的正式方法。共享方法按 shared.<name> 查阅，不能改写。已存在同名方法时说明现况，禁止重复创建。没有匹配就按用户要求提交个人方法。
 

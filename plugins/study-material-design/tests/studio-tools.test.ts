@@ -64,7 +64,7 @@ const exec = { signal: new AbortController().signal }
 
 test('浏览器里的物料规格和提示词拼装，与后端权威版本逐字相同', () => {
   for (const file of ['materials.ts', 'prompts.ts']) {
-    const source = new URL(`../../../study-mock/server/src/studio/${file}`, import.meta.url)
+    const source = new URL(`../../../backend/study/src/studio/${file}`, import.meta.url)
     assert.ok(existsSync(source), `找不到权威版本 ${file}`)
     assert.equal(readFileSync(new URL(`../src/client/studio/${file}`, import.meta.url), 'utf8'), readFileSync(source, 'utf8'), `${file} 两份不一致：改权威那份后运行 node scripts/sync-studio-core.mjs`)
   }

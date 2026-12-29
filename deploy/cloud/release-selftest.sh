@@ -56,10 +56,10 @@ cp "$HERE/release.sh" "$HERE/build-provenance.sh" "$HERE/write-release-manifest.
 cp "$HERE/seeds/verify.sh" "$WORK/base/deploy/cloud/seeds/"
 
 # 种子：一份自造的小文件 + 对应清单（真实 verify.sh + 真实 sha256 逻辑）
-mkdir -p "$WORK/base/study-mock/seeds"
-echo "selftest-seed-content" > "$WORK/base/study-mock/seeds/tiny.bin"
-seed_hash="$(shasum -a 256 "$WORK/base/study-mock/seeds/tiny.bin" 2>/dev/null | cut -d' ' -f1 || sha256sum "$WORK/base/study-mock/seeds/tiny.bin" | cut -d' ' -f1)"
-printf '%s  study-mock/seeds/tiny.bin\n' "$seed_hash" > "$WORK/base/deploy/cloud/seeds/manifest.txt"
+mkdir -p "$WORK/base/backend/study/seeds"
+echo "selftest-seed-content" > "$WORK/base/backend/study/seeds/tiny.bin"
+seed_hash="$(shasum -a 256 "$WORK/base/backend/study/seeds/tiny.bin" 2>/dev/null | cut -d' ' -f1 || sha256sum "$WORK/base/backend/study/seeds/tiny.bin" | cut -d' ' -f1)"
+printf '%s  backend/study/seeds/tiny.bin\n' "$seed_hash" > "$WORK/base/deploy/cloud/seeds/manifest.txt"
 
 # mock compose：单服务，校验镜像插值链能渲染（生产 compose 的变量覆盖校验
 # 是 scripts/check-compose.mjs 的职责，不在此重复）。

@@ -21,16 +21,16 @@ export async function isolatedService(dir, tenantId, instanceId) {
     AUTH_REQUIRED: 'false',
     DATABASE_URL: '',
   })
-  const { DATA_DIR, cosConfigured } = await import('../../study-mock/server/src/config.ts')
+  const { DATA_DIR, cosConfigured } = await import('../../backend/study/src/config.ts')
   assert.equal(DATA_DIR, dir, '请用独立进程初始化隔离服务')
   assert.ok(!cosConfigured(), '隔离副本禁止使用对象存储')
-  const { buildApp } = await import('../../study-mock/server/src/app.ts')
-  const { JsonlProjectStore } = await import('../../study-mock/server/src/projects/store.ts')
-  const { JsonlPlanningStore } = await import('../../study-mock/server/src/planning/store.ts')
-  const { MemoryAuthStore } = await import('../../study-mock/server/src/auth/store.ts')
-  const { LocalStorageDriver } = await import('../../study-mock/server/src/storage/index.ts')
-  const { LogSmsSender } = await import('../../study-mock/server/src/auth/sms.ts')
-  const { JsonlAssetStore } = await import('../../study-mock/server/src/assets/store.ts')
+  const { buildApp } = await import('../../backend/study/src/app.ts')
+  const { JsonlProjectStore } = await import('../../backend/study/src/projects/store.ts')
+  const { JsonlPlanningStore } = await import('../../backend/study/src/planning/store.ts')
+  const { MemoryAuthStore } = await import('../../backend/study/src/auth/store.ts')
+  const { LocalStorageDriver } = await import('../../backend/study/src/storage/index.ts')
+  const { LogSmsSender } = await import('../../backend/study/src/auth/sms.ts')
+  const { JsonlAssetStore } = await import('../../backend/study/src/assets/store.ts')
   const stores = { tenantId, instanceId, storage: new LocalStorageDriver() }
   const start = () =>
     buildApp({

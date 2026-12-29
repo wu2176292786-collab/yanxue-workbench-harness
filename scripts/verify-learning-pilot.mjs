@@ -33,7 +33,7 @@ test('平台管理员开通，双重授权，成员共享，撤权，灰度回�
   });
   await runMigrations(pool);
   await pool.query(
-    readFileSync(new URL('../study-mock/server/migrations/015_context_hub.sql', import.meta.url), 'utf8'),
+    readFileSync(new URL('../backend/study/migrations/015_context_hub.sql', import.meta.url), 'utf8'),
   );
   const browser = key(),
     adminKey = key(),
@@ -48,13 +48,13 @@ test('平台管理员开通，双重授权，成员共享，撤权，灰度回�
     YX_DATA_DIR: dir,
     YX_LOCAL_TRUST_BROWSER: '0',
   });
-  const { buildApp } = await import('../study-mock/server/src/app.ts');
-  const { PostgresContextStore } = await import('../study-mock/server/src/context/store.ts');
-  const { MemoryAuthStore } = await import('../study-mock/server/src/auth/store.ts');
-  const { LocalStorageDriver } = await import('../study-mock/server/src/storage/index.ts');
-  const { LogSmsSender } = await import('../study-mock/server/src/auth/sms.ts');
-  const { runDueReviews } = await import('../study-mock/server/src/learning/review.ts');
-  const { learningConfig } = await import('../study-mock/server/src/learning/model.ts');
+  const { buildApp } = await import('../backend/study/src/app.ts');
+  const { PostgresContextStore } = await import('../backend/study/src/context/store.ts');
+  const { MemoryAuthStore } = await import('../backend/study/src/auth/store.ts');
+  const { LocalStorageDriver } = await import('../backend/study/src/storage/index.ts');
+  const { LogSmsSender } = await import('../backend/study/src/auth/sms.ts');
+  const { runDueReviews } = await import('../backend/study/src/learning/review.ts');
+  const { learningConfig } = await import('../backend/study/src/learning/model.ts');
   const store = new PostgresContextStore(pool);
   const llm = async () => ({
     content: JSON.stringify({ memory: [{ target: 'user', action: 'add', content: '校方通知用短句' }] }),

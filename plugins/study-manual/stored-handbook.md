@@ -13,4 +13,4 @@
 
 ## 离线验收
 
-在仓库根使用已安装 vendor/python/requirements.txt 的独立 Python，宿主 runtime 需安装 LibreOffice Kit 及中文字体。安装 study-manual、study-deck-studio、study-material-design、study-mock/server 依赖后执行 `DSH_OFFICE_PYTHON=/absolute/path/to/python node --test scripts/verify-study-handbook-local.mjs`。测试仅回环地址，临时密钥与项目，真实生成六份文件，经原生反代下载并解包或提取正文；不生图。其余回归见后端 planning-handbook、插件 stored-handbook 测试。
+在仓库根使用已安装 vendor/python/requirements.txt 的独立 Python，宿主 runtime 需安装 LibreOffice Kit 及中文字体。安装 study-manual、study-deck-studio、study-material-design、backend/study 依赖后执行 `DSH_OFFICE_PYTHON=/absolute/path/to/python node --test scripts/verify-study-handbook-local.mjs`。测试仅回环地址，临时密钥与项目，真实生成六份文件，经原生反代下载并解包或提取正文；不生图。其余回归见后端 planning-handbook、插件 stored-handbook 测试。

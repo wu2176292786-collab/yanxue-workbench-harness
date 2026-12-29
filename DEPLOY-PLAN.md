@@ -39,7 +39,7 @@
 | 研学 profile | `dsh-home/profiles/study/` | bundles：`dsh-base`、`dsh-web-app`、4 个研学插件、`dsh-image-gen` |
 | 研学插件 | `plugins/study-*`（4 个） | 设计、AG-UI 桥、手册、执行画布 |
 | 生图插件 | `dsh-image-gen@0.12.5`（npm） | 直连生图服务（当前 `openai-compat` 通道） |
-| 研学数据后端（mock） | `study-mock/server`，端口 8896 | 项目 / 模板 / 素材 / 方案解析，无生图 |
+| 研学数据后端（mock） | `backend/study`，端口 8896 | 项目 / 模板 / 素材 / 方案解析，无生图 |
 | 真实业务后端 | `../主体/server` | 含付费生图，POC 期间未对外 |
 
 ### 1.2 实测资源占用（macOS 本机，单实例）
@@ -204,7 +204,7 @@ harness-poc/                      # 初始化为 git 仓库（TASK-0.1）
 │   ├── spawner/                  # 新增：调度与认证服务
 │   ├── mock-llm/                 # 新增：压测用模拟模型
 │   └── image-queue/              # 新增（可选）：生图任务队列
-├── study-mock/                   # 研学 mock 后端（M5 加租户隔离）
+├── backend/study/                   # 研学 mock 后端（M5 加租户隔离）
 ├── loadtest/                     # 新增：k6 场景脚本与报告
 └── docs/deploy/                  # 接口契约、决策记录、测试记录
 ```
@@ -294,7 +294,7 @@ M0 ──┬── M1 ──┐
 
 | ID | 任务 | 交付物 | 验收标准 | 推荐智能体 | 评审 |
 |---|---|---|---|---|---|
-| TASK-5.1 | 研学后端租户隔离（依 TBD-6）：所有数据按 `tenantId` 隔离；只认 Spawner 签发的租户凭据（HMAC / JWT） | `study-mock/server` 改造 | 用 A 的凭据访问 B 的项目被拒；现有单元测试全部通过 | **Codex** | Claude Code |
+| TASK-5.1 | 研学后端租户隔离（依 TBD-6）：所有数据按 `tenantId` 隔离；只认 Spawner 签发的租户凭据（HMAC / JWT） | `backend/study` 改造 | 用 A 的凭据访问 B 的项目被拒；现有单元测试全部通过 | **Codex** | Claude Code |
 | TASK-5.2 | 研学插件携带租户凭据：插件从环境变量读凭据并附加到后端请求 | `plugins/study-material-design` 小改 | 端到端回归通过 | **Claude Code** | Codex |
 | TASK-5.3 | 生图任务队列（可选，视 M6 结果）：固定 worker 数、按用户公平调度、相同请求复用结果、先低清预览后高清 | `services/image-queue/` | 并发 20 个生图请求时无超时；排队位置如实显示 | **Codex** | Devin |
 

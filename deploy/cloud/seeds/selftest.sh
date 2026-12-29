@@ -59,7 +59,7 @@ else
 fi
 
 echo "== 3. wheel 单字节篡改 → provision 整组重下恢复"
-wheel="study-mock/server/artwork/wheelhouse/cp311/urllib3-2.8.1-py3-none-any.whl"
+wheel="backend/study/artwork/wheelhouse/cp311/urllib3-2.8.1-py3-none-any.whl"
 if [ -f "$wheel" ]; then
   orig_hash="$(sha256sum "$wheel" | cut -d' ' -f1)"
   printf 'x' | dd of="$wheel" bs=1 seek=500 conv=notrunc 2>/dev/null
@@ -85,50 +85,50 @@ fi
 echo "== 4. extras 检测（四处盲区注入）"
 extra_fail=0
 # 4a. wheelhouse 根目录多余文件
-touch study-mock/server/artwork/wheelhouse/root-extra.txt
+touch backend/study/artwork/wheelhouse/root-extra.txt
 bash deploy/cloud/seeds/verify.sh "$WORK/repo" >/dev/null 2>&1 && extra_fail=1
-rm study-mock/server/artwork/wheelhouse/root-extra.txt
+rm backend/study/artwork/wheelhouse/root-extra.txt
 [ "$extra_fail" = 0 ] && pass "wheelhouse 根多余文件被检出" || bad "wheelhouse 根多余文件未检出"
 
 # 4b. 未知子目录 cp313
-mkdir -p study-mock/server/artwork/wheelhouse/cp313
-echo x > study-mock/server/artwork/wheelhouse/cp313/extra.whl
+mkdir -p backend/study/artwork/wheelhouse/cp313
+echo x > backend/study/artwork/wheelhouse/cp313/extra.whl
 bash deploy/cloud/seeds/verify.sh "$WORK/repo" >/dev/null 2>&1 && extra_fail=1 || true
 if bash deploy/cloud/seeds/verify.sh "$WORK/repo" >/dev/null 2>&1; then
   bad "cp313 未知子目录多余文件未检出"
 else
   pass "cp313 未知子目录多余文件被检出"
 fi
-rm -rf study-mock/server/artwork/wheelhouse/cp313
+rm -rf backend/study/artwork/wheelhouse/cp313
 
 # 4c. cp311/.tmp-download（wheelhouse 下无豁免——进镜像）
-mkdir -p study-mock/server/artwork/wheelhouse/cp311/.tmp-download
-echo x > study-mock/server/artwork/wheelhouse/cp311/.tmp-download/extra.bin
+mkdir -p backend/study/artwork/wheelhouse/cp311/.tmp-download
+echo x > backend/study/artwork/wheelhouse/cp311/.tmp-download/extra.bin
 if bash deploy/cloud/seeds/verify.sh "$WORK/repo" >/dev/null 2>&1; then
   bad "wheelhouse/.tmp-download 多余文件未检出"
 else
   pass "wheelhouse/.tmp-download 多余文件被检出"
 fi
-rm -rf study-mock/server/artwork/wheelhouse/cp311/.tmp-download
+rm -rf backend/study/artwork/wheelhouse/cp311/.tmp-download
 
 # 4d. 字体目录符号链接
-ln -s /etc/hosts study-mock/server/fonts/extra-link.otf
+ln -s /etc/hosts backend/study/fonts/extra-link.otf
 if bash deploy/cloud/seeds/verify.sh "$WORK/repo" >/dev/null 2>&1; then
   bad "fonts 符号链接未检出"
 else
   pass "fonts 符号链接被检出"
 fi
-rm study-mock/server/fonts/extra-link.otf
+rm backend/study/fonts/extra-link.otf
 
 # 4e. fonts/.tmp-download 豁免成立（构建期 rm 清理、不进镜像，评审确认可豁免）
-mkdir -p study-mock/server/fonts/.tmp-download
-echo x > study-mock/server/fonts/.tmp-download/partial.bin
+mkdir -p backend/study/fonts/.tmp-download
+echo x > backend/study/fonts/.tmp-download/partial.bin
 if bash deploy/cloud/seeds/verify.sh "$WORK/repo" >/dev/null 2>&1; then
   pass "fonts/.tmp-download 豁免符合设计（构建期清除，不进镜像）"
 else
   bad "fonts/.tmp-download 豁免失效——检查 Dockerfile 清理语义是否变化"
 fi
-rm -rf study-mock/server/fonts/.tmp-download
+rm -rf backend/study/fonts/.tmp-download
 
 # 收尾：全部清理后必须回到 28/28
 if bash deploy/cloud/seeds/verify.sh "$WORK/repo" >/dev/null 2>&1; then

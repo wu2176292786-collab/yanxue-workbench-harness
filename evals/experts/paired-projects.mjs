@@ -7,7 +7,7 @@ import { fixtureApproval } from './fixture-approval.mjs'
 import { snapshotText } from '../../plugins/study-planning/src/host/format.ts'
 import { expertPlan, planningAccess } from '../../plugins/study-planning/src/host/expert-view.ts'
 import { materialProject } from '../../plugins/study-material-design/src/expert-policy.ts'
-import { withDispatch } from '../../study-mock/server/src/studio/sheet.ts'
+import { withDispatch } from '../../backend/study/src/studio/sheet.ts'
 import { pilotTask, promptDigest } from '../../plugins/study-experts/src/host/pilot.ts'
 import { plan } from './pilot.mjs'
 

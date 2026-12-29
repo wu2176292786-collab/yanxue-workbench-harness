@@ -8,7 +8,7 @@ const [dir, tenant, instance] = process.argv.slice(2)
 assert.ok(dir && isAbsolute(dir), '需要全新的绝对目录')
 assert.match(tenant, /^t_[a-z0-9]{12,32}$/)
 assert.match(instance, /^inst_[a-z0-9]{12,32}$/)
-assert.ok(!existsSync(new URL('../../study-mock/server/config.local.json', import.meta.url)), '请使用不含本地服务配置的副本')
+assert.ok(!existsSync(new URL('../../backend/study/config.local.json', import.meta.url)), '请使用不含本地服务配置的副本')
 process.umask(0o077)
 for (const key of Object.keys(process.env)) {
   if (!['PATH', 'HOME', 'TMPDIR', 'LANG', 'PLAYWRIGHT_BROWSERS_PATH'].includes(key)) delete process.env[key]

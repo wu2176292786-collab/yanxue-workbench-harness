@@ -1,13 +1,13 @@
 /**
  * 模板种子生成器（工作包 1-1 返修，PR #30 P1-b 第四枚种子）。
  *
- * 生成 study-mock/data/templates.jsonl——study-backend 镜像构建输入
+ * 生成 backend/data/templates.jsonl——study-backend 镜像构建输入
  *（Dockerfile `COPY data/templates.jsonl /seed/data/templates.jsonl`），
  * 供容器入口播种空数据卷。该文件不入 git（二进制体积/派生品），但它是镜像
  * 内容的一部分，必须由种子供应链覆盖：manifest.txt 钉哈希，provision.sh 生成。
  *
  * 权威性：事件形状（{kind:'put', id, at, record}）与记录规范化完全以
- * study-mock/server/src/templates/store.ts / seed.ts / model.ts 为准——
+ * backend/study/src/templates/store.ts / seed.ts / model.ts 为准——
  * 本脚本直接 import 服务器真实模块，不复制任何业务逻辑。
  *
  * 确定性：seed.ts 的 SEED_TIMESTAMP 固定；at 字段用同一固定值（store 回放
@@ -21,8 +21,8 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-// 仓库布局：deploy/cloud/seeds/ → 仓库根 → study-mock/server/src
-const serverSrc = resolve(here, '../../../study-mock/server/src');
+// 仓库布局：deploy/cloud/seeds/ → 仓库根 → backend/study/src
+const serverSrc = resolve(here, '../../../backend/study/src');
 
 const { SEED_TEMPLATES } = await import(`${serverSrc}/templates/seed.ts`);
 const { normalizeTemplateRecord } = await import(`${serverSrc}/templates/model.ts`);

@@ -1,7 +1,7 @@
 /**
  * 「策划数据 → 方案 PPT」映射回归测试。
  *
- * 快照不是手搓的：用 study-mock 后端真实的写入函数（seedDoc / applyPatch / registerArtifact /
+ * 快照不是手搓的：用 backend/study 后端真实的写入函数（seedDoc / applyPatch / registerArtifact /
  * recordReview）和真实的快照函数 snapshotOf 造出来，金额、过期标记、质检结论都由后端算，
  * 这里只验证「PPT 里写的和策划数据里的一样，没写的没有被编出来」。
  */
@@ -15,8 +15,8 @@ import {
   ARTIFACT_LABEL as BACKEND_ARTIFACT_LABEL,
   CATEGORY_LABEL as BACKEND_CATEGORY_LABEL,
   PRICE_SOURCE_LABEL as BACKEND_PRICE_SOURCE_LABEL,
-} from '../../../study-mock/server/src/planning/model.ts'
-import { quantityText as backendQuantityText, yuan as backendYuan } from '../../../study-mock/server/src/planning/budget.ts'
+} from '../../../backend/study/src/planning/model.ts'
+import { quantityText as backendQuantityText, yuan as backendYuan } from '../../../backend/study/src/planning/budget.ts'
 import { NOW, PROJECT_NAME, buildSnapshot } from './proposal-fixture.ts'
 import { openDeck, readPartText } from '../src/deck-file.ts'
 import { generateProposalDeck } from '../src/deck-generate.ts'

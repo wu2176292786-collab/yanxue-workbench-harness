@@ -16,15 +16,15 @@
 | 平台层 | `services/gateway-front`、`services/image-quota`、`deploy/gateway` | 模型网关前置、生图配额、LiteLLM 配置与钩子 |
 | 平台层 | `services/web-proxy`、`services/browser` | 实例的联网搜索、抓取、地图和浏览代理 |
 | 平台层 | `services/shared` | 上面几个服务共用的纯函数 |
-| 业务后端 | `study-mock/server` | 研学数据后端（容器 `study-backend`）和制版工人（`study-press`）。目录名是历史遗留，它是生产服务 |
-| 业务后端 | `plugins/study-photo-deck/server` | PPT 工作区服务（容器 `photo-deck`），源码目前在插件目录里 |
+| 业务后端 | `backend/study` | 研学数据后端（容器 `study-backend`）和制版工人（`study-press`） |
+| 业务后端 | `backend/photo-deck` | PPT 工作区服务（容器 `photo-deck`）；界面和 Agent 工具仍在 `plugins/study-photo-deck` |
 | 业务后端 | `services/handbook-render`、`deploy/images/handbook-render` | 手册隔离渲染签名服务，已进主干，未部署 |
 | 业务后端 | `deploy/images/student-a5-renderer` | A5 学生手册渲染（容器 `a5-renderer`） |
 | Agent 运行时 | `plugins/*` | 装进实例的研学插件：界面（Client）和 Agent 工具（Host） |
 | Agent 运行时 | `deploy/images/harness`、`deploy/profiles/study-lite`、`runtime` | 实例镜像、镜像里烘焙的插件清单、Harness 运行时依赖 |
 | 部署 | `deploy/cloud` | 生产 compose、Caddy、证书、冒烟脚本 |
 | 质量 | `scripts`、`evals`、`loadtest`、`.github` | 全仓库检查、Agent 评测、压测、CI |
-| 本机开发 | `dsh-home`、`start-harness.sh`、`start-mock.sh` | 本机 profile 和启动脚本 |
+| 本机开发 | `dsh-home`、`start-harness.sh`、`start-backend.sh` | 本机 profile 和启动脚本 |
 | 资料 | `template-refs`、`SOURCES.md` | 模板参考图及其来源 |
 | 文档 | `docs` | 架构、计划、部署契约与记录、一次性报告 |
 | 历史 | `experiments` | PPT 视觉实验快照，不参与生产构建 |

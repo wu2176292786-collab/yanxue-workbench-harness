@@ -16,7 +16,7 @@ test('独立试点只读入本轮 28 个项目，核对租户、实例、签名�
   const data = join(root, 'fixtures')
   const tenant = 't_0123456789abcdef'
   const instance = 'inst_0123456789abcdef'
-  const entry = fileURLToPath(new URL('../../study-mock/server/src/exp09-pilot.mjs', import.meta.url))
+  const entry = fileURLToPath(new URL('../../backend/study/src/exp09-pilot.mjs', import.meta.url))
   const file = join(root, 'config.json')
   const secret = () => randomBytes(32).toString('hex')
   const config = { tenant, instance, tenantKey: secret(), proofKey: secret() }

@@ -1,0 +1,19 @@
+{
+  "name": "yx-photo-deck",
+  "version": "0.2.4",
+  "private": true,
+  "description": "实景照片 PPT 工作区服务：界面与 Agent 工具在 plugins/study-photo-deck，版式代码由服务按相对路径引用。",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "tsx workspace.ts"
+  },
+  "dependencies": {
+    "jpeg-js": "^0.4.4",
+    "pptxgenjs": "^4.0.1",
+    "sharp": "0.34.5",
+    "tsx": "^4.20.0"
+  }
+}

@@ -57,7 +57,7 @@ class Recovery(unittest.TestCase):
             self.paid = db.execute("SELECT rowid,* FROM desk_paid ORDER BY rowid").fetchall()
         (root / "projects.jsonl").write_text("".join(
             json.dumps(dict(kind="create", projectId=o["projectId"], record=o)) + "\n" for o in self.owners))
-        script = Path(__file__).resolve().parents[2] / "study-mock/server/src/studio/desk/migrate.mjs"
+        script = Path(__file__).resolve().parents[2] / "backend/study/src/studio/desk/migrate.mjs"
         result = subprocess.run(["node", script, self.before, self.after], capture_output=True,
                                 env=dict(YX_DATA_DIR=str(root), YX_DESK_PILOT_TENANT=self.tenant,
                                          PATH=os.environ["PATH"]))

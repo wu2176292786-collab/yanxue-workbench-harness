@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { encodePng, scrimDataUri } from '../src/png-gradient.ts'
 import { lintCopy } from '../src/copy-lint.ts'
 import { documentaryPrompt } from '../src/photo-client.ts'
-import { upgradeUrl } from '../server/web-photo.ts'
+import { upgradeUrl } from '../../../backend/photo-deck/web-photo.ts'
 
 test('PNG 编码器产出合法签名', () => {
   const data = Buffer.alloc(4 * 4 * 4)
@@ -49,7 +49,7 @@ test('摄影提示词保持简短且无否定句', () => {
 })
 
 test('装配：改页数保留自定义封面/尾页与生成内容（压测实测回归）', async () => {
-  const { assembleDeck } = await import('../server/content-library.ts')
+  const { assembleDeck } = await import('../../../backend/photo-deck/content-library.ts')
   // 模拟 LLM 生成后的 deck：封面自定义标题，内容页型序列与模板库不同
   const generated = [
     { kind: 'cover', title: '茶文化一日研学', subtitle: '四年级 · 西山茶园', facts: ['4月15日'], photo: 'cover' },
@@ -74,7 +74,7 @@ test('装配：改页数保留自定义封面/尾页与生成内容（压测实�
 })
 
 test('装配：无既有页面时模板行为不变', async () => {
-  const { assembleDeck } = await import('../server/content-library.ts')
+  const { assembleDeck } = await import('../../../backend/photo-deck/content-library.ts')
   const deck = assembleDeck(11, 7)
   assert.equal(deck.length, 11)
   assert.equal(deck[0]!.kind, 'cover')
@@ -85,7 +85,7 @@ test('装配：无既有页面时模板行为不变', async () => {
 })
 
 test('装配：20页富文本结构（章节齐全/任务页型混排/页数正确）', async () => {
-  const { contentToSpecs } = await import('../server/content-gen.ts')
+  const { contentToSpecs } = await import('../../../backend/photo-deck/content-gen.ts')
   const card3 = [{ title: 'a', body: 'b' }, { title: 'c', body: 'd' }, { title: 'e', body: 'f' }]
   const rich = {
     cover: { title: '测试研学', subtitle: '三年级 · 测试', facts: ['a'] },
