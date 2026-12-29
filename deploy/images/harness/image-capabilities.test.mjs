@@ -24,7 +24,7 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '..', '..', '..')
-const sharedFile = join(repoRoot, 'study-mock', 'server', 'src', 'image-model-capabilities.json')
+const sharedFile = join(repoRoot, 'backend', 'study', 'src', 'image-model-capabilities.json')
 const caps = loadImageCapabilities(sharedFile)
 
 const ALL = caps.aspects.map((aspect) => aspect.label)
@@ -161,10 +161,10 @@ describe('不会悄悄退回写死的比例表', () => {
 
   test('镜像里带着能力表和本模块，dockerignore 放行了这一个文件', () => {
     assert.ok(existsSync(sharedFile))
-    assert.match(dockerfile, /COPY study-mock\/server\/src\/image-model-capabilities\.json \/opt\/harness\/bin\/image-model-capabilities\.json/)
+    assert.match(dockerfile, /COPY backend\/study\/src\/image-model-capabilities\.json \/opt\/harness\/bin\/image-model-capabilities\.json/)
     assert.match(dockerfile, /COPY deploy\/images\/harness\/image-capabilities\.mjs \/opt\/harness\/bin\/image-capabilities\.mjs/)
-    assert.match(dockerignore, /!study-mock\/server\/src\/image-model-capabilities\.json/)
-    assert.ok(!/^study-mock\/$/m.test(dockerignore), 'study-mock/ 整层排除后无法再放行单个文件')
+    assert.match(dockerignore, /!backend\/study\/src\/image-model-capabilities\.json/)
+    assert.ok(!/^backend\/$/m.test(dockerignore), 'backend/ 整层排除后无法再放行单个文件')
   })
 
   test('默认从同目录读：仓库里跑时回落到源码里那一份', () => {

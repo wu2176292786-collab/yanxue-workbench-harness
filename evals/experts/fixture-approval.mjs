@@ -1,8 +1,8 @@
 // Synthetic data only. Build a valid approval in memory, never submit it or queue work.
 import { randomUUID } from 'node:crypto'
-import { loadImageCapabilities } from '../../study-mock/server/src/templates/image-capabilities.ts'
-import { buildStudioPrompt } from '../../study-mock/server/src/studio/service.ts'
-import { approveRun, dispatchInput, generationKey, withGenerationKey } from '../../study-mock/server/src/studio/sheet.ts'
+import { loadImageCapabilities } from '../../backend/study/src/templates/image-capabilities.ts'
+import { buildStudioPrompt } from '../../backend/study/src/studio/service.ts'
+import { approveRun, dispatchInput, generationKey, withGenerationKey } from '../../backend/study/src/studio/sheet.ts'
 
 export function fixtureApproval(row, {background = true} = {}) {
   const model = 'offline'

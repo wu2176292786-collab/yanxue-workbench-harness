@@ -16,7 +16,7 @@
  * - 禁止模型自行编造学校、日期、联系方式和报名信息。
  *
  * 这个文件有两份，内容必须逐字相同：
- *   权威：study-mock/server/src/studio/（后端；界面和 Agent 工具最终都以它为准）
+ *   权威：backend/study/src/studio/（后端；界面和 Agent 工具最终都以它为准）
  *   镜像：plugins/study-material-design/src/client/studio/（浏览器里同步渲染表单和预览用）
  * 只改权威那份，然后运行 node scripts/sync-studio-core.mjs；两份不一致时两边的测试都会失败。
  */

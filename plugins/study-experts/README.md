@@ -56,7 +56,7 @@ npm --prefix plugins/study-experts test
 npm --prefix plugins/study-experts run typecheck
 node --test deploy/images/harness/experts.test.mjs services/spawner/test/plugin-inventory.test.mjs
 node --test plugins/study-planning/tests/expert-fields.test.ts plugins/study-material-design/tests/{workspace-host,image-dispatch}.test.ts
-node --test study-mock/server/test/planning-{suggestions,stage-gate,handbook}.test.mjs plugins/study-manual/tests/stored-remote.test.ts
+node --test backend/study/test/planning-{suggestions,stage-gate,handbook}.test.mjs plugins/study-manual/tests/stored-remote.test.ts
 ```
 
 任务记录见 [EXP-01](../../docs/deploy/taskspecs/exp-01-experts.md)、[EXP-02](../../docs/deploy/taskspecs/exp-02-catalog.md) 和 [EXP-03](../../docs/deploy/taskspecs/exp-03-tools.md)。

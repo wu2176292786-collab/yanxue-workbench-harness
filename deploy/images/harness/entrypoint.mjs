@@ -255,7 +255,7 @@ function buildModelPatch(catalog) {
     // YX_IMAGE_EDIT_MODEL 按实例覆盖（sunburst 上游拥堵时切到别的模型）。
     const edit = chooseEditModel(capabilities, ids, catalog.imageEditModel, process.env.YX_IMAGE_EDIT_MODEL)
     if (edit.warning) platformLog(edit.warning)
-    // 比例表来自全仓库唯一的一份生图能力表（study-mock/server/src/image-model-capabilities.json，
+    // 比例表来自全仓库唯一的一份生图能力表（backend/study/src/image-model-capabilities.json，
     // 镜像构建时拷到本脚本同目录）。插件 0.12.5 一个渠道只能有一张表，而下拉里可以在多个
     // 模型间切换，所以这里取「目录里每个生图模型都接受」的比例：任何一项被某个模型 400 拒绝，
     // 用户点生成就直接报错。留空时插件只开放 1:1 / 3:2 / 2:3，条幅、易拉宝就没有接近的比例可用。

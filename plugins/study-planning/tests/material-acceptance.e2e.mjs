@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
-import { closeOcr } from '../../../study-mock/server/src/studio/compositor/ocr.ts'
+import { closeOcr } from '../../../backend/study/src/studio/compositor/ocr.ts'
 import { apply } from '../../study-material-design/src/index.ts'
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64')
@@ -29,11 +29,11 @@ test('物料验收由用户逐张确认，保留未验收的素材并支持返�
     process.env = original
     rmSync(dir, { recursive: true, force: true })
   })
-  const { buildApp } = await import('../../../study-mock/server/src/app.ts')
-  const { JsonlProjectStore } = await import('../../../study-mock/server/src/projects/store.ts')
-  const { JsonlAssetStore } = await import('../../../study-mock/server/src/assets/store.ts')
-  const { MemoryAuthStore } = await import('../../../study-mock/server/src/auth/store.ts')
-  const { LocalStorageDriver } = await import('../../../study-mock/server/src/storage/index.ts')
+  const { buildApp } = await import('../../../backend/study/src/app.ts')
+  const { JsonlProjectStore } = await import('../../../backend/study/src/projects/store.ts')
+  const { JsonlAssetStore } = await import('../../../backend/study/src/assets/store.ts')
+  const { MemoryAuthStore } = await import('../../../backend/study/src/auth/store.ts')
+  const { LocalStorageDriver } = await import('../../../backend/study/src/storage/index.ts')
   const projectStore = new JsonlProjectStore(join(dir, 'projects.jsonl'))
   backend = buildApp({ projectStore, assetStore: new JsonlAssetStore(join(dir, 'assets.jsonl')),
     authStore: new MemoryAuthStore(), storage: new LocalStorageDriver(), drivers: { storage: 'local', authStore: 'memory' } })

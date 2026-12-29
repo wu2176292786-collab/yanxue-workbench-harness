@@ -1,7 +1,7 @@
 /**
  * 租户 JWT 验签（契约 §5.2 / 计划 D2）。
  *
- * 与研学后端 study-mock/server/src/tenant/auth.ts 同一套语义：只认 HS256、
+ * 与研学后端 backend/study/src/tenant/auth.ts 同一套语义：只认 HS256、
  * 校验 iss/aud/sub/nbf/exp，恒定时间比较签名。调用方身份 = sub(租户) + inst(实例)，
  * 这是密钥注册表的键，也是签名绑定（hash(authorization)）的依据。
  *

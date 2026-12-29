@@ -44,7 +44,7 @@ if [ "$SKIP_UNIT" != "1" ]; then
     cd "$REPO/plugins/study-manual" && node --experimental-transform-types --test tests/*.test.ts 2>&1 | grep -E "^ℹ (pass|fail)" | tail -2
     cd "$REPO/plugins/study-execution-canvas" && npm test 2>&1 | grep -E "^ℹ (pass|fail)" | tail -2 || true
     cd "$REPO/plugins/study-trip-workflow" && npm test 2>&1 | grep -E "^ℹ (pass|fail)" | tail -2
-    cd "$REPO/study-mock/server" && node --test --test-concurrency=1 test/assets.test.mjs 2>&1 | grep -E "^ℹ (pass|fail)" | tail -2
+    cd "$REPO/backend/study" && node --test --test-concurrency=1 test/assets.test.mjs 2>&1 | grep -E "^ℹ (pass|fail)" | tail -2
   ) | tee "$OUT/unit.log" || UNIT_OK=0
   if grep -q "^ℹ fail [1-9]" "$OUT/unit.log" 2>/dev/null; then UNIT_OK=0; fi
   # node prints "ℹ fail N" per suite — any N>0 fails the gate

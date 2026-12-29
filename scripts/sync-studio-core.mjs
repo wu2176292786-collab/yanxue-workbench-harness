@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * 图像工作台物料层的两份文件保持逐字相同。
- *   权威：study-mock/server/src/studio/{materials,prompts}.ts
+ *   权威：backend/study/src/studio/{materials,prompts}.ts
  *   镜像：plugins/study-material-design/src/client/studio/{materials,prompts}.ts
  *
  *   node scripts/sync-studio-core.mjs          把权威版本复制到镜像
@@ -10,7 +10,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 
 const FILES = ['materials.ts', 'prompts.ts']
-const source = file => new URL(`../study-mock/server/src/studio/${file}`, import.meta.url)
+const source = file => new URL(`../backend/study/src/studio/${file}`, import.meta.url)
 const mirror = file => new URL(`../plugins/study-material-design/src/client/studio/${file}`, import.meta.url)
 const check = process.argv.includes('--check')
 

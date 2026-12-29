@@ -19,7 +19,7 @@ import { InstanceManager } from '../../services/spawner/src/instances/manager.ts
 import { runMigrations } from '../../services/spawner/src/migrate.ts'
 import { InstanceProxy } from '../../services/spawner/src/proxy/instance-proxy.ts'
 import { FakeRuntime } from '../../services/spawner/test/helpers/fake-runtime.mjs'
-import { openDesk, paidSchema } from '../../study-mock/server/src/studio/desk/store.ts'
+import { openDesk, paidSchema } from '../../backend/study/src/studio/desk/store.ts'
 import { observeReplica } from './exp12-drain.mjs'
 
 const { Pool } = createRequire(new URL('../../services/spawner/package.json', import.meta.url))('pg')

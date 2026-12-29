@@ -15,7 +15,7 @@ import { nearestRatio } from '../src/client/studio/prompts.ts'
 import { caveatFor, ratiosForModel, type ImageCapabilities } from '../src/client/studio/capabilities.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const sharedFile = resolve(here, '..', '..', '..', 'study-mock', 'server', 'src', 'image-model-capabilities.json')
+const sharedFile = resolve(here, '..', '..', '..', 'backend', 'study', 'src', 'image-model-capabilities.json')
 
 /** 与实例入口、模板中心、GET /api/image-capabilities 同源的那一份。 */
 const caps: ImageCapabilities | null = existsSync(sharedFile)
@@ -27,7 +27,7 @@ const PLUGIN_RATIOS = ['1:1', '3:2', '7:5', '4:3', '3:4', '2:3', '16:9', '9:16',
 const H3 = 'minimax-H3'
 const FLARE = 'gpt-image-2.6-flare'
 
-test('能力表在仓库里（插件镜像里没有 study-mock/，那里这条会失败并提醒同步）', () => {
+test('能力表在仓库里（插件镜像里没有 backend/study/，那里这条会失败并提醒同步）', () => {
   assert.ok(caps, `读不到 ${sharedFile}`)
   assert.equal(caps!.aspects.length, 12)
   assert.deepEqual(caps!.models[H3]!.rejects, { '7:1': '宽高比 7:1 超出上游要求的 1:3–3:1' })

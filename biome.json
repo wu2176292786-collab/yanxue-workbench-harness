@@ -36,7 +36,7 @@
     "includes": [
       "plugins/**",
       "services/**",
-      "study-mock/server/**",
+      "backend/**",
       "evals/**",
       "scripts/**",
       "deploy/**",

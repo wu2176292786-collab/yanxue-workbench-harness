@@ -8,10 +8,10 @@
 
 ## 按任务查阅
 
-- 插件界面与工具在 `plugins/`，服务端业务在 `study-mock/server/src/`，平台服务在 `services/`。改插件后构建对应包。同步核对实例的 `deploy/profiles/study-lite/` 与 `deploy/images/harness/`。
+- 插件界面与工具在 `plugins/`，服务端业务在 `backend/study/src/`，平台服务在 `services/`。改插件后构建对应包。同步核对实例的 `deploy/profiles/study-lite/` 与 `deploy/images/harness/`。
 - 专家召唤涉及插件、消息接收和模型请求。专家分支先读 `plugins/study-experts/README.md`、`docs/adr/0006-expert-task-runtime.md`，对照 `deploy/images/harness/experts.test.mjs` 验证失败重试与下一条消息。
-- 研学知识维护在 `plugins/study-manual/references/domain/`。发布时同步重建实例镜像与团单包。策划事实由 `study-mock/server/src/planning/facts.ts` 计算，模型负责叙述。
-- 物料规格和提示词以 `study-mock/server/src/studio/` 为准，修改后执行 `node scripts/sync-studio-core.mjs`。生图失败须重新获批。学习引擎的企业与个人授权、候选确认均须保留。
+- 研学知识维护在 `plugins/study-manual/references/domain/`。发布时同步重建实例镜像与团单包。策划事实由 `backend/study/src/planning/facts.ts` 计算，模型负责叙述。
+- 物料规格和提示词以 `backend/study/src/studio/` 为准，修改后执行 `node scripts/sync-studio-core.mjs`。生图失败须重新获批。学习引擎的企业与个人授权、候选确认均须保留。
 - 部署、凭据和故障排查先读 [OPS-HANDOVER.md](OPS-HANDOVER.md) 和 [运维记录](docs/ops/README.md)，核实当前环境。历史部署与各模块旧决策见 [原始记录](docs/ops/2026-12-24-workbench-history.md)，其中相对路径以仓库根目录为准。
 
 ## 本地验证

@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {openDesk} from './desk-browser-host.mjs'
-import {freshDesk} from '../../../study-mock/server/test/desk-fixture.mjs'
+import {freshDesk} from '../../../backend/study/test/desk-fixture.mjs'
 
 test('T11 · 团队只读成员不可编辑或取件，撤权后原链接、保存和取件都被拒绝',async t=>{
   const f = await freshDesk(t,{owner:true,memberRole:'viewer',project:{activityDate:'2027-04-12'}})

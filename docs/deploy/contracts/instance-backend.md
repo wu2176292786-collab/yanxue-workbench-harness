@@ -1,8 +1,8 @@
 # 契约 3/3：用户实例 ↔ 研学后端
 
 > 版本：v0.2（SPIKE 核对后，待评审）｜状态：待评审（TASK-0.2 评审方：Devin）｜日期：2026-12-03
-> 契约所有者：TASK-0.2｜实现方：TASK-5.1（study-mock 租户隔离）、TASK-5.2（插件携带凭据）；消费方：M5、M6
-> 依据：`DEPLOY-PLAN.md` §2.3/§5.2；`study-mock/server` 源码与 `API.md`；`plugins/study-material-design` 源码；TBD-6（继续用 mock 后端，已确认）；SPIKE-02/04 报告（核对结论：不影响本契约方案）
+> 契约所有者：TASK-0.2｜实现方：TASK-5.1（backend/study 租户隔离）、TASK-5.2（插件携带凭据）；消费方：M5、M6
+> 依据：`DEPLOY-PLAN.md` §2.3/§5.2；`backend/study` 源码与 `API.md`；`plugins/study-material-design` 源码；TBD-6（继续用 mock 后端，已确认）；SPIKE-02/04 报告（核对结论：不影响本契约方案）
 > 规范用语：**必须**（MUST）、**应当**（SHOULD）、**可以**（MAY）。
 > 评审配套材料：[REVIEW-NOTES.md](REVIEW-NOTES.md)（给主控 Devin 的决策清单）。
 
@@ -160,7 +160,7 @@ Authorization: Bearer <jwt>
 }
 ```
 
-> 现有路由错误统一为 `{ error, message }`（`study-mock/server/src/app.ts` 的 `setErrorHandler`）。新增字段必须保持向后兼容：旧客户端忽略即可。
+> 现有路由错误统一为 `{ error, message }`（`backend/study/src/app.ts` 的 `setErrorHandler`）。新增字段必须保持向后兼容：旧客户端忽略即可。
 
 ---
 
@@ -197,12 +197,12 @@ Authorization: Bearer <jwt>
 
 ---
 
-## 6. study-mock 现有 API 清单与租户化改造要求
+## 6. backend/study 现有 API 清单与租户化改造要求
 
-> 源码：`study-mock/server/src/app.ts`、`templates/routes.ts`、`assets/routes.ts`；契约：`study-mock/server/API.md`。
+> 源码：`backend/study/src/app.ts`、`templates/routes.ts`、`assets/routes.ts`；契约：`backend/study/API.md`。
 > 现状鉴权：`AUTH_REQUIRED=true` 时仅 `/api/projects/*`、`/api/plans/*` 强制 Bearer 会话；模板/素材自行按 `userId` 隔离；其余公开。
 >
-> 本清单以 `app.ts` 注册的基础接口为准，保留原编号并追加公共能力表。`API.md` 还列出 `/api/generate`、`/api/edits`、`/api/compose`、`/api/upscale`、`/api/library`、`/api/tasks*`、`/api/suites*`、`/api/prompt-preview`、`/api/router/preview` 等路由，但当前 `app.ts` 未注册（生图由 `dsh-image-gen` 走网关，不经 study-mock），不在本契约范围；若 M5 重新挂载，必须同样加租户校验。
+> 本清单以 `app.ts` 注册的基础接口为准，保留原编号并追加公共能力表。`API.md` 还列出 `/api/generate`、`/api/edits`、`/api/compose`、`/api/upscale`、`/api/library`、`/api/tasks*`、`/api/suites*`、`/api/prompt-preview`、`/api/router/preview` 等路由，但当前 `app.ts` 未注册（生图由 `dsh-image-gen` 走网关，不经 backend/study），不在本契约范围；若 M5 重新挂载，必须同样加租户校验。
 
 ### 6.1 公共与健康
 
@@ -339,7 +339,7 @@ CREATE INDEX IF NOT EXISTS idx_asset_folders_tenant
 
 ### 7.4 JSONL 开发模式
 
-`study-mock` 在无 `DATABASE_URL` 时使用 JSONL store（`src/index.ts`）。M5 必须让 JSONL store 同样支持 `tenantId`：
+`backend/study` 在无 `DATABASE_URL` 时使用 JSONL store（`src/index.ts`）。M5 必须让 JSONL store 同样支持 `tenantId`：
 
 - 记录中增加 `tenantId` 字段；
 - 列表过滤按 `tenantId`；

@@ -42,12 +42,12 @@ async function setup() {
   process.env.YX_HANDBOOK_STORE_DIR = storeDir;
   process.env.YX_HANDBOOK_PUBLIC_KEYS_FILE = registryFile;
 
-  const { buildApp } = await import("../../../study-mock/server/src/app.ts");
-  const { JsonlProjectStore } = await import("../../../study-mock/server/src/projects/store.ts");
-  const { JsonlPlanningStore } = await import("../../../study-mock/server/src/planning/store.ts");
-  const { MemoryAuthStore } = await import("../../../study-mock/server/src/auth/store.ts");
-  const { LocalStorageDriver } = await import("../../../study-mock/server/src/storage/index.ts");
-  const { LogSmsSender } = await import("../../../study-mock/server/src/auth/sms.ts");
+  const { buildApp } = await import("../../../backend/study/src/app.ts");
+  const { JsonlProjectStore } = await import("../../../backend/study/src/projects/store.ts");
+  const { JsonlPlanningStore } = await import("../../../backend/study/src/planning/store.ts");
+  const { MemoryAuthStore } = await import("../../../backend/study/src/auth/store.ts");
+  const { LocalStorageDriver } = await import("../../../backend/study/src/storage/index.ts");
+  const { LogSmsSender } = await import("../../../backend/study/src/auth/sms.ts");
   const app = buildApp({
     projectStore: new JsonlProjectStore(join(dir, "projects.jsonl")),
     planningStore: new JsonlPlanningStore(join(dir, "planning.jsonl")),

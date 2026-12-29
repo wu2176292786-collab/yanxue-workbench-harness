@@ -31,8 +31,8 @@ on:
       - 'plugins/study-material-design/src/studio-tools.ts'
       - 'plugins/study-material-design/src/index.ts'
       - 'plugins/study-planning/src/host/**'
-      - 'study-mock/server/src/studio/**'
-      - 'study-mock/server/src/planning/**'
+      - 'backend/study/src/studio/**'
+      - 'backend/study/src/planning/**'
       - '.github/workflows/evals.yml'
 
 permissions:
@@ -75,7 +75,7 @@ jobs:
       - name: 安装并构建
         if: steps.key.outputs.configured == 'true'
         run: |
-          for package in runtime study-mock/server plugins/study-execution-canvas plugins/study-manual plugins/study-deck-studio plugins/study-material-design plugins/study-planning; do
+          for package in runtime backend/study plugins/study-execution-canvas plugins/study-manual plugins/study-deck-studio plugins/study-material-design plugins/study-planning; do
             (cd "$package" && npm ci --no-audit --no-fund)
           done
           for package in plugins/study-material-design plugins/study-planning; do

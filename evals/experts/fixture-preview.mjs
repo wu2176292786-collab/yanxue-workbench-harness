@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 
-const sharp = createRequire(new URL('../../study-mock/server/package.json', import.meta.url))('sharp')
+const sharp = createRequire(new URL('../../backend/study/package.json', import.meta.url))('sharp')
 const source = new URL('../../template-refs/poster/02.jpg', import.meta.url)
 
 export async function seedPreview({ tenantId, assets, storage }, projectId, row) {

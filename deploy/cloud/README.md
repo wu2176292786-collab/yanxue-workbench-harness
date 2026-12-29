@@ -148,8 +148,8 @@ docker compose … up -d study-backend   # 偶发竞态只表现为后端重启�
 **切换的正确姿势（先验证，后切换）**：
 
 1. **预发排练**：staging 的 `staging-env-write.py` 旋钮 `YX_STUDY_PG_ON` 非空时会自动把 `study-pg` 编进 COMPOSE_PROFILES（密码独立 pin，不复制生产值）——半激活态不能靠运维记忆回避。
-2. **数据导入**：JSONL 快照导入用 `study-mock/server/scripts/import-jsonl-to-pg.mjs`（迁移先行、单事务整体回滚、`ON CONFLICT DO NOTHING` + SQL 内整行比较——**同快照重跑幂等，同键异值报错整批回滚**，从不 UPDATE/DELETE 既有业务行）。导入器只做初次装载，不做跨快照增量同步。
-3. **对拍验证**：切换前用 `study-mock/server/scripts/pgparity/` 双端对拍工具验证「同一份数据两种模式对外行为一致」（156 条路由清单全条目对账 + 探针对拍 + 阴性对照），用法见该目录 README。对拍库会被 DROP SCHEMA——只能用一次性测试库。
+2. **数据导入**：JSONL 快照导入用 `backend/study/scripts/import-jsonl-to-pg.mjs`（迁移先行、单事务整体回滚、`ON CONFLICT DO NOTHING` + SQL 内整行比较——**同快照重跑幂等，同键异值报错整批回滚**，从不 UPDATE/DELETE 既有业务行）。导入器只做初次装载，不做跨快照增量同步。
+3. **对拍验证**：切换前用 `backend/study/scripts/pgparity/` 双端对拍工具验证「同一份数据两种模式对外行为一致」（156 条路由清单全条目对账 + 探针对拍 + 阴性对照），用法见该目录 README。对拍库会被 DROP SCHEMA——只能用一次性测试库。
 4. **健康证据**：`/api/health` 的 `drivers.authStore` 如实报告 `memory`（JSONL 态）或 `postgres`（PG 态）——切换后第一件事是看它。
 
 **回滚语义（如实，不可逆性要想清楚）**：PG 态的写入**不会**回写 JSONL。开关一旦开过、后端在 PG 态接受过任何写入，再把 `YX_STUDY_PG_ON` 清空回滚，JSONL 目录里只有切换前的旧数据——PG 期间的写入全部丢失（PG 卷仍在，可再切回）。因此：切换后想保留回滚能力，窗口期内业务写入即构成沉没；安全的回滚只在「开启后验证未通过、尚无真实写入」时成立。备份照常：study-pgdata 卷纳入卷备份清单（`docker compose` 卷），导入前的 JSONL 快照本身是最好的回滚保险。

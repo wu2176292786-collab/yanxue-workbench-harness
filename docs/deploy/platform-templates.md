@@ -44,7 +44,7 @@
 
 | 内容 | 权威位置 | 云上落点 | 分发方式 |
 |---|---|---|---|
-| 13 个官方模板 | `study-mock/server/src/templates/seed.ts`（代码）；`study-mock/data/templates.jsonl`（空卷种子） | study-backend 的 `/data/templates.jsonl` + 每次启动 upsert | 镜像构建时复制；启动注入；全租户共享 |
+| 13 个官方模板 | `backend/study/src/templates/seed.ts`（代码）；`backend/data/templates.jsonl`（空卷种子） | study-backend 的 `/data/templates.jsonl` + 每次启动 upsert | 镜像构建时复制；启动注入；全租户共享 |
 | 83 张参考图 | 仓库根 `template-refs/<material>/<n>.jpg` | ① 云服务器仓库副本 `<repo>/template-refs/`，只读挂到 `study-backend:/opt/template-refs`；② 实例镜像 `/opt/harness/template-refs` | 后端 `GET /api/template-refs/*`（内网）+ 实例镜像只读副本兜底 |
 | 图片版权说明 | 仓库根 `SOURCES.md` | 不随运行时分发（仅内部参考） | — |
 

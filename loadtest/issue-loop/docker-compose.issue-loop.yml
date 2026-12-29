@@ -1,7 +1,7 @@
 # issue-loop 回归编排：实例镜像（含全部修复）+ 真实研学后端 + 场景化 mock-llm。
 #
 # 与 deploy/compose/docker-compose.dev.yml 的差异：
-#   - mock-study 换成真实 study-mock 后端（study-backend）——素材登记 / projectId
+#   - mock-study 换成真实 backend/study 后端（study-backend）——素材登记 / projectId
 #     过滤 / url 前缀重写这些修复必须打真后端才作数；
 #   - mock-llm 换成 loadtest/issue-loop/mock-llm-issue-loop.mjs（保留原主流程脚本，
 #     另加手册 JSON 截断、生图网关失败、超宽条幅登记等场景分支）；
@@ -37,8 +37,8 @@ services:
 
   study-backend:
     build:
-      context: ../../study-mock
-      dockerfile: server/Dockerfile
+      context: ../../backend
+      dockerfile: study/Dockerfile
     image: ${YX_STUDY_BACKEND_IMAGE:-yx-study-backend:issueloop}
     environment:
       PORT: "8896"

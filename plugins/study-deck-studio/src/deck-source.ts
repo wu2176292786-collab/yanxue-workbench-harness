@@ -69,7 +69,7 @@ export function group(title: string, items: string[] | undefined): string[] {
 
 /**
  * 分 → 「1234.50」形式的元（纯字符串运算，不经过浮点）。
- * 与 study-mock 的 `yuan` 同口径；不在这里 import 后端源码，避免把两个包的依赖绑死。
+ * 与 backend/study 的 `yuan` 同口径；不在这里 import 后端源码，避免把两个包的依赖绑死。
  */
 export function yuan(minor: number): string {
   const sign = minor < 0 ? '-' : ''

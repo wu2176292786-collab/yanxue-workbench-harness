@@ -31,13 +31,13 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
     TENANT_AUTH_MODE: 'required', TENANT_TOKEN_SECRET: tenantTokenSecret, AUTH_REQUIRED: 'false',
     YX_BROWSER_PROOF_KEY: secret(), YX_LOCAL_TRUST_BROWSER: '0',
     YX_STUDENT_A5_PAID_PILOT_ON: '0', YX_STUDENT_A5_DRAFT_TENANT: '' })
-  const { buildApp } = await import('../../../study-mock/server/src/app.ts')
-  const { JsonlProjectStore } = await import('../../../study-mock/server/src/projects/store.ts')
-  const { JsonlContextStore } = await import('../../../study-mock/server/src/context/store.ts')
-  const { JsonlPlanningStore } = await import('../../../study-mock/server/src/planning/store.ts')
-  const { LocalStorageDriver } = await import('../../../study-mock/server/src/storage/index.ts')
-  const { MemoryAuthStore } = await import('../../../study-mock/server/src/auth/store.ts')
-  const { LogSmsSender } = await import('../../../study-mock/server/src/auth/sms.ts')
+  const { buildApp } = await import('../../../backend/study/src/app.ts')
+  const { JsonlProjectStore } = await import('../../../backend/study/src/projects/store.ts')
+  const { JsonlContextStore } = await import('../../../backend/study/src/context/store.ts')
+  const { JsonlPlanningStore } = await import('../../../backend/study/src/planning/store.ts')
+  const { LocalStorageDriver } = await import('../../../backend/study/src/storage/index.ts')
+  const { MemoryAuthStore } = await import('../../../backend/study/src/auth/store.ts')
+  const { LogSmsSender } = await import('../../../backend/study/src/auth/sms.ts')
   const store = new JsonlPlanningStore(join(dir, 'planning.jsonl'))
   let offset = 0
   const app = buildApp({ planningNow: () => Date.now() + offset, projectStore: new JsonlProjectStore(join(dir, 'projects.jsonl')), planningStore: store,

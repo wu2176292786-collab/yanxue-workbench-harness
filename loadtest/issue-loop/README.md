@@ -1,7 +1,7 @@
 # issue-loop 回归循环（可重复测试环）
 
 针对 2026-12-11 两份测试报告（feature-test 与 stress7）暴露问题的修复验证环。
-**完全本地**：实例镜像 + 真实研学后端（study-mock）+ 场景化 mock 模型/生图，
+**完全本地**：实例镜像 + 真实研学后端（backend/study）+ 场景化 mock 模型/生图，
 不连任何真实模型、真实生图、生产环境，不产生费用，不需要登录账号。
 
 ## 覆盖的问题 ↔ 场景映射
@@ -28,7 +28,7 @@ bash loadtest/issue-loop/run-round.sh 2      # 第 2 轮
 ```
 
 一轮做的事：
-1. 单元/补丁测试（harness 补丁 + study-material-design/manual/trip-workflow/execution-canvas + study-mock assets）；
+1. 单元/补丁测试（harness 补丁 + study-material-design/manual/trip-workflow/execution-canvas + backend/study assets）；
 2. `down -v` 清卷重来，起 instance + study-backend + mock-llm；
 3. 顺序跑 6 个场景（s2 在 s4 前——T5 的 url 验证依赖已登记素材）；
 4. 汇总 `out/round-N/round-report.json`，全绿退出码 0，否则 1。

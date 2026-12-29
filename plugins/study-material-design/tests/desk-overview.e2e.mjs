@@ -171,7 +171,7 @@ test('T08 · 另一端保存含字版后改期，换底图再同步，不改无�
   // 用另一端已保存的含字版本制造冲突，不调用生图服务。
   const doc=await read()
   const {createRequire}=await import('node:module')
-  const sharp=createRequire(new URL('../../../study-mock/server/package.json',import.meta.url))('sharp')
+  const sharp=createRequire(new URL('../../../backend/study/package.json',import.meta.url))('sharp')
   const bytes=await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900"><text x="20" y="60" font-size="30">April 12, 2027</text></svg>')).png().toBuffer()
   const background={id:'a_cdb203',version:'2026-04-12T00:00:00Z',ownerId:doc.access.actorId}
   await f.deps.storage.put('tenants/'+background.ownerId+'/assets/'+background.id+'.png',bytes,'image/png')

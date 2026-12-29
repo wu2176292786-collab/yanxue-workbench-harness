@@ -17,7 +17,7 @@
 
 ```
 feat(deploy): 新增 harness 用户实例镜像
-fix(study-mock): 修正模板分页越界
+fix(study): 修正模板分页越界
 docs(deploy): 补充 SPIKE-03 结论
 ```
 
@@ -35,7 +35,7 @@ plugins/                      # 研学插件（装进实例的界面和 Agent �
 dsh-home/profiles/study/      # 本机开发 profile（只提交配置结构）
 deploy/                       # 部署：镜像 / profile / gateway / caddy / compose / security
 services/                     # 平台层服务：spawner / gateway-front / web-proxy / browser 等
-study-mock/                   # 研学数据后端（生产服务，目录名是历史遗留）
+backend/                      # 业务后端：study（研学数据）与 photo-deck（PPT 工作区）
 evals/                        # Agent 评测
 loadtest/                     # k6 场景脚本与报告
 docs/                         # 架构、计划、部署契约与记录、一次性报告
@@ -67,10 +67,10 @@ sh scripts/fetch-upstream.sh
 ./start-harness.sh
 
 # 3) 启动研学数据后端（端口 8896）
-./start-mock.sh
+./start-backend.sh
 ```
 
-依赖安装：各 `plugins/*`、`services/*`、`study-mock/server` 均为独立 npm 工程，进入目录执行 `npm ci`（或 `pnpm install`）。`plugins/*/lib/` 是构建产物，克隆后需 `npm run build`。
+依赖安装：各 `plugins/*`、`services/*`、`backend/study` 均为独立 npm 工程，进入目录执行 `npm ci`（或 `pnpm install`）。`plugins/*/lib/` 是构建产物，克隆后需 `npm run build`。
 
 ## 6. PR 交付标准（DEPLOY-PLAN 第 7 节第 7 条）
 
@@ -80,9 +80,9 @@ sh scripts/fetch-upstream.sh
 python3.12 -m venv .tools/office-venv
 .tools/office-venv/bin/python -m pip install -r services/handbook-render/vendor/python/requirements.txt
 python3.12 -m venv .tools/artwork-venv
-.tools/artwork-venv/bin/python -m pip install Pillow==12.2.0 -r study-mock/server/artwork/press/requirements.txt
-node study-mock/server/scripts/fetch-fonts.mjs
-node study-mock/server/scripts/fetch-ocrdata.mjs
+.tools/artwork-venv/bin/python -m pip install Pillow==12.2.0 -r backend/study/artwork/press/requirements.txt
+node backend/study/scripts/fetch-fonts.mjs
+node backend/study/scripts/fetch-ocrdata.mjs
 ```
 
 `--install` 只安装缺少依赖目录的包。已有目录但依赖不全时，在当前独立工作树的对应包运行 `npm ci`，避免在共享依赖的符号链接上重装。

@@ -12,7 +12,7 @@ const [file, ...rest] = process.argv.slice(2)
 const arg = name => { const i = rest.indexOf(`--${name}`); return i >= 0 ? rest[i + 1] : undefined }
 if (!file || !existsSync(file)) { console.error('用法：node scripts/telemetry-report.mjs <telemetry.jsonl> [--days 7] [--tenant <租户编号>]'); process.exit(2) }
 
-const { summarize } = await import(new URL('../study-mock/server/src/telemetry/index.ts', import.meta.url).href)
+const { summarize } = await import(new URL('../backend/study/src/telemetry/index.ts', import.meta.url).href)
 const days = Number(arg('days') ?? 7)
 const tenant = arg('tenant')
 const since = Date.now() - days * 86_400_000

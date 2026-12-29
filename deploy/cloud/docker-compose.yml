@@ -498,8 +498,8 @@ services:
     # 生产 amd64 服务器上是无操作。
     platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     build:
-      context: ../../study-mock
-      dockerfile: server/Dockerfile
+      context: ../../backend
+      dockerfile: study/Dockerfile
       args:
         YX_REVISION: ${YX_REVISION:-}
     # 镜像钉链：A5 试点的成对验证镜像（原 overlay 的 YX_A5_STUDY_BACKEND_IMAGE，可选）
@@ -639,7 +639,7 @@ services:
     # 生产 amd64 服务器上是无操作。
     platform: ${YX_TARGET_PLATFORM:-linux/amd64}
     build:
-      context: ../../study-mock/server
+      context: ../../backend/study
       dockerfile: artwork/press/Dockerfile
       args:
         YX_REVISION: ${YX_REVISION:-}
@@ -724,7 +724,7 @@ services:
       - a5-render-socket:/run/student-a5
 
   # ── Caddy（TLS 终止；唯一对外端口 9500；内测自签 on-demand）────────────
-  # PPT 工作区：平台侧单例服务。两条访问通路（见 plugins/study-photo-deck/server/auth.ts）：
+  # PPT 工作区：平台侧单例服务。两条访问通路（见 backend/photo-deck/auth.ts）：
   # - 浏览器：实例子域 /__yx/photo-deck/ 桥（spawner-net），内部密钥头+x-yx-tenant
   # - 实例 Agent 工具：tenant-net 直连，租户 JWT 验证——所以必须挂 tenant-net
   # 外网需求：MiniMax 文案 / 生图中转 / Bing 实景图抓取——所以挂 egress-net。

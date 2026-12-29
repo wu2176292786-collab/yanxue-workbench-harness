@@ -1,5 +1,5 @@
 /**
- * 真实策划数据夹具：用 study-mock 后端自己的写入函数造一份策划文档，再取快照。
+ * 真实策划数据夹具：用 backend/study 后端自己的写入函数造一份策划文档，再取快照。
  *
  * 单元测试和渲染校验脚本共用这一份，避免两边各造一套假数据、日后走样。
  * 金额、过期标记、质检结论都由后端算，这里只负责喂真实合理的业务内容。
@@ -8,8 +8,8 @@ import assert from 'node:assert/strict'
 import {
   seedDoc,
   type PlanningDoc,
-} from '../../../study-mock/server/src/planning/model.ts';
-import { applyPatch, recordReview, registerArtifact, snapshotOf } from '../../../study-mock/server/src/planning/service.ts';
+} from '../../../backend/study/src/planning/model.ts';
+import { applyPatch, recordReview, registerArtifact, snapshotOf } from '../../../backend/study/src/planning/service.ts';
 
 export const NOW = Date.UTC(2026, 4, 20, 3, 0, 0)
 export const PROJECT_NAME = '贵阳实验小学喀斯特地质研学'

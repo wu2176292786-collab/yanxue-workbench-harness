@@ -16,7 +16,7 @@ process.env.NODE_ENV = 'test'
 process.env.YX_LOCAL_TRUST_BROWSER = '1'
 process.env.YX_DATA_DIR ??= mkdtempSync(join(tmpdir(), 'yx-evals-'))
 
-const server = new URL('../study-mock/server/src/', import.meta.url)
+const server = new URL('../backend/study/src/', import.meta.url)
 const plugin = new URL('../plugins/study-material-design/src/', import.meta.url)
 const { buildApp } = await import(new URL('app.ts', server).href)
 const { JsonlProjectStore } = await import(new URL('projects/store.ts', server).href)

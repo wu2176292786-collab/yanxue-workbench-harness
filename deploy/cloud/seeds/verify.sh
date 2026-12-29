@@ -61,11 +61,11 @@ done < "$MANIFEST"
 # 且 cp -n fonts-seed/* 的 glob 不匹配点目录，它不会进镜像；wheelhouse 下没有
 # 对应清理，不能豁免。
 extras=""
-for dir in study-mock/data study-mock/server/fonts study-mock/server/ocrdata \
-           study-mock/server/artwork/wheelhouse; do
+for dir in backend/data backend/study/fonts backend/study/ocrdata \
+           backend/study/artwork/wheelhouse; do
   [ -d "$REPO_ROOT/$dir" ] || continue
   case "$dir" in
-    study-mock/server/fonts) prune=( ! -path '*/.tmp-download/*' ) ;;
+    backend/study/fonts) prune=( ! -path '*/.tmp-download/*' ) ;;
     *) prune=() ;;
   esac
   while IFS= read -r f; do

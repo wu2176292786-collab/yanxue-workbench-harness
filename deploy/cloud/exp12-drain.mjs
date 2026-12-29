@@ -2,7 +2,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { lstatSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { assertPilotLedger, inspectDesk } from '../../study-mock/server/src/studio/desk/store.ts'
+import { assertPilotLedger, inspectDesk } from '../../backend/study/src/studio/desk/store.ts'
 
 function checkDesk(desk, tenant) {
   if (inspectDesk(desk)) {

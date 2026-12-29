@@ -367,6 +367,6 @@ client.js 双签名）、material-design 带 PPT工作台导航+deck 图标、ph
 API 可见 0.2.3）。**photo-deck 工作区服务在 127.0.0.1:4199**（`npx tsx server/workspace.ts`，
 本地 iframe 直连它；生图密钥 `~/yx-work/keys/photo-deck.env` 不存在，AI 生图不可用但其余功能在）。
 
-**遗留 half-wire-up #5**：transport 的**后端**（study-mock 的 map-client/transport.ts）从未
+**遗留 half-wire-up #5**：transport 的**后端**（backend/study 的 map-client/transport.ts）从未
 部署生产——生产 0.1.2 的路线查询 UI 必然 503/404。本地 8896 同样未更新（tsx 直跑主 worktree
 源码，受上面警示约束）。正经修复=后端部署任务，两端一起。
