@@ -8,8 +8,7 @@
     "render": "node render.mjs",
     "image": "node generate-image.mjs",
     "pptx": "node export-pptx.mjs",
-    "verify": "node verify.mjs",
-    "surgical": "node surgical-verify.mjs"
+    "verify": "node verify.mjs"
   },
   "dependencies": {
     "esbuild": "^0.25.10",

@@ -2,7 +2,7 @@
 
 **交付范围**　`task/exp-07-integration` 以 `3c68bcf` 为实现基准，已合入 `task/e7-01` 至 `task/e7-16` 的全部分支。16 张子卡首次汇合于 `f825cf9`，审查修复后的源码为 `4eb5dd2`。各实现工作树已移除，分支引用保留。未发布、未部署。
 
-[任务总表与子卡](../../.scratch/exp-07-draft-recovery/README.md) · [技术规格](exp-07-draft-recovery.md) · [原始验收规则](../deploy/taskspecs/exp-07-draft-recovery.md)
+[技术规格](exp-07-draft-recovery.md) · [原始验收规则](../deploy/taskspecs/exp-07-draft-recovery.md)
 
 ## 业务验收
 

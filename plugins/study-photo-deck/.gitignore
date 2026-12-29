@@ -3,7 +3,6 @@ data/
 workspace-state.json
 out/
 .treatment-cache/
-# 照片缓存：用户生成/抓取的图不进 git；库存模板照(stock/)随仓库分发
+# 照片缓存：用户生成/抓取的图不进 git。镜像构建只需要 key-map.json。
 .photo-cache/*
-!.photo-cache/stock/
 !.photo-cache/key-map.json
