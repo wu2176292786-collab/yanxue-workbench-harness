@@ -21,12 +21,12 @@
 | 业务后端 | `deploy/images/student-a5-renderer` | A5 学生手册渲染（容器 `a5-renderer`） |
 | Agent 运行时 | `plugins/*` | 装进实例的研学插件：界面（Client）和 Agent 工具（Host） |
 | Agent 运行时 | `deploy/images/harness`、`deploy/profiles/study-lite`、`runtime` | 实例镜像、镜像里烘焙的插件清单、Harness 运行时依赖 |
-| 部署 | `deploy/cloud` | 生产 compose、Caddy、证书、冒烟脚本；`prod-snapshot/` 是生产原样记录 |
+| 部署 | `deploy/cloud` | 生产 compose、Caddy、证书、冒烟脚本 |
 | 质量 | `scripts`、`evals`、`loadtest`、`.github` | 全仓库检查、Agent 评测、压测、CI |
 | 本机开发 | `dsh-home`、`start-harness.sh`、`start-mock.sh` | 本机 profile 和启动脚本 |
 | 资料 | `template-refs`、`SOURCES.md` | 模板参考图及其来源 |
 | 文档 | `docs` | 架构、计划、部署契约与记录、一次性报告 |
-| 历史 | `experiments`、`legacy` | 实验快照和早期验证代码，不参与生产构建 |
+| 历史 | `experiments` | PPT 视觉实验快照，不参与生产构建 |
 
 研学知识库（`yanxue-kb`）是独立部署的系统，代码不在本仓库，位置见架构说明。
 

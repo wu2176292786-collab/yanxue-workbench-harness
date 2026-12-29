@@ -24,7 +24,7 @@ backend/             业务后端
   handbook-render/   ← services/handbook-render
 plugins/             Agent 运行时：只放装进实例的插件
 deploy/              部署（不变）
-docs/ evals/ scripts/ loadtest/ legacy/ experiments/
+docs/ evals/ scripts/ loadtest/ experiments/
 ```
 
 `plugins/study-photo-deck` 保留界面和 Agent 工具；它和 `backend/photo-deck` 共用的版式代码（`src/layouts.ts`、`treatments.ts` 等）留在插件里，服务按相对路径引用，或抽成两边都依赖的一个包。这一点在第 2 步动手前定。

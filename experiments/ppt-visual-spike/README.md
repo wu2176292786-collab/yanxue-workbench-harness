@@ -38,11 +38,8 @@ experiments/ppt-visual-spike/
 ├── verify.mjs             实验 D：XML 几何核对 + LibreOffice 渲染 + PDF 词盒比对
 ├── compare-render.mjs     实验 D：设计稿 vs 渲染图的逐元素「墨迹」比对
 ├── verify-abnormal.mjs    实验 D：故意制造溢出/重叠，检验验证链是否报警
-├── build-surgical.mjs     把同事仓库的确定性手术内核打成可 import 的包（LLM 层用桩替换）
-├── surgical-verify.mjs    第三阶段：7 项手术式编辑验证
 ├── make-alt-art.mjs       造替代艺术素材 + 脏背景对照样本
 ├── tools/                 渲染容器 Dockerfile + 生产字体映射 fonts.conf
-├── surgical-src/          手术内核副本（未改造）+ 桩文件
 ├── deck/                  多页/多套 deck 复测（deck-a 6 页 + deck-b 5 页）
 └── output/                全部实验产物
 ```
@@ -77,9 +74,9 @@ node export-pptx.mjs --bg output/visual-guide.png
 node verify.mjs --tag final
 node compare-render.mjs --tag final
 node verify-abnormal.mjs
-
-node build-surgical.mjs && node surgical-verify.mjs
 ```
+
+手术内核已移植到 `plugins/study-deck-studio/src/kernel/`，本目录不再保留未改造副本。
 
 ## 多页 / 多套 deck 复测（deck-a、deck-b）
 

@@ -89,3 +89,19 @@ loadtest/issue-loop/out/
 
 # 部署同步时写入的版本标记（不是源码；以 git 提交和镜像标签为准）
 /REVISION
+
+# ── 仓库卫生：运行缓存、草稿、历史快照与一次性截图不入库 ────────
+# photo-deck 运行时照片缓存。镜像构建只需要 key-map.json。
+plugins/study-photo-deck/.photo-cache/*
+!plugins/study-photo-deck/.photo-cache/key-map.json
+.scratch/
+legacy/
+deploy/cloud/prod-snapshot/
+docs/deploy/*-shots/*.png
+docs/deploy/*-shots/*.svg
+docs/p15f-screenshots/
+docs/p15i-screenshots/
+docs/deploy/m1/*.png
+docs/deploy/platform-templates-e2e.png
+docs/deploy/evidence-*/**/*.png
+docs/deploy/evidence-*/**/*.svg

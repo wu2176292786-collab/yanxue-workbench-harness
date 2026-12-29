@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # backup.sh — 研学 Agent 平台生产备份
 #
-# 备份对象（2026-12-21 生产形态，见 deploy/cloud/prod-snapshot/2026-12-21/）：
+# 备份对象（生产 compose 形态，见 deploy/cloud/docker-compose.yml）：
 #   1. PostgreSQL 两个库：spawner（yx_spawner）与 litellm（密钥账本），
 #      pg_dump 自定义格式 + 备份时刻逐表行数清单（供恢复校验核对）。
 #   2. 数据卷（三层来源合并）：
@@ -147,7 +147,7 @@ COMPOSE_PROJECT=${YX_BACKUP_COMPOSE_PROJECT:-yx-cloud}
 # 默认声明卷：生产真实 docker 卷名（compose 项目名 yx-cloud 前缀）。
 # 语义两分：
 #   required（无 ? 后缀）= 核心卷——缺失按失败处理。清单对齐
-#     prod-snapshot/2026-12-21 的生产原样 compose（9 个卷）；handbook-registry/
+#     deploy/cloud/docker-compose.yml 的核心卷（9 个）；handbook-registry/
 #     store 虽在主干 base compose 里，但对应服务从未部署，不属于核心卷。
 #   optional（? 后缀）= 可选服务卷（pilot/overlay/未部署服务）——缺席是
 #     「不适用」不是缺失，如实记录不判失败；一旦部署，compose 标签发现

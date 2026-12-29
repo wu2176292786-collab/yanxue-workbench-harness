@@ -39,7 +39,7 @@ study-mock/                   # 研学数据后端（生产服务，目录名是
 evals/                        # Agent 评测
 loadtest/                     # k6 场景脚本与报告
 docs/                         # 架构、计划、部署契约与记录、一次性报告
-legacy/ experiments/          # 早期验证代码和实验快照，不参与生产构建
+experiments/                  # PPT 视觉实验快照，不参与生产构建
 ```
 
 ## 4. 密钥禁令（强制）

@@ -5,7 +5,7 @@
 
 ## 〇、生产环境事实（用户拍板，2026-12-21）
 
-- **目标机：`ubuntu@106.52.74.173`（Ubuntu 24.04，腾讯云新机）**。研学 Agent 应用、study-backend（刚部署的 printpipe5）、spawner、**14 个租户实例容器**、press 渲染容器、研究知识库、全部数据库和存储卷都在这台的 docker 里。SSH 用 `~/.ssh/001DNT.pem` 直连。部署仓库目录以 `prod-snapshot/2026-12-21` 为准是 `/root/yx-workbench-cloud/`（ubuntu 用户登录后目录位置与权限需在阶段 0 实测确认，之前快照从 root 视角记录）。
+- **目标机：`ubuntu@106.52.74.173`（Ubuntu 24.04，腾讯云新机）**。研学 Agent 应用、study-backend（刚部署的 printpipe5）、spawner、**14 个租户实例容器**、press 渲染容器、研究知识库、全部数据库和存储卷都在这台的 docker 里。SSH 用 `~/.ssh/001DNT.pem` 直连。部署仓库目录是 `/root/yx-workbench-cloud/`（ubuntu 用户登录后目录位置与权限需在阶段 0 实测确认）。
 - **旧机 `root@211.159.186.39` 只跑 `yx-ingress-relay.service`**（socat 把公网 `:9500` 转发到新机 `:443`）。DNS（`app.anxinban.art` 等）仍指旧 IP，因为新 IP 对外 TLS 握手会被网络策略间歇性 RST，relay 是用户拍板的临时方案。**旧机上所有 `yx-cloud-*` 应用容器已停止，relay 期间禁止启动——双写风险**。本条是红线，写进每次发布的检查单。
 - 冒烟和验收一律走真实入口路径（旧机 relay → 新机 Caddy），不要用新机 IP 直连绕过 relay 得出「可用」结论，relay 本身就是链路的组成部分。
 
@@ -62,7 +62,7 @@
 1. 在部署机上用镜像内标签（工作包 1-1 的 `YX_REVISION` label）读出 printpipe5 的构建提交：`docker image inspect <printpipe5镜像> --format '{{ index .Config.Labels "yx.revision" }}'`（label 名以 1-1 实际定义为准）。
 2. 若 printpipe5 对应提交已在主干 `9c5eb8d` 内（大概率，`e6f02ea` 已把 printpipe 源码收口进主干），则合并后的学习分支自然包含它，无额外动作。
 3. 若 printpipe5 来自主干之外的提交或本地补丁，先把该提交并入学习分支，**禁止用落后于线上后端的镜像替换 printpipe5**——那会回退印刷管线。
-4. 合并后构建前，对照 `prod-snapshot` 文件清单抽查 `study-mock` 与 `artwork/press` 关键文件，确认印刷管线源码在合并树里完整。
+4. 合并后构建前，抽查 `study-mock` 与 `artwork/press` 关键文件，确认印刷管线源码在合并树里完整。
 
 ## 四、分阶段总览
 

@@ -1,7 +1,7 @@
 # 研学 Agent 架构调整计划与多智能体协同方案
 
 - 日期：2026-12-21
-- 基线：远端 `main` 的 `50d74d2`；生产现状见 `deploy/cloud/prod-snapshot/2026-12-21/README.md`，架构说明见 `docs/architecture/overview.md`
+- 基线：远端 `main` 的 `50d74d2`；架构说明见 `docs/architecture/overview.md`
 - 状态：批次一~三已合入；2-4（PR #39/#41）、发布脚本健壮性修复（PR #42）、2-2（PR #40）、2-1（PR #43）已完成并合入 main；0-3 staging 排练收尾完整成功（`4d65998`，prod-sim `release.sh --mock` 终态 success），生产发布被阻塞（OOS-33：生产非 git 树、现有镜像来自未并入 main 的分支、他会话并行部署），待收敛后进生产；批次五暂停（2026-12-22 更新）
 - 不在本计划内：新业务功能、研学业务本体上线（排在本计划之后）
 

@@ -43,7 +43,7 @@
 
 ## 2026-12-24 复审后追加
 
-[16 张子卡](../../../.scratch/exp-09-wuliang-canary/README.md)及[本地验收记录](../../ops/2026-12-24-exp-09-local.md)按 `9baf5bc` 更新。生产灰度和 28 个计费任务均未执行。
+[本地验收记录](../../ops/2026-12-24-exp-09-local.md)按 `9baf5bc` 更新。生产灰度和 28 个计费任务均未执行。
 
 - 用 `node evals/experts/pilot.mjs review` 重新生成空表。outcome 取 complete、failed 或 missing。无需捏造缺答的任务与成绩。失败给出 failureRef，提交前被拒时 requests 为空。实发记录用 startedAtMs 和 finishedAtMs 记录毫秒时间，elapsedMs 须等于两者之差。物料授权用独立的 authorizationRef。
 - calls 的每一项记录项目代号 project、工具名 name、状态 status（ok、blocked、failed）、脱敏参数引用 argsRef 和最终采用值或未采用证据 adoptedRef。授权状态、工具结果以及真实副作用必须回读核实，不根据一段文字推断。

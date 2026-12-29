@@ -65,7 +65,7 @@ PG2="$RUN-pg2"
 TENANT_VOL="$RUN-tenantvol"
 
 # 合成 compose 项目卷：真实命名形态 = yx-cloud_<逻辑名> + compose 项目 label。
-# 清单对齐 prod-snapshot/2026-12-21 的生产原样 compose（9 个卷）——
+# 清单对齐 deploy/cloud/docker-compose.yml 的核心卷（9 个）——
 # handbook-registry/store 在主干 base compose 里但对应服务从未部署，
 # 不属于生产形态，这正是默认清单语义（可选而非核心）的回归测试前提。
 COMPOSE_VOLS="spawner-pgdata litellm-pgdata image-quota-redis study-data web-proxy-log press-spool browser-log photo-deck-data caddy-data"
