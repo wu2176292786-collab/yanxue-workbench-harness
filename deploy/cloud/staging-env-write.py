@@ -36,7 +36,7 @@ import secrets
 import stat
 import sys
 
-# ── 归类表（105 键 = base docker-compose.yml 103 个插值变量〔已含 COMPOSE_PROFILES 与 LITELLM_MASTER_KEY，2026-12-23 合并学习引擎后为 103〕+ handbook overlay 独有 2 个〔YX_HANDBOOK_ADMIN_TOKEN、YX_TAG〕）──
+# ── 归类表（107 键 = base docker-compose.yml 105 个插值变量〔已含 COMPOSE_PROFILES 与 LITELLM_MASTER_KEY〕+ handbook overlay 独有 2 个〔YX_HANDBOOK_ADMIN_TOKEN、YX_TAG〕）──
 # 评审核对口径：每个变量恰好一类；新增 compose 变量不在表内时 --check 报错。
 # 类别语义见文件头。structure 的取值在 STRUCTURE_VALUES；pin 在 PIN_KEYS；
 # mock 的取值在 MOCK_VALUES；a5/build/prod-pin 全部 force-empty。
@@ -134,6 +134,8 @@ TABLE = {
     "YX_TENANT_TOKEN_AUDIENCE": ("structure", "JWT audience（空=compose 默认）"),
     "YX_PHOTO_DECK_UPSTREAM": ("structure", "photo-deck 内部上游（空=容器名默认值两栈各自正确）"),
     "YX_DECK_API_BASE": ("structure", "deck 内部端点（空=按 IPBASE 派生，随结构偏移）"),
+    "INK59_UPSTREAM": ("structure", "水墨工作台上游（空=compose 默认 ink59:42858）"),
+    "YX_INK59_IMAGE": ("structure", "水墨工作台镜像（空=compose 默认 node:24-alpine）"),
 
     # ── 旋钮（纯非安全，唯一保留用户值的类别）──
     "YX_BUDGET_CREDITS_PER_MTOK": ("knob", "计费折算率"),
@@ -193,6 +195,8 @@ def structure_values(host_root):
         "YX_TENANT_TOKEN_AUDIENCE": "",
         "YX_PHOTO_DECK_UPSTREAM": "",
         "YX_DECK_API_BASE": "",
+        "INK59_UPSTREAM": "",
+        "YX_INK59_IMAGE": "",
     }
 
 MOCK_VALUES = {
@@ -556,7 +560,7 @@ def cmd_print_table():
         print(f"\n## {title}——{len(rows)} 个")
         for key, desc in rows:
             print(f"  {key} — {desc}")
-    print(f"\n合计 {total} 个变量（base compose 103 个插值〔已含 COMPOSE_PROFILES 激活闸，2026-12-23 合并学习引擎后为 103〕+ handbook overlay 独有 2 个）")
+    print(f"\n合计 {total} 个变量（base compose 105 个插值〔已含 COMPOSE_PROFILES 激活闸〕+ handbook overlay 独有 2 个）")
 
 def cmd_list_compose_vars(compose_files):
     names = set()

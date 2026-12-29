@@ -334,6 +334,22 @@ if (prod.status === 0) {
     } else {
       ok('发布清单插值：全部服务渲染出非空 image（含镜像变量金丝雀）')
     }
+    const ink = config.services?.ink59
+    const caddyEnv = config.services?.caddy?.environment ?? {}
+    const inkProblems = []
+    if (!ink) inkProblems.push('base 渲染结果缺少 ink59 服务')
+    else {
+      const networks = ink.networks ? Object.keys(ink.networks) : []
+      if (!networks.includes('egress-net')) inkProblems.push(`ink59 未接入 egress-net：${networks.join('、') || '无网络'}`)
+    }
+    if (caddyEnv.INK59_UPSTREAM !== 'ink59:42858') {
+      inkProblems.push(`caddy 默认 INK59_UPSTREAM 不是 ink59:42858：${caddyEnv.INK59_UPSTREAM ?? '缺失'}`)
+    }
+    if (inkProblems.length) {
+      for (const problem of inkProblems) fail(problem)
+    } else {
+      ok('水墨路由：ink59 服务在 egress-net，caddy 默认上游 ink59:42858')
+    }
   }
 }
 

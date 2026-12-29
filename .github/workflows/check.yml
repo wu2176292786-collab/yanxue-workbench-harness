@@ -46,6 +46,11 @@ jobs:
         run: |
           python -m venv .tools/office-venv
           .tools/office-venv/bin/pip install -r services/handbook-render/vendor/python/requirements.txt
+      - name: 安装 Caddy（Caddyfile 适配检查）
+        run: |
+          curl -sSfL https://github.com/caddyserver/caddy/releases/download/v2.8.4/caddy_2.8.4_linux_amd64.tar.gz | tar -xz -C /tmp caddy
+          sudo mv /tmp/caddy /usr/local/bin/caddy
+          caddy version
       - name: 全仓库检查
         run: node scripts/check.mjs --install --json check-result.json
       - name: 素材质量回归

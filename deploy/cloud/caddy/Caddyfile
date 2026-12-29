@@ -50,6 +50,33 @@ litellm.i.anxinban.art:9500 {
 	}
 }
 
+# 水墨工作台 ink59：正式路由，禁止就地改写本文件。
+# 上游默认 ink59:42858，可用环境变量 INK59_UPSTREAM 覆盖。
+(ink59_proxy) {
+	reverse_proxy {$INK59_UPSTREAM:ink59:42858} {
+		header_up X-Forwarded-Proto https
+		header_up X-Real-IP {remote_host}
+		transport http {
+			keepalive 90s
+			keepalive_idle_conns 128
+			keepalive_idle_conns_per_host 64
+			max_conns_per_host 256
+			compression off
+		}
+	}
+}
+
+ink56.i.anxinban.art:9500 {
+	tls /etc/caddy/certs/wildcard.crt /etc/caddy/certs/wildcard.key
+	import compressible
+	header {
+		?X-Content-Type-Options nosniff
+		?Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		?Referrer-Policy strict-origin-when-cross-origin
+	}
+	import ink59_proxy
+}
+
 :9500 {
 	tls /etc/caddy/certs/wildcard.crt /etc/caddy/certs/wildcard.key
 
@@ -102,6 +129,17 @@ litellm.i.anxinban.art:9500 {
 		header Referrer-Policy strict-origin-when-cross-origin
 		header Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		file_server
+	}
+
+	@ink_path path /ink /ink/*
+	handle @ink_path {
+		import compressible
+		header {
+			?X-Content-Type-Options nosniff
+			?Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		}
+		uri strip_prefix /ink
+		import ink59_proxy
 	}
 
 	handle {

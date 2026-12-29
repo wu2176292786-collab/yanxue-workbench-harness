@@ -83,11 +83,13 @@ import {
 } from "./request.ts";
 import {
   friendlyError,
+  PortalTheme,
   renderHomePage,
   renderLoginPage,
   renderPrivacyPage,
   renderRegisterPage,
   renderSimplePage,
+  type PortalThemeName,
 } from "./pages.ts";
 
 export interface AppDeps {
@@ -201,6 +203,20 @@ export function createApp(deps: AppDeps): SpawnerApp {
     applySecurityHeaders(headers, config);
     res.writeHead(303, headers);
     res.end();
+  }
+
+  function requestTheme(req: IncomingMessage, url?: URL): PortalThemeName {
+    return PortalTheme.fromRequest(req, url ?? new URL(req.url ?? "/", "http://local"));
+  }
+
+  function themeRedirect(
+    req: IncomingMessage,
+    res: ServerResponse,
+    location: string,
+    extraHeaders: Record<string, string> = {},
+    theme: PortalThemeName = requestTheme(req),
+  ): void {
+    redirect(res, PortalTheme.href(location, theme), extraHeaders);
   }
 
   function withCookie(user: SessionUser | null, token: string | null, maxAge: number): Record<string, string> {
@@ -369,26 +385,28 @@ export function createApp(deps: AppDeps): SpawnerApp {
   // ---- 页面 ----
   route("GET", "/login", async (req, res) => {
     const url = new URL(req.url ?? "/login", "http://local");
+    const theme = requestTheme(req, url);
     const user = await auth.currentUser(sessionToken(req));
-    if (user) return redirect(res, "/");
+    if (user) return themeRedirect(req, res, "/");
     const nonce = newNonce();
-    sendHtml(res, 200, renderLoginPage({ errorCode: url.searchParams.get("error"), nonce }), {
+    sendHtml(res, 200, renderLoginPage({ errorCode: url.searchParams.get("error"), nonce, theme }), {
       "content-security-policy": authCsp(nonce),
     });
   });
 
   route("GET", "/register", async (req, res) => {
     const url = new URL(req.url ?? "/register", "http://local");
+    const theme = requestTheme(req, url);
     const user = await auth.currentUser(sessionToken(req));
-    if (user) return redirect(res, "/");
+    if (user) return themeRedirect(req, res, "/");
     const nonce = newNonce();
-    sendHtml(res, 200, renderRegisterPage({ errorCode: url.searchParams.get("error"), nonce }), {
+    sendHtml(res, 200, renderRegisterPage({ errorCode: url.searchParams.get("error"), nonce, theme }), {
       "content-security-policy": authCsp(nonce),
     });
   });
 
-  route("GET", "/privacy", async (_req, res) => {
-    sendHtml(res, 200, renderPrivacyPage());
+  route("GET", "/privacy", async (req, res) => {
+    sendHtml(res, 200, renderPrivacyPage(requestTheme(req)));
   });
 
   async function homeInstanceView(user: SessionUser): Promise<import("./pages.ts").HomeInstanceView> {
@@ -405,9 +423,10 @@ export function createApp(deps: AppDeps): SpawnerApp {
 
   route("GET", "/", async (req, res) => {
     const user = await auth.currentUser(sessionToken(req));
-    if (!user) return redirect(res, "/login");
+    if (!user) return themeRedirect(req, res, "/login");
     const view = await homeInstanceView(user);
     const url = new URL(req.url ?? "/", "http://local");
+    const theme = requestTheme(req, url);
     let creditsView: { summary: import("../credits/service.ts").CreditWalletSummary; entries: import("../credits/service.ts").LedgerEntryView[]; flash: string | null } | null = null;
     if (credits?.enabled) {
       const summary = await credits.summary(user.userId);
@@ -425,7 +444,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
     }
     // 账号页是唯一允许内联脚本的页面（等待/加载态轮询同源 API），
     // 用放宽的 ACCOUNT_CSP；其余页面仍是严格无脚本 CSP。
-    sendHtml(res, 200, renderHomePage(user, view, creditsView), { "content-security-policy": ACCOUNT_CSP });
+    sendHtml(res, 200, renderHomePage(user, view, creditsView, theme), { "content-security-policy": ACCOUNT_CSP });
   });
 
   // 无 JavaScript 兜底：账号页兑换码表单直接 POST。
@@ -436,14 +455,14 @@ export function createApp(deps: AppDeps): SpawnerApp {
     try {
       form = await readForm(req, config.bodyLimitBytes);
     } catch {
-      return redirect(res, "/?credits_error=invalid_request");
+      return themeRedirect(req, res, "/?credits_error=invalid_request");
     }
     try {
       await requireCredits().redeem(user, form.get("code") ?? "", requestContext(req, config).ip);
-      redirect(res, "/?credits_ok=redeemed");
+      themeRedirect(req, res, "/?credits_ok=redeemed");
     } catch (error) {
       const code = isAppError(error) ? error.code : "redeem_failed";
-      redirect(res, `/?credits_error=${encodeURIComponent(code === "invalid_request" ? "redeem_failed" : code)}`);
+      themeRedirect(req, res, `/?credits_error=${encodeURIComponent(code === "invalid_request" ? "redeem_failed" : code)}`);
     }
   });
 
@@ -452,19 +471,21 @@ export function createApp(deps: AppDeps): SpawnerApp {
     assertSameOrigin(req, config);
     const user = await requireUser(req);
     await requireInstances().ensureInstance({ userId: user.userId, tenantId: user.tenantId });
-    redirect(res, "/");
+    themeRedirect(req, res, "/");
   });
 
   // ---- 表单流程 ----
   route("POST", "/login", async (req, res) => {
     assertSameOrigin(req, config);
+    const requested = requestTheme(req);
     let form: URLSearchParams;
     try {
       form = await readForm(req, config.bodyLimitBytes);
     } catch (error) {
       const code = isAppError(error) ? error.code : "invalid_request";
-      return redirect(res, `/login?error=${encodeURIComponent(code)}`);
+      return themeRedirect(req, res, `/login?error=${encodeURIComponent(code)}`, {}, requested);
     }
+    const theme = PortalTheme.coerce(requested, PortalTheme.fromForm(form));
     try {
       const session = await auth.login(
         {
@@ -473,12 +494,12 @@ export function createApp(deps: AppDeps): SpawnerApp {
         },
         requestContext(req, config),
       );
-      redirect(res, "/", withCookie(session.user, session.token, config.sessionTtlSeconds));
+      themeRedirect(req, res, "/", withCookie(session.user, session.token, config.sessionTtlSeconds), theme);
     } catch (error) {
       const appError = isAppError(error) ? error : error instanceof BudgetError
         ? new AppError(error.code === "insufficient_credits" ? "budget_insufficient" : "reservation_not_found")
         : new AppError("internal_error");
-      redirect(res, `/login?error=${encodeURIComponent(appError.code)}`);
+      themeRedirect(req, res, `/login?error=${encodeURIComponent(appError.code)}`, {}, theme);
     }
   });
 
@@ -489,12 +510,12 @@ export function createApp(deps: AppDeps): SpawnerApp {
       form = await readForm(req, config.bodyLimitBytes);
     } catch (error) {
       const code = isAppError(error) ? error.code : "invalid_request";
-      return redirect(res, `/register?error=${encodeURIComponent(code)}`);
+      return themeRedirect(req, res, `/register?error=${encodeURIComponent(code)}`);
     }
     try {
       const password = form.get("password") ?? "";
       if ((form.get("passwordConfirm") ?? "") !== password) {
-        return redirect(res, `/register?error=${encodeURIComponent("password_mismatch")}`);
+        return themeRedirect(req, res, `/register?error=${encodeURIComponent("password_mismatch")}`);
       }
       const session = await auth.register(
         {
@@ -505,17 +526,17 @@ export function createApp(deps: AppDeps): SpawnerApp {
         },
         requestContext(req, config),
       );
-      redirect(res, "/", withCookie(session.user, session.token, config.sessionTtlSeconds));
+      themeRedirect(req, res, "/", withCookie(session.user, session.token, config.sessionTtlSeconds));
     } catch (error) {
       const appError = isAppError(error) ? error : new AppError("internal_error");
-      redirect(res, `/register?error=${encodeURIComponent(appError.code)}`);
+      themeRedirect(req, res, `/register?error=${encodeURIComponent(appError.code)}`);
     }
   });
 
   route("POST", "/logout", async (req, res) => {
     assertSameOrigin(req, config);
     await auth.logout(sessionToken(req), requestContext(req, config));
-    redirect(res, "/login", { "set-cookie": clearSessionCookie(config) });
+    themeRedirect(req, res, "/login", { "set-cookie": clearSessionCookie(config) });
   });
 
   // ---- JSON API ----
@@ -1793,7 +1814,7 @@ export function createApp(deps: AppDeps): SpawnerApp {
       if (path.startsWith("/api/")) {
         sendJson(res, 404, errorBody(new AppError("not_found")));
       } else {
-        sendHtml(res, 404, renderSimplePage("页面不存在", "你访问的页面不存在或已移动。"), {});
+        sendHtml(res, 404, renderSimplePage("页面不存在", "你访问的页面不存在或已移动。", requestTheme(req)), {});
       }
     } catch (error) {
       const appError = isAppError(error) ? error : new AppError("internal_error");
@@ -1809,12 +1830,12 @@ export function createApp(deps: AppDeps): SpawnerApp {
       if (path.startsWith("/api/")) {
         sendJson(res, appError.status, errorBody(appError), retryAfterHeader(appError));
       } else if (appError.code === "unauthenticated") {
-        redirect(res, "/login");
+        themeRedirect(req, res, "/login");
       } else if (path.startsWith("/admin") && appError.code === "forbidden") {
         sendAdminHtml(res, 403, renderAdminForbidden());
       } else {
         const title = appError.status === 429 ? "请稍后再试" : "操作没有完成";
-        sendHtml(res, appError.status, renderSimplePage(title, friendlyError(appError.code) ?? appError.message), retryAfterHeader(appError));
+        sendHtml(res, appError.status, renderSimplePage(title, friendlyError(appError.code) ?? appError.message, requestTheme(req)), retryAfterHeader(appError));
       }
     } finally {
       // 访问日志：只写方法、脱敏路径、状态与耗时；请求头/请求体不落盘。
