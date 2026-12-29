@@ -60,6 +60,59 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
+export type PortalThemeName = "default" | "ink";
+
+/**
+ * 门户主题：默认玻璃蓝保持原样；`?theme=ink` 或 `X-Portal-Theme: ink`
+ * 启用水墨登录 / 账户页，供 ink59 工作台走正式入口，不再改写 HTML。
+ */
+export class PortalTheme {
+  static readonly QUERY = "theme";
+  static readonly HEADER = "x-portal-theme";
+  static readonly INK = "ink";
+
+  static fromRequest(
+    req: { headers: { [key: string]: string | string[] | undefined }; url?: string },
+    url?: URL,
+  ): PortalThemeName {
+    const parsed = url ?? new URL(req.url ?? "/", "http://local");
+    if (PortalTheme.isInk(parsed.searchParams.get(PortalTheme.QUERY))) return "ink";
+    const raw = req.headers[PortalTheme.HEADER];
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    if (PortalTheme.isInk(value)) return "ink";
+    return "default";
+  }
+
+  /** POST 表单里的隐藏字段，查询串或请求头缺失时仍能保住水墨模式。 */
+  static fromForm(form: { get(name: string): string | null }): PortalThemeName {
+    return PortalTheme.isInk(form.get(PortalTheme.QUERY)) ? "ink" : "default";
+  }
+
+  static coerce(...themes: PortalThemeName[]): PortalThemeName {
+    return themes.includes("ink") ? "ink" : "default";
+  }
+
+  /** 水墨模式下把主题写进入口链接，后续跳转不必再依赖请求头。 */
+  static href(path: string, theme: PortalThemeName): string {
+    if (theme !== "ink") return path;
+    return path.includes("?") ? `${path}&${PortalTheme.QUERY}=${PortalTheme.INK}` : `${path}?${PortalTheme.QUERY}=${PortalTheme.INK}`;
+  }
+
+  /**
+   * 账号页「进入工作台」：默认仍指向租户实例；水墨模式走 Caddy 的 /ink/，
+   * 由 ink59 承接，ink59 不必再改写这段 HTML。
+   */
+  static readonly INK_ENTER = "/ink/";
+
+  static enterWorkbenchHref(instanceUrl: string, theme: PortalThemeName): string {
+    return theme === "ink" ? PortalTheme.INK_ENTER : instanceUrl;
+  }
+
+  static isInk(value: string | null | undefined): boolean {
+    return typeof value === "string" && value.trim().toLowerCase() === PortalTheme.INK;
+  }
+}
+
 /**
  * 视觉基座：苹果玻璃拟态（Liquid Glass）。
  *
@@ -385,6 +438,57 @@ const AUTH_TOGGLE_CSS = `
 `;
 
 /**
+ * 水墨主题覆盖：只在 `data-theme="ink"` 时生效，默认玻璃蓝页面的 CSS 原文不变。
+ * 色板对齐 42832 水墨工作台（纸色底、松绿强调、宋体标题）。
+ */
+const INK_AUTH_CSS = `
+  html[data-theme="ink"] {
+    --ink:#20382e; --ink-2:#234338; --muted:#54675e; --muted-2:#647268;
+    --line:#dddccc;
+    --accent:#c7deca; --accent-strong:#afcdb2; --accent-deep:#20563f;
+    --accent-soft:#eef2e7; --accent-text:#205741; --accent-ink:#fffef5;
+    --green:#166343; --green-soft:#e4eee0;
+    --red:#aa3720; --red-soft:#fff6f3; --red-line:#e2c4b8;
+    --glass-fill:linear-gradient(180deg, rgba(255,254,249,.96), rgba(255,253,246,.88));
+    --glass-fill-soft:linear-gradient(180deg, rgba(255,254,249,.92), rgba(246,243,235,.78));
+    --glass-edge:rgba(255,254,249,.92);
+    --glass-border:rgba(32,56,46,.12);
+    --glass-hi:inset 0 1px 0 rgba(255,255,255,.9);
+    --glass-lo:inset 0 -1px 0 rgba(32,56,46,.08);
+    --shadow-sm:0 1px 2px rgba(32,56,46,.08), 0 8px 20px -14px rgba(32,56,46,.22);
+    --shadow:0 1px 2px rgba(32,56,46,.10), 0 12px 28px -14px rgba(32,56,46,.20), 0 28px 56px -36px rgba(32,56,46,.28);
+    --shadow-lift:0 2px 6px rgba(32,56,46,.12), 0 18px 36px -16px rgba(32,56,46,.24), 0 36px 72px -40px rgba(32,56,46,.32);
+    --font:"Songti SC","Noto Serif CJK SC","Source Han Serif SC","STSong",serif;
+  }
+  html[data-theme="ink"] body {
+    background-color:#f6f3eb;
+    background-image:linear-gradient(180deg, #fbf8f0 0%, #f6f3eb 56%, #efe8d8 100%);
+  }
+  html[data-theme="ink"] body::before { background:none; }
+  html[data-theme="ink"] header .brand,
+  html[data-theme="ink"] h1 { font-family:var(--font); }
+  html[data-theme="ink"] .btn {
+    color:var(--accent-ink);
+    background:linear-gradient(180deg, #2a6a50 0%, #20563f 52%, #184434 100%);
+    border-color:rgba(255,254,245,.28);
+  }
+  html[data-theme="ink"] .hero-enter,
+  html[data-theme="ink"] .hero-start { background:#20563f; box-shadow:0 4px 14px rgba(32,86,63,.28); }
+  html[data-theme="ink"] .hero-card { background:linear-gradient(135deg,#fffef9 0%,#eef2e7 100%); border-color:rgba(32,86,63,.16); }
+  html[data-theme="ink"] .user-menu .avatar { background:#20563f; }
+  html[data-theme="ink"] a, html[data-theme="ink"] .foot a { color:#16563c; }
+  html[data-theme="ink"] a:hover { color:#123c2e; }
+  html[data-theme="ink"] .notice {
+    background:linear-gradient(180deg, rgba(238,242,231,.96), rgba(238,242,231,.72));
+    border-color:rgba(32,86,63,.22); color:#234338;
+  }
+  html[data-theme="ink"] .notice strong { color:#20563f; }
+  html[data-theme="ink"] header .sub {
+    color:#205741; background:rgba(255,254,249,.72); border-color:rgba(32,56,46,.12);
+  }
+`;
+
+/**
  * 密码可见性切换脚本（CSP nonce 放行）：只做 type 在 password / text 之间
  * 的切换，不改表单值、不发请求；默认保持隐藏态。
  */
@@ -413,20 +517,28 @@ function passwordEyeButton(targetId: string): string {
         </button>`;
 }
 
-function layout(title: string, body: string, wide = false, nonce: string | null = null, headerRight = ""): string {
+function layout(
+  title: string,
+  body: string,
+  wide = false,
+  nonce: string | null = null,
+  headerRight = "",
+  theme: PortalThemeName = "default",
+): string {
   const toggle = nonce
     ? `<style>${AUTH_TOGGLE_CSS}</style>
 <script nonce="${escapeHtml(nonce)}">${AUTH_TOGGLE_JS}</script>`
     : "";
+  const ink = theme === "ink";
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN"${ink ? ` data-theme="ink"` : ""}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#eef3fa">
+<meta name="theme-color" content="${ink ? "#f6f3eb" : "#eef3fa"}">
 <title>${escapeHtml(title)} · 研学实践宝</title>
-<style>${AUTH_CSS}</style>
+<style>${AUTH_CSS}${ink ? INK_AUTH_CSS : ""}</style>
 </head>
 <body>
 <header class="${wide ? "wide" : "narrow"}"><span class="brand">研学实践宝</span><span class="sub">邀请制内测</span>${headerRight}</header>
@@ -436,15 +548,16 @@ ${toggle}
 </html>`;
 }
 
-function privacyBlock(): string {
+function privacyBlock(theme: PortalThemeName = "default"): string {
   return `<div class="notice"><strong>隐私提示：</strong>${escapeHtml(PRIVACY_NOTICE_SHORT)}
-    <a href="/privacy">查看完整说明</a></div>`;
+    <a href="${PortalTheme.href("/privacy", theme)}">查看完整说明</a></div>`;
 }
 
 export function renderLoginPage(
-  options: { errorCode?: string | null; nonce?: string | null } = {},
+  options: { errorCode?: string | null; nonce?: string | null; theme?: PortalThemeName } = {},
 ): string {
   const error = friendlyError(options.errorCode);
+  const theme = options.theme ?? "default";
   return layout(
     "登录",
     `<main>
@@ -452,7 +565,8 @@ export function renderLoginPage(
         <h1>登录</h1>
         <p class="lead">使用管理员发给你的账号登录。</p>
         ${error ? `<div class="error" role="alert">${escapeHtml(error)}</div>` : ""}
-        <form method="post" action="/login" autocomplete="on">
+        <form method="post" action="${PortalTheme.href("/login", theme)}" autocomplete="on">
+          ${theme === "ink" ? `<input type="hidden" name="theme" value="ink">` : ""}
           <label for="username">用户名</label>
           <input id="username" name="username" type="text" required maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false">
           <label for="password">密码</label>
@@ -463,19 +577,22 @@ export function renderLoginPage(
           <button class="btn" type="submit">登录</button>
         </form>
         <p class="foot" style="text-align:left;margin-top:10px">忘记密码？请联系管理员重置（内测期不开放自助找回）。</p>
-        ${privacyBlock()}
-        <p class="foot">还没有账号？请向管理员索取邀请码，然后 <a href="/register">注册</a>。</p>
+        ${privacyBlock(theme)}
+        <p class="foot">还没有账号？请向管理员索取邀请码，然后 <a href="${PortalTheme.href("/register", theme)}">注册</a>。</p>
       </div>
     </main>`,
     false,
     options.nonce ?? null,
+    "",
+    theme,
   );
 }
 
 export function renderRegisterPage(
-  options: { errorCode?: string | null; nonce?: string | null } = {},
+  options: { errorCode?: string | null; nonce?: string | null; theme?: PortalThemeName } = {},
 ): string {
   const error = friendlyError(options.errorCode);
+  const theme = options.theme ?? "default";
   return layout(
     "注册",
     `<main>
@@ -483,7 +600,7 @@ export function renderRegisterPage(
         <h1>注册</h1>
         <p class="lead">注册需要管理员发放的邀请码。每个邀请码通常只能使用一次。</p>
         ${error ? `<div class="error" role="alert">${escapeHtml(error)}</div>` : ""}
-        <form method="post" action="/register" autocomplete="on">
+        <form method="post" action="${PortalTheme.href("/register", theme)}" autocomplete="on">
           <label for="inviteCode">邀请码</label>
           <input id="inviteCode" name="inviteCode" type="text" required maxlength="64" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="YX-XXXX-XXXX-XXXX">
           <label for="username">用户名</label>
@@ -503,16 +620,18 @@ export function renderRegisterPage(
           <p class="foot" style="text-align:left;margin-top:8px">密码至少 6 位，别用 123456 这类一眼能猜到的，也别包含自己的用户名。内测期没有自助找回，请确认后再提交。</p>
           <button class="btn" type="submit">创建账号</button>
         </form>
-        ${privacyBlock()}
-        <p class="foot">已有账号？<a href="/login">去登录</a></p>
+        ${privacyBlock(theme)}
+        <p class="foot">已有账号？<a href="${PortalTheme.href("/login", theme)}">去登录</a></p>
       </div>
     </main>`,
     false,
     options.nonce ?? null,
+    "",
+    theme,
   );
 }
 
-export function renderPrivacyPage(): string {
+export function renderPrivacyPage(theme: PortalThemeName = "default"): string {
   return layout(
     "隐私说明",
     `<main class="wide">
@@ -520,10 +639,13 @@ export function renderPrivacyPage(): string {
         <h1>隐私说明</h1>
         <p class="lead">内测阶段的数据使用说明。请在使用前阅读。</p>
         <pre class="policy">${escapeHtml(PRIVACY_NOTICE_FULL)}</pre>
-        <p class="foot"><a href="/login">返回登录</a></p>
+        <p class="foot"><a href="${PortalTheme.href("/login", theme)}">返回登录</a></p>
       </div>
     </main>`,
     true,
+    null,
+    "",
+    theme,
   );
 }
 
@@ -537,7 +659,7 @@ export interface HomeInstanceView {
   host: string | null;
 }
 
-function instancePanel(instance: HomeInstanceView): string {
+function instancePanel(instance: HomeInstanceView, theme: PortalThemeName = "default"): string {
   const status = instance.status || "none";
   const statusLabel = instanceStatusLabel(status);
   const running = status === "ready" || status === "idle";
@@ -546,12 +668,12 @@ function instancePanel(instance: HomeInstanceView): string {
   const startLabel = status === "none" ? "创建工作台" : status === "failed" ? "重试启动" : "启动工作台";
 
   const enterButton = running && instance.url
-    ? `<a href="${escapeHtml(instance.url)}" id="enter-workbench" style="text-decoration:none"><button class="hero-enter" type="button">进入工作台 →</button></a>`
+    ? `<a href="${escapeHtml(PortalTheme.enterWorkbenchHref(instance.url, theme))}" id="enter-workbench" style="text-decoration:none"><button class="hero-enter" type="button">进入工作台 →</button></a>`
     : "";
   // 表单本身就是无脚本兜底：没有 JavaScript 时直接 POST /instance/ensure；
   // 有脚本时拦截提交显示等待态，不会把按钮永久禁用。
   const startButton = canStart
-    ? `<form class="inline-form" method="post" action="/instance/ensure" id="start-form">
+    ? `<form class="inline-form" method="post" action="${PortalTheme.href("/instance/ensure", theme)}" id="start-form">
          <button class="hero-start" type="submit" id="start-instance">${startLabel}</button>
        </form>`
     : "";
@@ -708,14 +830,15 @@ export function renderHomePage(
   user: SessionUser,
   instance: HomeInstanceView,
   credits?: { summary: CreditWalletSummary; entries: LedgerEntryView[]; flash?: string | null } | null,
+  theme: PortalThemeName = "default",
 ): string {
   const name = user.displayName || user.username;
   const menu = `<details class="user-menu">
     <summary><span class="avatar">${escapeHtml(name.slice(0, 1).toUpperCase())}</span>${escapeHtml(name)}</summary>
     <div class="menu-pop">
       ${user.role === "admin" ? `<a href="/admin">平台管理后台</a><div class="menu-sep"></div>` : ""}
-      <a href="/privacy">隐私说明</a>
-      <form class="inline-form" method="post" action="/logout" style="margin:0">
+      <a href="${PortalTheme.href("/privacy", theme)}">隐私说明</a>
+      <form class="inline-form" method="post" action="${PortalTheme.href("/logout", theme)}" style="margin:0">
         <button type="submit">退出登录</button>
       </form>
     </div>
@@ -724,7 +847,7 @@ export function renderHomePage(
     "我的工作台",
     `<main class="wide">
       <p style="margin:2px 0 14px;font-size:20px;font-weight:600;letter-spacing:-.3px">你好，${escapeHtml(name)}</p>
-      ${instancePanel(instance)}
+      ${instancePanel(instance, theme)}
       ${credits ? creditPanel(credits.summary, credits.entries, credits.flash ?? null) : ""}
       <details style="max-width:760px;margin-bottom:14px">
         <summary style="font-size:12.5px;color:var(--muted);cursor:pointer">账号与安全</summary>
@@ -742,24 +865,29 @@ export function renderHomePage(
       </details>
       <div class="notice" style="max-width:760px">
         <strong>隐私提示：</strong>${escapeHtml(PRIVACY_NOTICE_SHORT)}
-        <a href="/privacy">查看完整说明</a>
+        <a href="${PortalTheme.href("/privacy", theme)}">查看完整说明</a>
       </div>
       <div class="danger-zone">
-        <a href="/account/delete">删除我的账号与数据（不可恢复）</a>
+        <a href="${PortalTheme.href("/account/delete", theme)}">删除我的账号与数据（不可恢复）</a>
       </div>
     </main>
     ${HOME_SCRIPT}`,
     true,
     null,
     menu,
+    theme,
   );
 }
 
-export function renderSimplePage(title: string, message: string): string {
+export function renderSimplePage(title: string, message: string, theme: PortalThemeName = "default"): string {
   return layout(
     title,
     `<main><div class="card"><h1>${escapeHtml(title)}</h1>
       <p class="lead">${escapeHtml(message)}</p>
-      <p class="foot"><a href="/login">返回登录</a></p></div></main>`,
+      <p class="foot"><a href="${PortalTheme.href("/login", theme)}">返回登录</a></p></div></main>`,
+    false,
+    null,
+    "",
+    theme,
   );
 }

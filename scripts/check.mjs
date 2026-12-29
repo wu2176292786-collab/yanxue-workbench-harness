@@ -36,6 +36,9 @@ const packages = ['plugins', 'services'].flatMap(group => readdirSync(join(root,
 /** 跨包检查：不属于任何一个包的那些。 */
 const EXTRA = [
   { id: 'repo:review-scope', title: '本地审查文件范围', cmd: ['node', '--test', 'scripts/review-scope.test.mjs'] },
+  { id: 'repo:migration-prefixes', title: 'Spawner 迁移数字前缀唯一（冻结名单只含已上线的 015/016 文件）', cmd: ['node', 'scripts/check-migration-prefixes.mjs'] },
+  { id: 'repo:migration-prefixes-selftest', title: '迁移前缀检查自检（新的重复前缀与额外 015 文件必须失败）', cmd: ['node', 'scripts/check-migration-prefixes.mjs', '--self-test'] },
+  { id: 'repo:caddyfile-ink59', title: 'Caddyfile 水墨路由可适配且上游默认 ink59:42858', cmd: ['node', 'scripts/check-caddyfile.mjs'] },
   { id: 'repo:studio-core-mirror', title: '图像工作台物料层两份文件一致', cmd: ['node', 'scripts/sync-studio-core.mjs', '--check'] },
   // 一小组只查「肯定是错」的规则（没用到的 import 和变量、switch 漏 break、先用后声明……），不管代码风格。
   { id: 'repo:lint', title: 'lint（biome.json）', needs: ['scripts/lint'], cmd: ['scripts/lint/node_modules/.bin/biome', 'lint', '--max-diagnostics=200'] },

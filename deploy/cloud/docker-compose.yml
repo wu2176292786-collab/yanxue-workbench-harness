@@ -779,6 +779,20 @@ services:
         # .14：browser 已占 .13；实例 runsc 无 DNS 必须用静态 IP 直连
         ipv4_address: ${YX_TENANT_IPBASE:-172.32.40}.14
 
+  # 水墨工作台。服务名 ink59 与 Caddy 上游 ink59:42858 一致。
+  # 正式镜像用 YX_INK59_IMAGE 覆盖；默认镜像只保证 compose 能解析该服务名。
+  ink59:
+    platform: ${YX_TARGET_PLATFORM:-linux/amd64}
+    image: ${YX_INK59_IMAGE:-node:24-alpine}
+    restart: unless-stopped
+    mem_limit: "256m"
+    pids_limit: 128
+    logging: *default-logging
+    expose:
+      - "42858"
+    networks:
+      - egress-net
+
   caddy:
     # 交付目标平台钉死 amd64（2026-12-21 工作包 1-5）：ncnn wheelhouse 是
     # x86_64-only，镜像内容语义就是 amd64；宿主架构不同（arm64 验证机等）时
@@ -791,6 +805,9 @@ services:
     pids_limit: 128
     logging: *default-logging
     command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    environment:
+      # Caddyfile 用水墨工作台上游；未设置时回落到 ink59:42858。
+      INK59_UPSTREAM: ${INK59_UPSTREAM:-ink59:42858}
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./caddy/certs:/etc/caddy/certs:ro
