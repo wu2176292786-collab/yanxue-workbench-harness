@@ -75,7 +75,7 @@ fi
 #     误 export 的生产值（含非 YX_ 前缀的 LITELLM_MASTER_KEY/COMPOSE_PROFILES）
 #     无法击穿 --env-file（PR #33 返修 P1-2、二审 2-1 env -i 范式）；
 #   - 每次调用前校验 release-manifest.staging.env 键白名单+keydir 值锁（四审 P2-2——后加载的
-#     env-file 可整体覆盖分类强制，只允许 9 镜像行 + YX_A5_KEYDIR_BIND_SOURCE）；
+#     env-file 可整体覆盖分类强制，只允许 10 镜像行 + YX_A5_KEYDIR_BIND_SOURCE）；
 #   - 白名单旋钮（平台/镜像标签/超时等不触碰隔离边界的构建参数）原样透传。
 # shellcheck source=deploy/cloud/staging-env-guard.sh
 . "$CLOUD_DIR/staging-env-guard.sh"

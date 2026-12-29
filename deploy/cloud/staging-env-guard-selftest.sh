@@ -361,7 +361,7 @@ else
 fi
 
 # ── 用例 K：release-manifest.staging.env 注入 → guard 拒绝渲染（三审 P2-2）──
-# 评审实测：仅向 manifest 追加键即可让渲染多出 A5 服务、激活 A5、替换 master。
+# 评审实测：仅向 manifest 追加键即可让渲染 18 服务、激活 A5、替换 master。
 # 修复后 compose_isolated 每次调用前 fail-closed 校验键白名单。
 (
   cd "$TMP/repo/deploy/cloud"

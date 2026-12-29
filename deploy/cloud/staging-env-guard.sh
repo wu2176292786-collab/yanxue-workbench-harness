@@ -123,7 +123,7 @@ PYEOF
       echo "[staging-env-guard] FAIL: $manifest 的 YX_A5_KEYDIR_BIND_SOURCE 值不是规范关闭态 ./a5-vkey-placeholder——预发绝不接受生产/绝对密钥目录（生产激活态清单是合法生产格式，但会把生产 A5 keys 挂进预发）。重新派生：bash staging-up.sh --init 或 --build。" >&2
       return 1 ;;
     *)
-      echo "[staging-env-guard] FAIL: $manifest 含白名单外键或畸形行（${bad}）——该文件后加载可整体覆盖 .env.staging 的分类强制，只允许 9 个镜像行 + YX_A5_KEYDIR_BIND_SOURCE。重新派生：bash staging-up.sh --init 或 --build。" >&2
+      echo "[staging-env-guard] FAIL: $manifest 含白名单外键或畸形行（${bad}）——该文件后加载可整体覆盖 .env.staging 的分类强制，只允许 10 个镜像行 + YX_A5_KEYDIR_BIND_SOURCE。重新派生：bash staging-up.sh --init 或 --build。" >&2
       return 1 ;;
   esac
 }
