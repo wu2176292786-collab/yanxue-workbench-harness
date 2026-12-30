@@ -99,3 +99,24 @@ test('计调查路线需先读策划并按写入管控，物料专家不接收�
   assert.deepEqual(material.write, [])
   assert.deepEqual(material.generate, ['study_generate_approved_image'])
 })
+
+test('白名单：工具不跨类别重复；无写表/生成权限的岗位声明为空', () => {
+  const catalog = createCatalog()
+  const { cards } = catalog.refresh()
+  for (const card of cards) {
+    const m = catalog.active(card.id, card.version).manifest.tools
+    const all = [...m.read, ...m.write, ...m.generate]
+    assert.equal(new Set(all).size, all.length, `${card.id} 工具在多个类别重复声明`)
+  }
+  const toolsFor = (id: string) => catalog.active(id, cards.find(card => card.id === id)!.version).manifest.tools
+  // 物料设计只读核对 + 仅批准批次出图；不写表。
+  const material = toolsFor('material-designer')
+  assert.deepEqual(material.write, [])
+  assert.deepEqual(material.generate, ['study_generate_approved_image'])
+  // 成本报价只给报价草稿，不写成本表。
+  const cost = toolsFor('cost-estimator')
+  assert.deepEqual(cost.write, [])
+  // 安全审查只登记审查意见，不生成外发文件。
+  const safety = toolsFor('safety-reviewer')
+  assert.deepEqual(safety.generate, [])
+})

@@ -243,7 +243,7 @@ test('backend transport wording is not mistaken for an invalid argument', async 
   f.fail('连不上研学数据后端，策划数据暂时读写不了。这不是参数问题，不要换参数重试。')
   const result = await f.call(submit)
   assert.equal(result.additionalContexts[0].source.summary, 'guard:network')
-  assert.match(result.additionalContexts[0].content[0].text, /先核对上次结果是否生效/)
+  assert.match(result.additionalContexts[0].content[0].text, /查询原任务状态/)
 })
 
 test('EXP12 后端校验与缺少费用行均不能建议原样重试',async()=>{
@@ -267,4 +267,19 @@ test('EXP12 更换字段或穿插读取不能无限探测被拒建议，下一�
   denied(await f.call('study_planning_suggest',{field:'next'}))
   await f.step(true)
   ok(await f.call('study_planning_suggest',{field:'new'}))
+})
+
+test('限流、超时与结果未确认给出明确提示和重试路径', async () => {
+  for (const [failure, kind, match] of [
+    ['429 Too Many Requests', 'rate_limit', /限流（429）/],
+    ['timeout', 'network_timeout', /查询原任务状态/],
+    ['connect ETIMEDOUT', 'connect_timeout', /查询原任务状态/],
+    ['socket hang up', 'connection_lost', /查询原任务状态/],
+    ['unknown_result', 'unknown_result', /查询原任务状态/],
+  ]) {
+    const f = fixture(); f.fail(failure)
+    const r = await f.call(submit)
+    assert.equal(r.additionalContexts[0].source.summary, `guard:${kind}`)
+    assert.match(r.additionalContexts[0].content[0].text, match)
+  }
 })

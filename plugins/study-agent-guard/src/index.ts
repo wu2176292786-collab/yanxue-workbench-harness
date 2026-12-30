@@ -84,8 +84,9 @@ function failureClass(result: Extract<ToolExecutionResult, { isError: true }>): 
   return classify(result.error?.info?.code ?? '') ??
     classify(result.error?.message ?? '') ?? 'service_error'
 }
+const TRANSIENT = new Set(['network_timeout', 'connect_timeout', 'network', 'connection_lost'])
 function uncertain(kind: string, polling: boolean): boolean {
-  return kind === 'unknown_result' || (!polling && (kind === 'network_timeout' || kind === 'connection_lost'))
+  return kind === 'unknown_result' || (!polling && TRANSIENT.has(kind))
 }
 function guidance(kind: string): string {
   if (kind === 'invalid_input') return '请按工具返回的检查结果修正文档或参数，不要原样重试。无法核实时请停止并说明。'
@@ -93,6 +94,7 @@ function guidance(kind: string): string {
   if (kind === 'permission') return '没有执行这项操作的权限，重试不会获得授权。请停止调用并告知用户。'
   if (kind === 'insufficient_credits') return '积分或额度不足，重试不会恢复额度。请停止调用并告知用户处理。'
   if (kind === 'human_verification') return '需要用户完成人机验证，重试不会通过。请停止调用并请用户处理。'
+  if (kind === 'rate_limit') return '模型或接口限流（429）。请先核对上次结果是否生效；未生效时按原参数稍后重试一次，不要连续刷屏；仍限流则告知用户稍后再试。'
   return `工具失败分类：${kind}。请先核对上次结果是否生效；确认是瞬时故障后再按原参数重试。`
 }
 
@@ -264,7 +266,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       const kind = failureClass(result)
       summary = `guard:${kind}`
       if (uncertain(kind, polling.has(exec.name))) {
-        message = '操作结果未确认。请先查询原任务状态，避免重复提交。'
+        message = '操作结果未确认。先查询原任务状态，避免重复提交；确认未生效后再按原参数重试一次，仍失败请告知用户稍后再试。'
       } else message = guidance(kind)
     } else if (!polling.has(exec.name) && chain.successes + 1 === warning && warning < repeat) {
       summary = 'guard:repeat'
