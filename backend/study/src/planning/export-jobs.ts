@@ -17,7 +17,8 @@ export type ExportJobKind =
   | 'proposal.md'
   | 'budget.xlsx'
   | 'budget.csv'
-  | 'all.zip';
+  | 'all.zip'
+  | 'delivery.pack.zip';
 
 export type ExportJobStatus = 'pending' | 'running' | 'done' | 'failed';
 
@@ -55,7 +56,7 @@ export interface ExportJobInput {
 }
 
 const VALID_KINDS: readonly ExportJobKind[] = [
-  'proposal.docx', 'proposal.md', 'budget.xlsx', 'budget.csv', 'all.zip',
+  'proposal.docx', 'proposal.md', 'budget.xlsx', 'budget.csv', 'all.zip', 'delivery.pack.zip',
 ];
 
 export interface ExportJobQueue {

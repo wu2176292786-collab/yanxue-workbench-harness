@@ -69,6 +69,20 @@ test('沿用正式后端的双手册阻断并明确 ZIP 不含手册', () => {
 })
 
 
+test('交付文件包开关关闭时不渲染入口，开启时显示整包下载入口', () => {
+  const off = fixture()
+  off.snap.deliveryPack = false
+  assert.doesNotMatch(off.html(), /交付文件包/)
+  assert.doesNotMatch(off.html(), /整包下载/)
+
+  const on = fixture()
+  on.snap.deliveryPack = true
+  const markup = on.html()
+  assert.match(markup, /交付文件包/)
+  assert.match(markup, /整包下载（ZIP）/)
+  assert.match(markup, /家长版材料不含内部成本/)
+})
+
 test('导出入口保留下载，待确认和质检未通过时标注草案，确认后恢复常规名称', () => {
   const { snap, stage, html } = fixture()
   snap.budgetItems = [{}] as Snapshot['budgetItems']

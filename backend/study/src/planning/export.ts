@@ -22,8 +22,8 @@ const {
   ShadingType, Table, TableCell, TableRow, TextRun, WidthType,
 } = docxLib as Block;
 
-const BODY_FONT = { ascii: 'Times New Roman', hAnsi: 'Times New Roman', eastAsia: '宋体' };
-const HEAD_FONT = { ascii: 'Arial', hAnsi: 'Arial', eastAsia: '黑体' };
+export const BODY_FONT = { ascii: 'Times New Roman', hAnsi: 'Times New Roman', eastAsia: '宋体' };
+export const HEAD_FONT = { ascii: 'Arial', hAnsi: 'Arial', eastAsia: '黑体' };
 
 export interface ExportMeta { projectName: string; generatedAt: number; quality?: QualityReport }
 
