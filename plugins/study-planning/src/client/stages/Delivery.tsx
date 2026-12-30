@@ -1,6 +1,6 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { BookOpen, ChevronDown, CircleAlert, CircleCheck, Download, ExternalLink, FileText, Presentation, Sheet, Sparkles, TriangleAlert } from 'lucide-react'
-import { planningApi, type Artifact, type QualityIssue, type Snapshot, type StageView } from '../api.ts'
+import { planningApi, errText, type Artifact, type DeliveryTemplateView, type QualityIssue, type Snapshot, type StageView } from '../api.ts'
 import { ARTIFACT_LABEL, exportDraftReason, timeAgo } from '../format.ts'
 import { Chip } from '../parts.tsx'
 import { isStageDeck } from '../deck-entry.ts'
@@ -90,6 +90,7 @@ export function DeliveryStage({ ctx, reason }: { ctx: StudioCtx; reason: string 
       })}
     </div>
     <Files ctx={ctx} />
+    <DeliveryFiles ctx={ctx} />
   </section>
 }
 
@@ -141,6 +142,45 @@ function Files({ ctx }: { ctx: StudioCtx }) {
           <button className="sp-link" type="button" onClick={() => ctx.goto('handbook')}>查看手册</button></li>)}
     </ul>
     <small>ZIP 只含可导出的方案、预算表及说明，不是完整交付包。手册和演示文稿请单独下载；外部文件请打开核对。</small>
+  </div>
+}
+
+/** M1 交付文件包：模板清单 + 单份 Word + 整包 ZIP。开关关闭时不渲染入口（服务端 503）。 */
+function DeliveryFiles({ ctx }: { ctx: StudioCtx }) {
+  const { snap } = ctx
+  const [templates, setTemplates] = useState<DeliveryTemplateView[] | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  useEffect(() => {
+    if (snap.deliveryPack === false) return
+    let cancelled = false
+    planningApi.deliveryTemplates(snap.projectId)
+      .then(res => { if (!cancelled) setTemplates(res.templates) })
+      .catch(err => { if (!cancelled) setLoadError(errText(err)) })
+    return () => { cancelled = true }
+  }, [snap.projectId])
+  if (snap.deliveryPack === false) return null
+
+  const groups: { label: string; items: DeliveryTemplateView[] }[] = [
+    { label: '家长版', items: (templates ?? []).filter(t => t.role === 'parent') },
+    { label: '带队教师版', items: (templates ?? []).filter(t => t.role !== 'parent') },
+  ]
+  return <div className="sp-files sp-delivery-pack">
+    <div className="sp-line"><h4>交付文件包</h4>
+      <a className="sp-link" href={planningApi.deliveryPackUrl(snap.projectId)} download><Download size={14} />整包下载（ZIP）</a>
+    </div>
+    {loadError && <p className="sp-warn">{loadError}</p>}
+    {!templates && !loadError && <p className="sp-muted">正在加载模板清单…</p>}
+    {groups.map(group => <div key={group.label}>
+      <small className="sp-muted">{group.label}</small>
+      <ul className="sp-exports">
+        {group.items.map(t => <li key={t.code}>
+          <FileText />
+          <span><b>{t.name}</b><small>{t.scenario}{t.missingFields.length > 0 ? ` · 待补充 ${t.missingFields.length} 项` : ''}</small></span>
+          <a className="sp-link" href={planningApi.deliveryTemplateUrl(snap.projectId, t.code)} download>Word</a>
+        </li>)}
+      </ul>
+    </div>)}
+    <small>家长版材料不含内部成本、供应商名称与教师内部备注；点名表等为空白可打印模板，学生名单导入后续迭代开放。</small>
   </div>
 }
 

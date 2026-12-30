@@ -179,6 +179,37 @@ export interface BudgetItem {
   hubRef?: BudgetHubRef
 }
 
+/** M1 交付文件包：模板视角与生成记录。 */
+export type DeliveryRole = 'parent' | 'teacher' | 'school'
+export interface DeliveryTemplateView {
+  code: string
+  name: string
+  scenario: string
+  version: number
+  role: DeliveryRole
+  kind: string
+  renderer: string
+  needsRoster: boolean
+  requiredFields: string[]
+  filledFields: string[]
+  missingFields: string[]
+}
+export interface DeliveryFileRecord {
+  id: string
+  templateCode: string
+  templateVersion: number | null
+  dataRevision: number
+  format: 'docx' | 'zip'
+  actor: Actor
+  fileRef: string
+  digest: string | null
+  placeholders: string[]
+  checkStatus: 'valid' | 'placeholder'
+  exported: boolean
+  note: string | null
+  at: number
+}
+
 export type ArtifactType = 'proposal' | 'student_handbook' | 'teacher_handbook' | 'budget_sheet' | 'other'
 export interface Artifact {
   artifactId: string
@@ -316,6 +347,8 @@ export interface Snapshot {
   impact?: Impact
   /** 这次保存把哪些已确认的需求同步到了项目资料。 */
   projectSync?: { updated: string[]; failed: boolean }
+  /** M1 交付文件包开关（后端按租户灰度；旧后端/关闭时缺省为 false，前端不出现入口）。 */
+  deliveryPack?: boolean
 }
 
 export class PlanningApiError extends Error {
@@ -459,6 +492,13 @@ export const planningApi = {
   budgetCsvUrl: (projectId: string) => `${BASE}/projects/${encodeURIComponent(projectId)}/planning/budget.csv`,
   /** 导出文件：proposal.docx / proposal.md / budget.xlsx / all.zip，由后端按当前数据生成。 */
   exportUrl: (projectId: string, file: 'proposal.docx' | 'proposal.md' | 'budget.xlsx' | 'all.zip') => `${BASE}/projects/${encodeURIComponent(projectId)}/planning/export/${file}`,
+  /** M1 交付文件包：模板清单、生成记录、单份模板与整包 ZIP 地址。 */
+  deliveryTemplates: (projectId: string) => request<{ templates: DeliveryTemplateView[] }>('GET',
+    `projects/${encodeURIComponent(projectId)}/planning/delivery/templates`),
+  deliveryFiles: (projectId: string) => request<{ records: DeliveryFileRecord[] }>('GET',
+    `projects/${encodeURIComponent(projectId)}/planning/delivery/files`),
+  deliveryTemplateUrl: (projectId: string, code: string) => `${BASE}/projects/${encodeURIComponent(projectId)}/planning/delivery/${encodeURIComponent(code)}`,
+  deliveryPackUrl: (projectId: string) => `${BASE}/projects/${encodeURIComponent(projectId)}/planning/delivery/pack.zip`,
 }
 
 export const errText = (error: unknown) => (error instanceof Error ? error.message : '未知错误')
