@@ -170,6 +170,10 @@ export const LITERAL_ROUTES = [
   { file: 'planning/routes.ts', method: 'POST', path: '/api/projects/:id/planning/artifacts/:artifactId/delete', auth: 'tenant', response: 'json', coverage: 'write', reason: '基线构造已走该路由的真实写路径（写不通基线即失败），写效果由读面对拍覆盖；写响应回显服务端生成的时间戳/修订号等不稳定值，响应体本身不比（成果登记读面内嵌于 planning-doc 探针；成果二进制本身不落业务 store）' },
   { file: 'planning/routes.ts', method: 'GET', path: '/api/projects/:id/planning/export/:file', auth: 'tenant', response: 'export', coverage: 'probed', probe: 'planning-export-proposal-docx', note: 'docx/xlsx/zip 导出：zip 容器含时间元数据——按 export 类规则做显式归一化（zip 目录逐项比对 + 内容 hash），不归一化处字节相同则直接字节相等' },
   { file: 'planning/routes.ts', method: 'GET', path: '/api/projects/:id/planning/budget.csv', auth: 'tenant', response: 'csv', coverage: 'probed', probe: 'planning-budget-csv' },
+  { file: 'planning/routes.ts', method: 'GET', path: '/api/projects/:id/planning/export/audit', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: 'M0 审计日志骨架，Feature Flag 默认关闭；仅进程内留痕，无对拍基线。' },
+  { file: 'planning/routes.ts', method: 'GET', path: '/api/projects/:id/planning/export/jobs', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: 'M0 异步导出任务骨架，Feature Flag 默认关闭；worker 未接线，无对拍基线。' },
+  { file: 'planning/routes.ts', method: 'GET', path: '/api/projects/:id/planning/export/jobs/:jobId', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: 'M0 异步导出任务骨架，Feature Flag 默认关闭；worker 未接线，无对拍基线。' },
+  { file: 'planning/routes.ts', method: 'POST', path: '/api/projects/:id/planning/export/jobs', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: 'M0 异步导出任务骨架，Feature Flag 默认关闭；worker 未接线，无对拍基线。' },
 
   // ─────────── visual/routes.ts（6 条）───────────
   { file: 'visual/routes.ts', method: 'GET', path: '/api/projects/:id/visual', auth: 'tenant', response: 'json', coverage: 'probed', probe: 'visual-get' },
@@ -294,7 +298,7 @@ export const DYNAMIC_ROUTES = [
 /** 机器枚举对照表：catalog 必须解释 grep 扫到的每一处注册（含动态）。
  *  catalog-probe.mjs 会重新扫描 src/ 并与本表对账——漏解释即失败。 */
 export const SCAN_EXPECTED = {
-  literalCount: 173,
+  literalCount: 177,
   dynamicSites: [
     { file: 'studio/desk/bundle.ts', line: 61, catalogedAs: 'POST …/desk/bundle' },
     { file: 'studio/desk/paid.ts', line: 233, catalogedAs: 'POST …/desk-worker/claim' },
@@ -317,8 +321,8 @@ export const SCAN_EXPECTED = {
     { file: 'studio/press.ts', line: 228, catalogedAs: 'GET …/press/:jobId/:file（DYNAMIC_ROUTES）' },
     { file: 'planning/handbook-files.ts', line: 31, catalogedAs: 'GET …/handbooks/:audience/files/:edition/:digest（DYNAMIC_ROUTES）' },
     { file: 'planning/handbook-files.ts', line: 38, catalogedAs: 'POST …/handbooks/:audience/files/:edition/:digest（DYNAMIC_ROUTES）' },
-    { file: 'planning/routes.ts', line: 274, catalogedAs: 'GET …/handbooks/:audience (+/render)（DYNAMIC_ROUTES）' },
-    { file: 'planning/routes.ts', line: 278, catalogedAs: 'PATCH …/handbooks/:audience（DYNAMIC_ROUTES）' },
+    { file: 'planning/routes.ts', line: 301, catalogedAs: 'GET …/handbooks/:audience (+/render)（DYNAMIC_ROUTES）' },
+    { file: 'planning/routes.ts', line: 305, catalogedAs: 'PATCH …/handbooks/:audience（DYNAMIC_ROUTES）' },
     { file: 'planning/student-a5/authoring-routes.ts', line: 64, catalogedAs: 'GET …/student-a5（DYNAMIC_ROUTES）' },
     { file: 'planning/student-a5/authoring-routes.ts', line: 77, catalogedAs: 'PUT …/student-a5（DYNAMIC_ROUTES）' },
     { file: 'student-a5/delivery/paid-routes.ts', line: 70, catalogedAs: 'GET …/student-a5/art（DYNAMIC_ROUTES）' },
@@ -332,7 +336,7 @@ export const SCAN_EXPECTED = {
     { file: 'learning/routes.ts', line: 396, catalogedAs: 'POST /api/learning/methods/:name/{pin,lock}（DYNAMIC_ROUTES，flagRoute 模板字面量）' },
     { file: 'learning/admin-routes.ts', line: 273, catalogedAs: 'POST /internal/learning/admin（DYNAMIC_ROUTES，ADMIN_PATH 常量拼接）' },
   ],
-  totalRegistrations: 208,
+  totalRegistrations: 212,
 };
 
 /** 统计（catalog-probe 输出与 PR 说明引用）。 */
