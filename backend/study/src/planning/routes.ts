@@ -32,6 +32,9 @@ import { ARTIFACT_LABEL, LIMITS, STAGES, STAGE_LABEL, appendEvent, isIsoDate, ne
 import { hubItemStatus, hubItems, hubLocked, type HubItemStatus, type HubLookup, type PlanningHubBridge } from './hub.ts';
 import { AHEAD_STAGES, applyPatch, stageGate, beijingDay, projectWriteBack, recordReview, registerArtifact, snapshotOf, stageViews, type AheadStage } from './service.ts';
 import { runQuality } from './quality.ts';
+import { InMemoryAuditStore, type AuditStore } from './audit.ts';
+import { createExportJobQueue, type ExportJobKind, type ExportJobQueue } from './export-jobs.ts';
+import { featureFlagsFromEnv, isFeatureEnabled, type FeatureFlagsConfig } from '../features.ts';
 import { propose, decide, suggestionViews } from './suggestions.ts';
 import { queryRoute, removeRoute, transportViews } from './transport.ts';
 import type { MapClient } from './map-client.ts';
@@ -50,6 +53,12 @@ export interface PlanningRouteCtx {
   hub?: PlanningHubBridge;
   /** 地图查询（路线/车程）；不提供或未配置时 transport/query 如实返回 503。 */
   map?: MapClient;
+  /** 外发文件审计日志存储（M0 骨架，进程内）。 */
+  auditStore?: AuditStore;
+  /** 异步导出任务队列（M0 骨架，进程内）。 */
+  exportJobs?: ExportJobQueue;
+  /** Feature Flag 配置；缺省从环境变量读取。 */
+  flags?: FeatureFlagsConfig;
   /** 测试用的时钟。 */
   now?: () => number;
 }
@@ -61,12 +70,30 @@ type MutateResult = { doc: PlanningDoc; decision?: DraftDecision; skipSync?: boo
 
 export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteCtx): void {
   const now = ctx.now ?? (() => Date.now());
+  const flags = ctx.flags ?? featureFlagsFromEnv();
+  const auditStore = ctx.auditStore ?? new InMemoryAuditStore();
+  const jobQueue = ctx.exportJobs ?? createExportJobQueue();
   const store = (): PlanningStore => {
     if (!ctx.planningStore) throw new HttpError(503, 'planning_store_unavailable', '策划工作台的存储没有配置');
     return ctx.planningStore;
   };
   const bodyOf = (req: FastifyRequest): Record<string, unknown> =>
     typeof req.body === 'object' && req.body !== null && !Array.isArray(req.body) ? req.body as Record<string, unknown> : {};
+
+  /** 登记一次外发文件生成；开关关闭时不落审计记录。 */
+  const recordExport = (req: FastifyRequest, project: ProjectRecord, doc: PlanningDoc, kind: ExportJobKind, exported: boolean) => {
+    if (!isFeatureEnabled(flags, 'exportAudit', project.tenantId)) return;
+    auditStore.record({
+      projectId: project.projectId,
+      tenantId: project.tenantId,
+      actor: actorOf(req),
+      artifactType: kind,
+      dataRevision: doc.revision,
+      templateVersion: null,
+      exported,
+    }, now());
+  };
+  const asyncExportOn = (tenantId: string | null) => isFeatureEnabled(flags, 'asyncExport', tenantId);
 
   const load = async (req: FastifyRequest): Promise<{ project: ProjectRecord; doc: PlanningDoc }> => {
     const { id } = req.params as { id: string };
@@ -611,21 +638,25 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     if (file === 'proposal.docx') {
       needProposal();
       attachment(DOCX, 'proposal', '研学方案', 'docx');
+      recordExport(req, project, doc, 'proposal.docx', true);
       return proposalDocx(doc, meta);
     }
     if (file === 'proposal.md') {
       needProposal();
       attachment('text/markdown; charset=utf-8', 'proposal', '研学方案', 'md');
+      recordExport(req, project, doc, 'proposal.md', true);
       return proposalMarkdown(doc, meta);
     }
     if (file === 'budget.xlsx') {
       needBudget();
       attachment(XLSX, 'budget', '成本预算表', 'xlsx');
+      recordExport(req, project, doc, 'budget.xlsx', true);
       return budgetXlsx(doc, meta);
     }
     if (file === 'all.zip') {
       if (!hasProposal && doc.budgetItems.length === 0) throw new HttpError(409, 'stage_blocked', '方案和预算表都还是空的，没有可打包的内容');
       attachment('application/zip', 'planning', '策划成果包', 'zip');
+      recordExport(req, project, doc, 'all.zip', true);
       return bundleZip(doc, meta, meta.quality);
     }
     throw new HttpError(404, 'export_not_found', '没有这种导出文件');
@@ -637,6 +668,54 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     if (doc.budgetItems.length === 0) throw new HttpError(409, 'stage_blocked', '成本预算表还是空的，没有可导出的内容');
     const { attachment, reason } = prepareExport(reply, project, doc);
     attachment('text/csv; charset=utf-8', 'budget', '成本预算表', 'csv');
+    recordExport(req, project, doc, 'budget.csv', true);
     return budgetCsv(doc, project.name, reason);
+  });
+
+  // ── 异步导出任务与下载中心（M0 骨架；开关关闭时回落同步导出） ──────────
+  const requireAsyncExport = (tenantId: string | null) => {
+    if (!asyncExportOn(tenantId)) throw new HttpError(503, 'async_export_off', '异步导出未开启，当前使用同步导出');
+  };
+  const auditOn = (tenantId: string | null) => isFeatureEnabled(flags, 'exportAudit', tenantId);
+
+  app.get('/api/projects/:id/planning/export/audit', async (req) => {
+    const { project } = await load(req);
+    if (!auditOn(project.tenantId)) throw new HttpError(503, 'export_audit_off', '导出审计日志未开启');
+    return { records: auditStore.byProject(project.projectId) };
+  });
+
+  app.get('/api/projects/:id/planning/export/jobs', async (req) => {
+    const { project } = await load(req);
+    requireAsyncExport(project.tenantId);
+    return { jobs: jobQueue.list(project.projectId) };
+  });
+
+  app.get('/api/projects/:id/planning/export/jobs/:jobId', async (req) => {
+    const { project } = await load(req);
+    requireAsyncExport(project.tenantId);
+    const { jobId } = req.params as { jobId: string };
+    const job = jobQueue.get(jobId);
+    if (!job || job.projectId !== project.projectId) throw new HttpError(404, 'export_job_not_found', '找不到这个导出任务');
+    return { job };
+  });
+
+  /**
+   * 登记一个异步导出任务（骨架）：渲染 worker 尚未接线，任务保持 pending，
+   * 实际生成、重试与下载地址由后续迭代落地；开关关闭时此接口返回 503。
+   */
+  app.post('/api/projects/:id/planning/export/jobs', async (req) => {
+    const { project, doc } = await load(req);
+    requireAsyncExport(project.tenantId);
+    const body = bodyOf(req);
+    const kind = body.kind as ExportJobKind;
+    const job = jobQueue.create({
+      projectId: project.projectId,
+      tenantId: project.tenantId,
+      kind,
+      inputRevision: doc.revision,
+      templateVersion: null,
+      triggeredBy: actorOf(req),
+    }, now());
+    return { job };
   });
 }
