@@ -8,6 +8,7 @@ import {
 
 const scope:RequestInit={credentials:'same-origin',cache:'no-store',redirect:'error'}
 const help:Record<string,string>={
+  student_a5_not_available:'该项目暂未启用 A5 草稿，可继续编辑分章手册。',
   student_a5_single_day:'A5 版适合一日活动。多日行程请使用下方的分章手册。',
   student_a5_required:'请先到需求采集填写活动主题和适用年级。',
   student_a5_private:'学生版中有不宜公开的信息。请检查日程、任务和插画说明。',
@@ -62,6 +63,16 @@ export function StudentA5({ctx}:{ctx:StudioCtx}) {
   const [notice,setNotice]=useState('')
   const [files,setFiles]=useState<Files|null>(null)
   const [conflict,setConflict]=useState(false)
+  useEffect(()=>{
+    ctx.setA5Dirty?.(dirty)
+    if(!dirty)return
+    const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=true}
+    window.addEventListener('beforeunload',warn)
+    return ()=>{
+      window.removeEventListener('beforeunload',warn)
+      ctx.setA5Dirty?.(false)
+    }
+  },[dirty,ctx.setA5Dirty])
   const lock=useRef(false)
   const busy=ctx.busy||!!working
 
@@ -72,7 +83,10 @@ export function StudentA5({ctx}:{ctx:StudioCtx}) {
     void (async()=>{
       const r=await fetch(endpoint+'/draft',{...scope,signal:abort.signal})
       if(closed)return
-      if(r.status===404||r.status===403){setError('');setView(null);setForm(null);return}
+      if(r.status===404||r.status===403){
+        setError(r.status===403?'当前账号无权编辑，请核对项目权限。':'项目暂未开放 A5 草稿，可继续编辑分章手册。')
+        setView(null);setForm(null);return
+      }
       if(!r.ok){
         const msg=await reason(r,'暂时无法读取 A5 手册，请核对一日行程的时间、活动名称和项目资料。')
         if(!closed){setView(null);setForm(null);setError(msg)}
@@ -134,9 +148,15 @@ export function StudentA5({ctx}:{ctx:StudioCtx}) {
         ...scope,method:saving?'PUT':'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),
       })
       if(!r.ok){
+        if(saving && [401,403,404].includes(r.status)){
+          setConflict(true)
+          const cause=r.status===401?'登录已过期':r.status===403?'当前账号没有编辑权限':'本项目暂时无法使用 A5 草稿'
+          setError(cause+'。本次未保存，输入仍在本页。请先保留副本，再重新读取。')
+          return
+        }
         const message=await reason(r,saving?'未能保存，请核对输入和项目版本。':'未能完成排版，请核对内容和当前版本。')
         if(r.status===409&&message!==help.student_a5_art_unreviewed)setConflict(true)
-        setError(message);return
+        setError(r.status===409&&saving&&message===help.student_a5_revision?'已有更新，本次未写入。请先保留副本，再读取最新稿。':message);return
       }
       if(!saving){
         setFiles(decodeFiles(await r.json(),projectId,kind==='proof'));return
@@ -155,15 +175,15 @@ export function StudentA5({ctx}:{ctx:StudioCtx}) {
   }
   return <section className="sp-card sp-a5" aria-label="学生研学手册 A5">
     <div className="sp-day-head"><div><h4>学生研学手册 · A5</h4>
-      <small>一日五站 · 20 页　策划第 {v.planningRevision} 版{v.draftRevision?' · 手册第 '+v.draftRevision+' 版':''}</small></div>
-      <button className="sp-btn primary" onClick={()=>setOpen(!open)}>{open?'收起':v.draft||dirty?'打开手册':'生成学生手册'}</button>
+      <small>一日研学 · 最多五站　策划第 {v.planningRevision} 版{v.draftRevision?' · 手册第 '+v.draftRevision+' 版':''}</small></div>
+      <button aria-expanded={open} className="sp-btn primary" onClick={()=>setOpen(!open)}>{open?'收起':v.draft||dirty?'打开手册':'生成学生手册'}</button>
     </div>
     {!open&&<p className="sp-muted">{dirty?'有尚未保存的修改。':v.stale?'方案已更新，需重新核对。':v.draft?approved?'正文核对通过，待检查排版。':'有内容待核对。':'先整理题目与记录区，不会自动生图或扣积分。'}</p>}
     {open&&<>
       <p><b>{v.source.title}</b>　{v.source.grade} · {v.source.date||'日期待确认'} · {v.source.venue||'地点待确认'}</p>
       {v.stale&&<p className="sp-callout warn">原稿属于旧版策划。本次按新方案重新选题，不会自动覆盖旧稿。</p>}
       {v.source.pending.length>0&&<p className="sp-muted">{v.source.pending.join('；')}</p>}
-      {mismatched&&<div className="sp-callout warn">{waitingForHost?'正在同步已保存的版本。':'策划版本已变化，请先核对。'}{retry}</div>}
+      {mismatched&&!dirty&&<div className="sp-callout warn">{waitingForHost?'正在同步已保存的版本。':'策划版本已变化，请先核对。'}{retry}</div>}
       <div className="sp-row-actions" aria-label="手册编辑步骤">
         {(['1 核对安排','2 选择与编辑题目','3 核对与下载'] as const).map((name,i)=>
           <button key={name} className={'sp-btn small'+(i===step?' primary':'')} aria-pressed={i===step} onClick={()=>setStep(i as 0|1|2)}>{name}</button>)}
@@ -243,13 +263,19 @@ export function StudentA5({ctx}:{ctx:StudioCtx}) {
         </>}
       </>}
       </fieldset>
-      {approved&&step===2&&<div onClickCapture={e=>{if((e.target as Element).closest('button'))setFiles(null)}}>
+      {approved&&ctx.snap.studentA5ArtAvailable!==false&&step===2&&<div onClickCapture={e=>{if((e.target as Element).closest('button'))setFiles(null)}}>
         <StudentA5Illustrations key={v.planningRevision+':'+v.draftRevision} projectId={projectId}
           planningRevision={v.planningRevision} draftRevision={v.draftRevision}/>
       </div>}
-      {error&&<p role="alert" className="sp-callout warn">{error}</p>}
+      {(error||(mismatched&&dirty))&&<div role="alert" className="sp-callout warn">{error||'策划版本已变化，修改仍保留在本页。请先保留副本，再读取最新稿。'}
+        {mismatched&&dirty&&<div className="sp-row-actions">
+          <a className="sp-btn small" download={'A5-未保存修改-'+projectId+'-v'+v.draftRevision+'.json'}
+            href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify(f,null,2))}>下载本页副本</a>
+          {retry}
+        </div>}
+      </div>}
       {(working||notice)&&<p role="status">{working||notice}</p>}
-      {(dirty||step===1)&&<div className="sp-row-actions">
+      {(dirty||step===1)&&!mismatched&&<div className="sp-row-actions">
         {dirty&&<span className="sp-muted">修改尚未保存</span>}
         <button className="sp-btn primary" disabled={!dirty||blocked} onClick={()=>void submit('save')}>保存并核对草稿</button>
       </div>}

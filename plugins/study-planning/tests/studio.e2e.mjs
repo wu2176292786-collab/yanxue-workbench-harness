@@ -72,7 +72,7 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
   let handler
   const tools = new Map()
   const ctx = { on() {}, inject() {}, effect: f => f(), tools: { register: t => tools.set(t.name, t) },
-    systemPrompt: { context() {} }, skills: { register() {} }, webServer: { register: h => { handler = h.handler } } }
+    systemPrompt: { context() {} }, skills: { register() {} }, webServer: { register: h => { if (h.path === '/study') handler = h.handler } } }
   apply(ctx, { studyApiBase, stateFile })
   const expert = {}
   ctx.bail = (_, { agent }) => agent === expert ? 'course-designer' : undefined
@@ -85,7 +85,8 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
       import { createRoot } from 'react-dom/client'
       import { PlanningStudio } from './src/client/Studio.tsx'
       import { STUDIO_CSS } from './src/client/styles.ts'
-      document.head.appendChild(document.createElement('style')).textContent = STUDIO_CSS
+      import {inkEnabled, INK_CSS} from '../study-material-design/src/client/ink.ts'
+      document.head.appendChild(document.createElement('style')).textContent = STUDIO_CSS + (inkEnabled ? INK_CSS : '')
       import { WorkspacePage } from '../study-material-design/src/client/workspace/WorkspacePage.tsx'
       import { apply } from './src/client/index.tsx'
       const home = location.hash === '#home'
@@ -200,7 +201,8 @@ test('HTTPS 工作台经 Spawner 和插件代理保存、冲突、切换、轮�
     payload: { expectedRevision: (await store.get(second)).revision, through: 'handbook' } })
   assert.equal(direct.statusCode, 403, '只拿着租户令牌、没有代理签名的请求打不开开关')
   const allowed = page.waitForResponse(r => r.url().endsWith('/ahead'))
-  await page.getByLabel('允许助手连续做到').selectOption('curriculum')
+  await page.getByRole('button',{name:/允许助手连续做到/}).click()
+  await page.getByRole('button',{name:'连续做到「课程规划」'}).click()
   assert.equal((await allowed).status(), 200)
   assert.equal((await store.get(second)).ahead.through, 'curriculum')
   assert.equal(await write({ itinerary: course }), 'saved')

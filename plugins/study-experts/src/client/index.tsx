@@ -1,3 +1,4 @@
+import {portrait} from './portraits.ts'
 import { useState, useSyncExternalStore } from 'react'
 import { catalogPath, type ExpertCard } from '../shared/catalog.ts'
 import { createExpertWorkbench } from './workbench.ts'
@@ -30,6 +31,16 @@ const styles = `
 .sx-dock{background:#edf4ff;color:#194eaa;padding:4px 9px;border-radius:10px;white-space:nowrap;gap:1px;font-size:13px}
 .sx-dock button{padding:2px 4px}
 `
+
+const tasks:Record<string,string[]>={
+ 'planning-designer':['定路线','把学校要求、人数和预算发给我。我会比较路线，排出一天的行程，列清还要跟校方确认的事。','路线 预算 选址 行程 方案'],
+ 'course-designer':['编课程','告诉我学生的年级和参观点。我会设计现场任务，写清学生怎么做、老师怎么评价。','教案 活动 实验 教学'],
+ 'handbook-designer':['写手册','给我课程安排，我会把每一站写成学生任务页，配上记录栏、教师讲解词和带队提示。','学生手册 教师手册 记录表 教师版 学生版'],
+ 'resource-coordinator':['排车分组','把人数、场地容量和开放时间给我。我会排车辆、用餐和分组轮转，找出赶不上的转场。','大巴 分组 场馆 调度 交通 餐饮'],
+ 'cost-estimator':['算费用','给我人数和已有单价，我会分项算出总成本和每名学生的费用，标出待询价项，拟一份校方报价。','多少钱 预算 算账 收费 人均'],
+ 'safety-reviewer':['查风险','发来行程和应急预案，我会逐站找风险，列出缺少的材料和出发前要整改的事项。','安全 检查 应急 风险'],
+ 'material-designer':['做物料','告诉我活动主题和使用场景。我会列出海报、胸牌、队旗的尺寸和数量，和你定好画风再逐件设计。','做海报 画图 印刷 海报 胸牌 队旗 排版 横幅']
+}
 
 export function apply(c: any) {
   const listeners = new Set<() => void>()
@@ -100,8 +111,9 @@ export function apply(c: any) {
     const {cards, status} = useSyncExternalStore(subscribe, snapshot, snapshot)
     const [query, setQuery] = useState('')
     const [detail, setDetail] = useState<string>()
+    const ink = typeof window !== 'undefined' && window.location && new URLSearchParams(window.location.search).get('ink')!=='0'
     const visible = cards.filter(card =>
-      [card.name, card.category, card.profession, card.description, ...card.tags].some(text =>
+      [card.name, card.category, card.profession, card.description, ...card.tags,...(ink && tasks[card.id]||[])].some(text =>
         text.toLowerCase().includes(query.trim().toLowerCase())))
     const [error, setError] = useState('')
     async function summon(id: string, example = 0) {
@@ -111,6 +123,32 @@ export function apply(c: any) {
         setError(e instanceof Error ? e.message : '召唤失败，请重试')
       }
     }
+    if(ink) return <section className="guild31" aria-label="研学专家">
+
+  <div className="gframe">
+   <div className="ghead"><h1>群英谱</h1>
+    <label><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.65"><circle cx="10" cy="10" r="7"/><path d="M15 15L22 22"/></svg><input type="search" placeholder="搜索专家或任务，如排车、做海报" aria-label="搜索专家或任务" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+    <button onClick={refresh} aria-label="刷新目录" title="刷新目录"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M20 11a8 8 0 1 0-1.4 6M20 4v7h-7"/></svg></button>
+   </div>
+   {status&&<p role="status">{status}</p>}{error&&<p role="alert">{error}</p>}
+   {!status&&!visible.length&&<div role="status">没找到相关专家。<button onClick={()=>setQuery('')}>查看全部</button></div>}
+   <div className="ggrid">{visible.map(c=>{
+    const [verb,desc]=tasks[c.id]||[c.category,c.description]
+    const open=detail===c.id, toggle=()=>setDetail(open?undefined:c.id)
+    return <article key={c.id} className={'gcard '+(c.id==='planning-designer'?'lead':'')} data-id={c.id}>
+     <button className="gtop" aria-expanded={open} onClick={toggle}>
+      <img src={portrait(c.id,c.avatar)} alt=""/>
+      <span><small>{verb}</small><strong>{c.name}</strong></span>
+     </button>
+     <p>{desc}</p>
+     <div className="gtags">{c.tags.map(t=><span key={t}>{t}</span>)}</div>
+     <div className="gfoot"><button aria-expanded={open} onClick={toggle}>{open?'收起示例':'查看示例'} <i/></button>
+     <button className="gcta sx-go" aria-label={'开始对话 · '+c.name} onClick={()=>summon(c.id)}>开始对话 <span aria-hidden="true">↗</span></button></div>
+     {open&&<div className="gprompts"><b>选一句带入对话，发送前可以修改</b>{c.quickPrompts.map((s,i)=><button key={s} className="sx-example" onClick={()=>summon(c.id,i)}>{s}</button>)}</div>}
+    </article>
+   })}</div>
+  </div>
+ </section>
     return <section className="sx-center">
       <h1>研学专家</h1>
       <p>召唤后回到研学 Agent 工作台，原对话和草稿会保留。点击发送才开始工作。</p>
@@ -127,7 +165,7 @@ export function apply(c: any) {
         const toggle = () => setDetail(detail === id ? undefined : id)
         return <article key={id} className="sx-card">
           <button className="sx-intro" type="button" onClick={toggle} aria-expanded={detail === id}>
-            <img src={expert.avatar} alt="" width="52" height="52" />
+            <img src={portrait(id,expert.avatar)} alt="" width="52" height="52" />
             <small>AI 专家 · {expert.category}</small>
             <strong>{expert.name}</strong>
             <span className="sx-description">{expert.description}</span>

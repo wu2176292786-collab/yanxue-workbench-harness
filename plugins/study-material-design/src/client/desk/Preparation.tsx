@@ -1,3 +1,5 @@
+import {CustomPlan} from './CustomPlan.tsx'
+import {inkEnabled} from '../ink.ts'
 import {unresolvedFacts} from './factBindings.ts'
 import type {DeskItem} from './items.ts'
 import {themes} from './coast.ts'
@@ -8,12 +10,12 @@ import {formatNames} from './formats.ts'
 import {useEffect,useRef,useState} from 'react'
 import {MATERIAL_BY_ID,sizeLabel} from '../studio/materials.ts'
 import {useDesk} from './context.tsx'
-import {batchLimit,isCard,label,purposeOptions,scope,supported,type Choice,type Plan} from './preparation.ts'
+import {deferOverflow,batchLimit,isCard,label,purposeOptions,scope,supported,type Choice,type Plan} from './preparation.ts'
 import {designCss} from './designCss.ts'
 import {preparationCss} from './preparationCss.ts'
 
 export function Preparation({disabled=false,onCreated}:{disabled?:boolean;onCreated?:(item:DeskItem)=>void}) {
-  const {doc,openStudio,proposalRowId,setIntent}=useDesk()
+  const {doc,reload,openStudio,proposalRowId,setIntent}=useDesk()
   const {plan,theme,cards,direction,visual,available,rows,linked,separate,selected,update,compare,preview,save,verify,busy,pending,error,message,close}=usePreparation(onCreated)
   const [material,setMaterial]=useState('poster')
   const change=(row:Choice,patch:Plan['edits'][string])=>update({...plan,edits:{...plan.edits,
@@ -74,7 +76,12 @@ export function Preparation({disabled=false,onCreated}:{disabled?:boolean;onCrea
       <button type="button" onClick={verify}>核实保存结果</button>
       <button type="button" onClick={save} disabled={!doc.access.canWrite}>按原批次重试</button>
     </div>)}
-    {picked.length>batchLimit && <p role="alert">已选 {picked.length} 件，每批最多 {batchLimit} 件。请指定留到下批的物料。</p>}
+    {selected.length>batchLimit && <div role="alert" className="md-tools">
+      本批已选 {selected.length} 件，最多 {batchLimit} 件。可手动指定下批物料。
+      <button type="button" disabled={disabled || busy || !!pending || !doc.access.canWrite}
+        onClick={()=>update(deferOverflow(plan,rows))}>将末尾 {selected.length-batchLimit} 件留到下批</button>
+    </div>}
+    {picked.length>selected.length && <p role="status">留到下批 · {picked.filter(r=>r.later).map(label).join('、')}</p>}
     {error && <p role="alert" ref={alert} tabIndex={-1}>{error}</p>}
     {invalid && <p role="alert" tabIndex={0}>请核对规格和印量（1 至 100000 的整数），不支持的规格请取消勾选并另做。</p>}
     {doc.access.canWrite && preview && <SetPreview glyphs={preview.glyphs} items={preview.items} themeName={preview.themeName} excluded={excluded} close={close} save={save} blocked={blocked}
@@ -118,6 +125,7 @@ export function Preparation({disabled=false,onCreated}:{disabled?:boolean;onCrea
         <button type="button" onClick={add}>添加一件</button>
         <small>独立新增，可为同一品类选择不同用途。</small>
       </div>}
+      {inkEnabled&&<CustomPlan key={doc.projectId} projectId={doc.projectId} refresh={reload}/>}
     </fieldset>
   </section>
 }

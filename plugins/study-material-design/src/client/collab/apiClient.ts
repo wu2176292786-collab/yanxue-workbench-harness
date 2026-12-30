@@ -262,6 +262,11 @@ export const collabApi = {
   },
 
   /** POST /api/workspaces —— 只能创建团队空间。 */
+  async updateWorkspace(id: string, input: {name: string; brandColor: string | null}): Promise<Workspace> {
+    const result = await call<WorkspaceResponse>('/api/workspaces/' + encodeURIComponent(id), {...json(input), method:'PATCH'})
+    return result.workspace
+  },
+
   async createWorkspace(input: { name: string; brandColor?: string | null }): Promise<Workspace> {
     if (USE_FIXTURE) return fixture(() => fixtureCreateWorkspace(input).workspace)
     const res = await call<WorkspaceResponse>('/api/workspaces', json(input))
@@ -345,6 +350,10 @@ export const collabApi = {
  * 所有认证调用仍然只出现在这一层。
  */
 export const authApi = {
+  async currentUser(): Promise<AuthUser> {
+    return (await call<{ user: AuthUser }>('/api/auth/me')).user
+  },
+
   /** POST /api/auth/send-code —— 开发模式会在响应里带 devCode。 */
   async requestCode(phone: string): Promise<SendCodeResult> {
     if (USE_FIXTURE) throw new CollabError(400, 'fixture_mode', '演示模式无需登录')
