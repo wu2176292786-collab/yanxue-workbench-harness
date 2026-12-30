@@ -178,6 +178,9 @@ export function apply(ctx: Context, config: Config = {}): void {
     return {
       name: 'study-learning',
       async list(options?: {scope?: Caller}) {
+        // 专家岗位对话不暴露学习方法技能，避免模型按学习流程改稿。
+        const expertRole = options?.scope && (ctx as any).bail?.('study-experts/active-role', { agent: options.scope })
+        if (expertRole) return []
         const a = await access.sync()
         if (!access.live(a) || !a.snapshot || (options?.scope?.session && !sessions.accepts(options.scope.session, a))) return []
         return a.snapshot.methods.map(m => ({ ...describe(m), rank: 1000, locator: m }))
@@ -203,6 +206,15 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.on('agent/pre-step', async (payload: any, next: () => Promise<any>) => {
     const { agent, messages } = payload
     const { session } = agent
+    // 专家岗位对话：学习引擎不介入——不启动学习回合、不注入学习引导、不在本轮暴露学习工具，
+    // 避免学习话术把专家任务带偏。角色由专家宿主的 active-role 通道告知。
+    const expertRole = (ctx as any).bail?.('study-experts/active-role', { agent })
+    if (expertRole) {
+      lessons.stop(agent)
+      review.dispose(agent)
+      sessions.stop(agent)
+      return next()
+    }
     const a = await access.sync()
     function reject() {
       lessons.stop(agent)

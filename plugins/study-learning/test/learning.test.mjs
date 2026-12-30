@@ -63,9 +63,10 @@ const pilot = {
   canSubmitReview: true, canAutoApply: true, allowedTypes: ['preference', 'insight', 'method'], expiresAt: null,
 }
 const manual = { ...pilot, enrolled: false, effectiveMode: 'manual', canSubmitReview: false, canAutoApply: false }
-function fixture({ notices = [], policy = pilot, config, intercept } = {}) {
+function fixture({ notices = [], policy = pilot, config, intercept, expertRole } = {}) {
   const ctx = new Context()
   const reg = { tools: new Map(), contexts: [], providers: [], skills: [], invalidations: 0 }
+  if (expertRole) ctx.on('study-experts/active-role', () => expertRole)
   ctx.provide('tools', { guard(fn) {reg.guard=fn; return ()=>{}}, register(t) { reg.tools.set(t.name, t); return () => {} }, checkGuards() {} })
   ctx.provide('skills', {
     registerProvider(create) { reg.providers.push(create({ invalidate() { reg.invalidations++ } })); return () => {} },
@@ -795,4 +796,15 @@ test('新版 Host 在学习读写、复盘和通知请求上都声明 pilot-v1�
     assert.equal(headers['x-yx-learning-client'], 'pilot-v1', path)
     assert.equal(headers['x-yx-actor'], 'agent', path)
   }
+})
+
+test('专家岗位对话不触发学习回合，也不暴露学习方法技能', async () => {
+  const f = fixture({ expertRole: 'course-designer' })
+  const msg = user('把这段做法记下来存成方法，提炼一下学习经验')
+  const decision = await f.ctx.waterfall('agent/pre-step', { agent: f.agent, messages: [msg] }, async () => ({ kind: 'enter', messages: [msg] }))
+  assert.equal(decision.kind, 'enter')
+  assert.equal(decision.messages.length, 1, '专家对话不注入学习引导')
+  const provider = f.reg.providers[0]
+  const list = await provider.list({ scope: f.agent })
+  assert.deepEqual(list, [], '专家对话不暴露学习方法技能')
 })
