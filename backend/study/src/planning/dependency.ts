@@ -30,6 +30,34 @@ export const ARTIFACT_DEPS: Record<ArtifactType, DepKey[]> = {
   other: ALL,
 };
 
+/**
+ * 业务事实变更后，下游哪些内容需要跟着核对（M3 影响面展示用）。
+ * 与 STAGE_DEPS / ARTIFACT_DEPS 同源，只做展示归类，不做过期判定。
+ */
+export const IMPACT_MODULES: Record<DepKey, string[]> = {
+  client: ['方案', '手册', '家长文件'],
+  audience: ['行程', '方案', '手册'],
+  headcount: ['行程', '预算', '资源', '方案', '手册', '报价', '家长文件'],
+  dates: ['行程', '资源', '方案', '手册', '报价'],
+  route: ['行程', '资源', '方案', '手册', '报价'],
+  theme: ['方案', '手册'],
+  budget: ['预算', '报价'],
+  logistics: ['资源', '方案', '手册'],
+  care: ['手册', '家长文件'],
+  itinerary: ['行程', '方案', '手册', '家长文件'],
+  resources: ['资源', '预算', '方案', '手册'],
+  costs: ['预算', '报价'],
+  proposal: ['方案', '手册'],
+};
+
+/** 一次改动影响到的下游模块（去重，按固定顺序）。 */
+export function impactModules(changed: Iterable<DepKey>): string[] {
+  const order = ['行程', '预算', '资源', '方案', '手册', '报价', '家长文件'];
+  const set = new Set<string>();
+  for (const key of changed) for (const module of IMPACT_MODULES[key] ?? []) set.add(module);
+  return order.filter((m) => set.has(m));
+}
+
 export interface Impact {
   changed: { key: DepKey; label: string }[];
   staleStages: { stage: StageKey; label: string }[];
