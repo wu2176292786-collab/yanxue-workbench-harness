@@ -7,6 +7,7 @@ import type { FieldSpec, RequirementField } from '../api.ts'
 import { SOURCE_LABEL, inputToMinor, minorToInput } from '../format.ts'
 import { Chip, SectionHead } from '../parts.tsx'
 import type { StudioCtx } from '../Studio.tsx'
+import { LayerStrip } from '../NextActions.tsx'
 
 const GROUPS: { title: string; keys: string[] }[] = [
   { title: '学校与人数', keys: ['school', 'schoolStage', 'grade', 'students', 'teachers', 'contact'] },
@@ -26,6 +27,7 @@ export function RequirementsStage({ ctx }: { ctx: StudioCtx }) {
   return <section>
     <SectionHead title="需求采集" sub="提取结果请逐项采用。表中已有的待确认项，你核对后点确认；你自己改的直接算已确认。已确认的学校、年级、人数、日期、目的地和主题会同步到「项目数据」。"
       right={<button type="button" className="sp-btn" onClick={ask}><Sparkles size={14} />从资料提取需求</button>} />
+    {snap.layers && snap.layers.length > 0 && <LayerStrip layers={snap.layers} />}
     {missing.length > 0 && <div className="sp-callout warn">还缺核心信息：{missing.join('、')}。补齐后才能确认需求。</div>}
     <Suggestions ctx={ctx} kind="requirement" />
     {pending.length > 0 && <div className="sp-callout">

@@ -9,6 +9,10 @@
  */
 import { aggregateMaterials, countMaterials } from '../projects/index.ts';
 import type { MaterialRow, ProjectRecord, ProjectStore } from '../projects/store.ts';
+import { runQuality } from '../planning/quality.ts';
+import { computeBudget } from '../planning/budget.ts';
+import { computeNextActions, type NextAction } from '../planning/next-actions.ts';
+import type { PlanningStore } from '../planning/store.ts';
 
 export type WorkspaceStage = 'plan' | 'material' | 'executing' | 'done' | 'archived';
 
@@ -32,15 +36,53 @@ export interface WorkspaceProject {
   updatedAt: number;
 }
 
+export type TodoKind = '方案确认' | '清单确认' | '审核' | '交付' | '需求补充' | '成本核对' | '资源确认' | '成果复核' | '可导出';
+
 export interface WorkspaceTodo {
   id: string;
-  kind: '方案确认' | '清单确认' | '审核' | '交付';
+  kind: TodoKind;
   title: string;
   detail: string;
   projectId: string;
   projectName: string;
   /** 0 = must look now, 3 = informational. */
   priority: number;
+  severity?: NextAction['severity'];
+  targetStage?: string;
+}
+
+const ACTION_KIND: Record<NextAction['category'], TodoKind> = {
+  requirements: '需求补充',
+  costs: '成本核对',
+  resources: '资源确认',
+  blockers: '需求补充',
+  stale: '成果复核',
+  export: '可导出',
+};
+
+const ACTION_PRIORITY: Record<NextAction['severity'], number> = { blocker: 0, warning: 1, info: 2, ready: 3 };
+
+/** 北京时间自然日，用来判断报价是否过期。 */
+function todayIso(now: Date): string {
+  return new Date(now.getTime() + 8 * 3_600_000).toISOString().slice(0, 10);
+}
+
+/** 从策划文档提炼看板待办：每个项目最多两条，阻断/警告优先。 */
+function planningActions(doc: Parameters<typeof computeNextActions>[0], now: Date): WorkspaceTodo[] {
+  const quality = runQuality(doc, todayIso(now));
+  const budget = computeBudget(doc);
+  const actions = computeNextActions(doc, { quality, budget }).filter((a) => a.category !== 'export').slice(0, 2);
+  return actions.map((action) => ({
+    id: `planning:${doc.projectId}:${action.id}`,
+    kind: ACTION_KIND[action.category],
+    title: action.title,
+    detail: action.detail,
+    projectId: doc.projectId,
+    projectName: '',
+    priority: ACTION_PRIORITY[action.severity],
+    severity: action.severity,
+    targetStage: action.target.stage,
+  }));
 }
 
 export interface WorkspaceScheduleItem {
@@ -201,6 +243,8 @@ export interface OverviewOptions {
   /** Tenant credential scope; when set it is the only isolation key. */
   tenantId?: string | null;
   now?: Date;
+  /** Planning documents; when absent, the overview only shows material todos. */
+  planningStore?: PlanningStore;
 }
 
 export async function buildWorkspaceOverview(store: ProjectStore, options: OverviewOptions = {}): Promise<WorkspaceOverview> {
@@ -238,6 +282,10 @@ export async function buildWorkspaceOverview(store: ProjectStore, options: Overv
       updatedAt: record.updatedAt,
     });
     todos.push(...projectTodo(record, counts));
+    if (options.planningStore && record.status === 'active') {
+      const doc = await options.planningStore.get(record.projectId);
+      if (doc) todos.push(...planningActions(doc, now).map((t) => ({ ...t, projectName: record.name })));
+    }
     if (record.status === 'active' && parsed) {
       scheduleItems.push({
         projectId: record.projectId,

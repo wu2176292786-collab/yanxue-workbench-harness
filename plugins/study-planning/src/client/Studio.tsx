@@ -24,6 +24,7 @@ import { DeliveryStage, deliveryReason } from './stages/Delivery.tsx'
 import { track } from './telemetry.ts'
 import { CourseCheckNotice } from './CourseCheckNotice.tsx'
 import { Versions } from './History.tsx'
+import { NextActions } from './NextActions.tsx'
 
 export type AskAgent = (text: string) => 'draft' | 'copied' | 'failed'
 
@@ -456,6 +457,8 @@ function StudioSession({ sessionId, askAgent, useProjection, target }: StudioPro
     </div>
     {stage.draftOnly && stage.status !== 'stale' && <div className="sp-notice" role="status">{stage.note}</div>}
     {stage.status === 'stale' && <div className="sp-notice warn" role="status"><CircleAlert size={15} /><span>「{stage.label}」需要重新确认：{stage.note ?? '上游数据已修改'}。之前的内容都还在，核对一遍没问题，再点一次「确认」就行。</span></div>}
+
+    {snap.nextActions && snap.nextActions.length > 0 && <NextActions ctx={ctx} actions={snap.nextActions} layers={snap.layers ?? []} />}
 
     <main ref={body} className="sp-body">
       {view === 'requirements' && <RequirementsStage ctx={ctx} />}

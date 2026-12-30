@@ -752,6 +752,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       userId: scopeToUser(req),
       workspaceIds: await workspaceIdsOf(req),
       tenantId: tenantIdOf(req),
+      planningStore: deps.planningStore,
     });
   });
 

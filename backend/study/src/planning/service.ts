@@ -12,6 +12,8 @@ import { CourseConfirmationRequired, recordCourseFields, type CourseRestriction 
 import { HttpError } from '../errors.ts';
 import { computeBudget, type BudgetSummary } from './budget.ts';
 import { ARTIFACT_DEPS, propagate, type Impact } from './dependency.ts';
+import { computeNextActions, type NextAction } from './next-actions.ts';
+import { layerReports, type LayerReport } from './required-layers.ts';
 import { sectionFacts } from './facts.ts';
 import { runQuality, tripDays, type QualityReport } from './quality.ts';
 import { hubLocked, type HubItemStatus } from './hub.ts';
@@ -475,10 +477,15 @@ export interface Snapshot {
   /** 用户允许助手不等逐步确认、连续做到的阶段；null = 没有允许（到用户下一次确认或重开阶段为止）。 */
   ahead: AheadStage | null;
   events: PlanningDoc['events'];
+  /** 下一步行动中心：按严重度排序的可执行动作（M3）。 */
+  nextActions: NextAction[];
+  /** 三层必填规则的完成度：报价前 / 资源确认前 / 执行前。 */
+  layers: LayerReport[];
 }
 
 export function snapshotOf(doc: PlanningDoc, projectName: string, now: number, hub?: Map<string, HubItemStatus>, a5?: StudentA5Summary): Snapshot {
   const quality = runQuality(doc, beijingDay(now), hub);
+  const budget = computeBudget(doc);
   return {
     projectId: doc.projectId, projectName, persisted: doc.revision > 0, revision: doc.revision, updatedAt: doc.updatedAt, updatedBy: doc.updatedBy,
     handbooks: handbookSummaries(doc),
@@ -492,12 +499,14 @@ export function snapshotOf(doc: PlanningDoc, projectName: string, now: number, h
       venueReplyVerified: doc.safetyHold.venueReplyVerified === true,
     } }),
     tripDays: tripDays(doc),
-    budget: computeBudget(doc),
+    budget,
     quality, venues: venueViews(doc, beijingDay(now)), transfers: transferViews(doc, beijingDay(now)),
     ...(a5 ? { studentA5Summary: a5 } : {}),
     stages: stageViews(doc, quality, a5),
     ahead: doc.ahead?.through ?? null,
     events: doc.events.slice(-20).reverse(),
+    nextActions: computeNextActions(doc, { quality, budget }),
+    layers: layerReports(doc),
   };
 }
 
