@@ -8,6 +8,11 @@ const ACTION_LABEL: Record<WorkspaceTodoRow['kind'], string> = {
   清单确认: '确认清单',
   审核: '去审核',
   交付: '查看成果',
+  需求补充: '去补充',
+  成本核对: '去核对',
+  资源确认: '去确认',
+  成果复核: '去复核',
+  可导出: '去导出',
 }
 
 const KIND_TONE: Record<WorkspaceTodoRow['kind'], string> = {
@@ -15,6 +20,11 @@ const KIND_TONE: Record<WorkspaceTodoRow['kind'], string> = {
   清单确认: 'amber',
   审核: 'red',
   交付: 'green',
+  需求补充: 'red',
+  成本核对: 'amber',
+  资源确认: 'amber',
+  成果复核: 'red',
+  可导出: 'green',
 }
 
 interface Props {
