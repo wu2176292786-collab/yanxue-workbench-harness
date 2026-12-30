@@ -59,6 +59,69 @@ export interface ItineraryItem {
   fieldSources?: Partial<Record<string, Actor | 'empty'>>
 }
 
+/** M3 下一步行动中心：动作目标。 */
+export interface NextActionTarget {
+  stage: StageKey
+  field?: string
+  ref?: string
+  artifactId?: string
+  file?: string
+}
+
+export type NextActionSeverity = 'blocker' | 'warning' | 'info' | 'ready'
+export type NextActionCategory = 'requirements' | 'costs' | 'resources' | 'blockers' | 'stale' | 'export'
+
+export interface NextAction {
+  id: string
+  severity: NextActionSeverity
+  category: NextActionCategory
+  title: string
+  detail: string
+  target: NextActionTarget
+  impacts?: string[]
+  strong?: boolean
+}
+
+/** M3 分层必填完成度。 */
+export interface LayerItemState {
+  ref: string
+  label: string
+  status: 'done' | 'pending' | 'missing' | 'pending_confirmation'
+  detail: string
+}
+
+export interface LayerReport {
+  key: 'quote' | 'resource' | 'execution'
+  label: string
+  note: string
+  items: LayerItemState[]
+  done: number
+  pending: number
+  missing: number
+  total: number
+  complete: boolean
+}
+
+/** M3 字段版本 Diff：修改前值、修改后值、来源与时间。 */
+export interface FieldDiff {
+  key: string
+  label: string
+  dep: string
+  before: string | number | null
+  after: string | number | null
+  source: 'project' | 'user' | 'agent' | 'document' | null
+  sourceRef: string | null
+  status: 'confirmed' | 'pending' | null
+  updatedAt: number | null
+}
+
+export interface DiffView {
+  baseRevision: number
+  currentRevision: number
+  fields: FieldDiff[]
+  impacts: string[]
+}
+
 export type Category = 'base' | 'transport' | 'lodging' | 'catering' | 'mentor' | 'insurance' | 'materials' | 'other'
 export type Availability = 'unknown' | 'pending' | 'confirmed' | 'unavailable'
 export type PriceSource = 'reference' | 'estimate' | 'quote' | 'confirmed' | 'contract' | 'actual'
@@ -245,6 +308,10 @@ export interface Snapshot {
   /** 用户允许助手不等逐步确认、连续做到的阶段；null = 没有允许（到下一次确认或重开阶段为止）。旧后端没有这个字段。 */
   ahead?: 'curriculum' | 'resources' | 'proposal' | 'handbook' | null
   events: PlanningEvent[]
+  /** M3 下一步行动中心。 */
+  nextActions?: NextAction[]
+  /** M3 三层必填完成度。 */
+  layers?: LayerReport[]
   changed?: boolean
   impact?: Impact
   /** 这次保存把哪些已确认的需求同步到了项目资料。 */
@@ -375,6 +442,8 @@ export const planningApi = {
     request<{ draft: CourseDraft }>('POST', draftPath(id) + '/rebase', { taskId, version, expectedRevision }),
   discardDraft: (id: string, { taskId, version }: CourseDraft) => request('POST', draftPath(id) + '/discard', { taskId, version }),
   history: (id: string) => request<{ versions: Version[] }>('GET', `projects/${encodeURIComponent(id)}/planning/history`),
+  /** M3 对比某个历史版本与当前版本的需求字段。 */
+  diff: (id: string, revision: number) => request<DiffView>('GET', `projects/${encodeURIComponent(id)}/planning/diff?revision=${revision}`),
   handbook: (id: string, audience: Audience) => request<Handbook>('GET', `projects/${encodeURIComponent(id)}/planning/handbooks/${audience}`),
   saveHandbook: (id: string, audience: Audience, body: { expectedRevision: number; chapters: Record<string, string>; keep?: string[] }) =>
     request<Handbook>('PATCH', `projects/${encodeURIComponent(id)}/planning/handbooks/${audience}`, body),
