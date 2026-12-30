@@ -11,7 +11,6 @@ import {
   PROPOSAL_MODULES,
   PROPOSAL_MODULE_BY_KEY,
   type ArtifactType,
-  type BudgetItem,
   type DepKey,
   type PlanningDoc,
   type StageKey,

@@ -5,13 +5,8 @@
  */
 import { useState } from 'react'
 import { AlertTriangle, ArrowRight, CheckCircle2, CircleAlert, Info, Sparkles } from 'lucide-react'
-import type { LayerReport, NextAction, StageKey } from './api.ts'
+import type { LayerReport, NextAction } from './api.ts'
 import type { StudioCtx } from './Studio.tsx'
-
-const STAGE_LABEL: Record<StageKey, string> = {
-  requirements: '需求', curriculum: '课程行程', resources: '资源与成本',
-  proposal: '方案', handbook: '手册', delivery: '成果交付',
-}
 
 const SEVERITY: Record<NextAction['severity'], { label: string; tone: 'error' | 'warn' | 'info' | 'green' }> = {
   blocker: { label: '阻断', tone: 'error' },
