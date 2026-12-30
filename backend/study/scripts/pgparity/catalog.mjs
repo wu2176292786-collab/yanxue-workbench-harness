@@ -175,6 +175,10 @@ export const LITERAL_ROUTES = [
   { file: 'planning/routes.ts', method: 'GET', path: '/api/projects/:id/planning/export/jobs', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: 'M0 异步导出任务骨架，Feature Flag 默认关闭；worker 未接线，无对拍基线。' },
   { file: 'planning/routes.ts', method: 'GET', path: '/api/projects/:id/planning/export/jobs/:jobId', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: 'M0 异步导出任务骨架，Feature Flag 默认关闭；worker 未接线，无对拍基线。' },
   { file: 'planning/routes.ts', method: 'POST', path: '/api/projects/:id/planning/export/jobs', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: 'M0 异步导出任务骨架，Feature Flag 默认关闭；worker 未接线，无对拍基线。' },
+  { file: 'planning/routes.ts', method: 'GET', path: '/api/projects/:id/planning/delivery/templates', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: 'M1 交付文件包模板清单，Feature Flag 默认关闭；字段装配在进程内完成，无对拍基线。' },
+  { file: 'planning/routes.ts', method: 'GET', path: '/api/projects/:id/planning/delivery/files', auth: 'tenant', response: 'json', coverage: 'out-of-scope', reason: 'M1 交付文件生成记录（进程内骨架），无对拍基线。' },
+  { file: 'planning/routes.ts', method: 'GET', path: '/api/projects/:id/planning/delivery/pack.zip', auth: 'tenant', response: 'export', coverage: 'out-of-scope', reason: 'M1 交付文件整包 ZIP，Feature Flag 默认关闭；二进制不落业务 store，无对拍基线。' },
+  { file: 'planning/routes.ts', method: 'GET', path: '/api/projects/:id/planning/delivery/:template', auth: 'tenant', response: 'export', coverage: 'out-of-scope', reason: 'M1 单份交付模板 DOCX，Feature Flag 默认关闭；二进制不落业务 store，无对拍基线。' },
 
   // ─────────── visual/routes.ts（6 条）───────────
   { file: 'visual/routes.ts', method: 'GET', path: '/api/projects/:id/visual', auth: 'tenant', response: 'json', coverage: 'probed', probe: 'visual-get' },
@@ -250,9 +254,9 @@ export const DYNAMIC_ROUTES = [
   { file: 'planning/course-drafts.ts', line: 245, method: 'POST', path: '/api/projects/:id/planning/course-drafts', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
   { file: 'planning/course-drafts.ts', line: 246, method: 'POST', path: '/api/projects/:id/planning/course-drafts/discard', auth: 'agent', response: 'json', coverage: 'out-of-scope', reason: courseStateReason },
   // planning/routes.ts:276/280 —— handbooks 常量拼接 + for-of ['', '/render']
-  { file: 'planning/routes.ts', line: 276, method: 'GET', path: '/api/projects/:id/planning/handbooks/:audience', auth: 'tenant', response: 'json', coverage: 'probed', probe: 'handbook-get' },
-  { file: 'planning/routes.ts', line: 276, method: 'GET', path: '/api/projects/:id/planning/handbooks/:audience/render', auth: 'tenant', response: 'json', coverage: 'probed', probe: 'handbook-render' },
-  { file: 'planning/routes.ts', line: 280, method: 'PATCH', path: '/api/projects/:id/planning/handbooks/:audience', auth: 'tenant', response: 'json', coverage: 'write', reason: '基线构造已走该路由的真实写路径（写不通基线即失败），写效果由读面对拍覆盖；写响应回显服务端生成的时间戳/修订号等不稳定值，响应体本身不比（handbook-get/handbook-render 探针覆盖读面）' },
+  { file: 'planning/routes.ts', line: 306, method: 'GET', path: '/api/projects/:id/planning/handbooks/:audience', auth: 'tenant', response: 'json', coverage: 'probed', probe: 'handbook-get' },
+  { file: 'planning/routes.ts', line: 306, method: 'GET', path: '/api/projects/:id/planning/handbooks/:audience/render', auth: 'tenant', response: 'json', coverage: 'probed', probe: 'handbook-render' },
+  { file: 'planning/routes.ts', line: 310, method: 'PATCH', path: '/api/projects/:id/planning/handbooks/:audience', auth: 'tenant', response: 'json', coverage: 'write', reason: '基线构造已走该路由的真实写路径（写不通基线即失败），写效果由读面对拍覆盖；写响应回显服务端生成的时间戳/修订号等不稳定值，响应体本身不比（handbook-get/handbook-render 探针覆盖读面）' },
   // planning/handbook-files.ts:31/38 —— route 常量拼接
   { file: 'planning/handbook-files.ts', line: 31, method: 'GET', path: '/api/projects/:id/planning/handbooks/:audience/files/:edition/:digest', auth: 'tenant', response: 'binary', coverage: 'probed-error', probe: 'handbook-file-missing', note: 'fixture 无手册入库文件——错误形态两侧一致' },
   { file: 'planning/handbook-files.ts', line: 38, method: 'POST', path: '/api/projects/:id/planning/handbooks/:audience/files/:edition/:digest', auth: 'tenant', response: 'json', coverage: 'write', reason: '手册文件入库是二进制存储语义（文件不落业务 store 读面）；缺失形态由 handbook-file-missing 负控探针覆盖' },
@@ -299,7 +303,7 @@ export const DYNAMIC_ROUTES = [
 /** 机器枚举对照表：catalog 必须解释 grep 扫到的每一处注册（含动态）。
  *  catalog-probe.mjs 会重新扫描 src/ 并与本表对账——漏解释即失败。 */
 export const SCAN_EXPECTED = {
-  literalCount: 178,
+  literalCount: 182,
   dynamicSites: [
     { file: 'studio/desk/bundle.ts', line: 61, catalogedAs: 'POST …/desk/bundle' },
     { file: 'studio/desk/paid.ts', line: 233, catalogedAs: 'POST …/desk-worker/claim' },
@@ -322,8 +326,8 @@ export const SCAN_EXPECTED = {
     { file: 'studio/press.ts', line: 228, catalogedAs: 'GET …/press/:jobId/:file（DYNAMIC_ROUTES）' },
     { file: 'planning/handbook-files.ts', line: 31, catalogedAs: 'GET …/handbooks/:audience/files/:edition/:digest（DYNAMIC_ROUTES）' },
     { file: 'planning/handbook-files.ts', line: 38, catalogedAs: 'POST …/handbooks/:audience/files/:edition/:digest（DYNAMIC_ROUTES）' },
-    { file: 'planning/routes.ts', line: 303, catalogedAs: 'GET …/handbooks/:audience (+/render)（DYNAMIC_ROUTES）' },
-    { file: 'planning/routes.ts', line: 307, catalogedAs: 'PATCH …/handbooks/:audience（DYNAMIC_ROUTES）' },
+    { file: 'planning/routes.ts', line: 306, catalogedAs: 'GET …/handbooks/:audience (+/render)（DYNAMIC_ROUTES）' },
+    { file: 'planning/routes.ts', line: 310, catalogedAs: 'PATCH …/handbooks/:audience（DYNAMIC_ROUTES）' },
     { file: 'planning/student-a5/authoring-routes.ts', line: 64, catalogedAs: 'GET …/student-a5（DYNAMIC_ROUTES）' },
     { file: 'planning/student-a5/authoring-routes.ts', line: 77, catalogedAs: 'PUT …/student-a5（DYNAMIC_ROUTES）' },
     { file: 'student-a5/delivery/paid-routes.ts', line: 70, catalogedAs: 'GET …/student-a5/art（DYNAMIC_ROUTES）' },
@@ -337,7 +341,7 @@ export const SCAN_EXPECTED = {
     { file: 'learning/routes.ts', line: 396, catalogedAs: 'POST /api/learning/methods/:name/{pin,lock}（DYNAMIC_ROUTES，flagRoute 模板字面量）' },
     { file: 'learning/admin-routes.ts', line: 273, catalogedAs: 'POST /internal/learning/admin（DYNAMIC_ROUTES，ADMIN_PATH 常量拼接）' },
   ],
-  totalRegistrations: 213,
+  totalRegistrations: 217,
 };
 
 /** 统计（catalog-probe 输出与 PR 说明引用）。 */

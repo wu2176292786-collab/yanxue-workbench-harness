@@ -20,6 +20,8 @@ export const FEATURE_FLAGS = {
   exportAudit: { label: '导出审计日志', stage: 'M0' },
   /** 长耗时导出异步任务 + 失败重试 + 下载中心（骨架，默认关闭）。 */
   asyncExport: { label: '异步导出与下载中心', stage: 'M0' },
+  /** 交付文件包：家长/教师/校方高频模板单份导出与整包 ZIP（M1，默认关闭，按租户灰度）。 */
+  deliveryPack: { label: '交付文件包', stage: 'M1' },
 } as const;
 
 export type FeatureFlagKey = keyof typeof FEATURE_FLAGS;

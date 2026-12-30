@@ -10,6 +10,7 @@ import { actorOf } from '../browser-proof.ts';
 import { carryStudentA5Review, studentA5Summary } from './student-a5/state.ts';
 import { registerHandbookFiles } from './handbook-files.ts';
 import { registerA5Delivery } from '../student-a5/delivery/index.ts';
+import { registerDeliveryRoutes } from './delivery-routes.ts';
 /**
  * 研学策划工作台路由，全部挂在项目下面：/api/projects/:id/planning/*。
  *
@@ -160,6 +161,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     mapConfigured: ctx.map?.configured ?? false,
     suggestions: suggestionViews(doc),
     courseLocks: courseLockView(doc, await courseAccess(req, project, ctx.roleInWorkspace)),
+    deliveryPack: isFeatureEnabled(flags, 'deliveryPack', project.tenantId),
   });
   const hub = (): PlanningHubBridge => {
     if (!ctx.hub) throw new HttpError(503, 'context_store_unavailable', '企业资料库没有配置');
@@ -298,6 +300,7 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
   // 手册操作只返回一个受众的视图，不能经幂等重放或无变化分支返回全量预算和通讯录。
   registerHandbookFiles(app, ctx, load);
   registerA5Delivery(app, { a5DraftTenant, load, ctx, store, now });
+  registerDeliveryRoutes(app, { load, flags, auditStore, jobQueue, now });
   const handbooks = '/api/projects/:id/planning/handbooks/:audience';
   const audienceFor = (req: FastifyRequest) => audienceOf((req.params as { audience: unknown }).audience);
   for (const suffix of ['', '/render']) app.get(handbooks + suffix, async req => {
