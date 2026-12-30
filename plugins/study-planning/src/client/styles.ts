@@ -404,6 +404,34 @@ textarea.sp-input { resize: vertical; }
 .sp-hub-form-row .sp-form-field { flex: 0 1 180px; }
 .sp-hub-form-row .sp-btn small { margin-left: 2px; font-size: 11.5px; }
 .sp-hub-form .sp-form-actions { flex-wrap: wrap; }
+/* M3 下一步行动中心 */
+.sp-actions { width:100%; max-width:1000px; margin:0 auto 10px; display:flex; flex-direction:column; gap:10px; padding:0 var(--sp-pad); }
+.sp-layer-strip { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:10px; }
+.sp-layer { background:#fff; border:1px solid var(--sp-line); border-radius:14px; padding:10px 12px; display:flex; flex-direction:column; gap:4px; }
+.sp-layer-head { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:13px; }
+.sp-layer-progress { font-size:12px; color:var(--sp-muted); }
+.sp-layer-missing { font-size:12px; color:#7A4610; margin:0; }
+.sp-layer-error .sp-layer-head b { color:var(--sp-red); }
+.sp-action-group { background:#fff; border:1px solid var(--sp-line); border-radius:14px; overflow:hidden; }
+.sp-action-group > summary { display:flex; align-items:center; gap:8px; padding:10px 12px; cursor:pointer; font-size:13.5px; }
+.sp-action-group > ul { list-style:none; margin:0; padding:0 12px 10px; }
+.sp-action { display:flex; gap:10px; padding:10px 0; border-top:1px solid var(--sp-line); flex-wrap:wrap; }
+.sp-action-strong { border-left:3px solid var(--sp-red); padding-left:10px; }
+.sp-action-main { flex:1; min-width:240px; display:flex; flex-direction:column; gap:4px; }
+.sp-action-title { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:13.5px; }
+.sp-action-detail { margin:0; font-size:12.5px; color:var(--sp-muted); }
+.sp-action-impacts { display:flex; gap:6px; flex-wrap:wrap; }
+.sp-action-actions { display:flex; gap:6px; flex-wrap:wrap; align-items:flex-start; }
+.sp-action-group.error > summary b { color:var(--sp-red); }
+.sp-action-group.warn > summary b { color:#7A4610; }
+.sp-action-group.info > summary b { color:#5B6B7F; }
+.sp-action-group.green > summary b { color:#167244; }
+.sp-diff { margin-top:8px; padding:10px 12px; border:1px solid var(--sp-line); border-radius:14px; background:#fff; display:flex; flex-direction:column; gap:8px; }
+.sp-diff-head { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:13px; }
+.sp-diff-table { width:100%; border-collapse:collapse; font-size:12.5px; }
+.sp-diff-table th, .sp-diff-table td { text-align:left; padding:5px 8px; border-top:1px solid var(--sp-line); vertical-align:top; }
+.sp-diff-table th { color:var(--sp-muted); font-weight:600; }
+@media (max-width: 720px) { .sp-layer-strip { grid-template-columns:1fr; } }
 @media (prefers-reduced-motion: reduce) {
   .sp-hub, [data-dockkit-strip]:has(.sp-tab-title) [data-dockkit-tab], .sp-root *, .sp-root *::before, .sp-root *::after { transition: none !important; animation: none !important; }
 }

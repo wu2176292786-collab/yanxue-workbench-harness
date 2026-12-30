@@ -75,6 +75,9 @@ export const REQUIREMENT_FIELDS: Record<string, FieldSpec> = {
 
 export type FieldSource = 'project' | 'user' | 'agent' | 'document';
 export const FIELD_SOURCES: FieldSource[] = ['project', 'user', 'agent', 'document'];
+export const FIELD_SOURCE_LABEL: Record<FieldSource, string> = {
+  project: '项目资料', user: '手动填写', agent: 'Agent 填写', document: '文件提取',
+};
 export type Actor = 'user' | 'agent';
 
 export interface RequirementField {
@@ -311,6 +314,69 @@ export interface TransportRoute {
   routeDepRevision: number;
   note: string | null;
 }
+
+/**
+ * 分层必填规则（M3）：字段按业务用途分三层，而不是只保留一组核心字段。
+ * 清单按任务卡原文落地；「政策口径」项没有对应字段，标注待确认，
+ * 业务口径（收费口径、教师费用口径、名单隐私规则）不在代码里写默认值。
+ */
+export type RequiredLayerKey = 'quote' | 'resource' | 'execution';
+
+export interface RequiredLayerItem {
+  /** 需求字段键，或 policy:<名称> / resource:<类别> / derived:<名称>。 */
+  ref: string;
+  label: string;
+  kind: 'field' | 'resource' | 'policy' | 'derived';
+  /** kind=field 时对应的需求字段键。 */
+  field?: string;
+  /** kind=resource 时对应的资源类别。 */
+  category?: ResourceCategory;
+  /** 政策口径项：规则待与校方/机构确认，不补默认值。 */
+  pendingConfirmation?: boolean;
+  stage: StageKey;
+}
+
+export const REQUIREMENT_LAYERS: Record<RequiredLayerKey, { label: string; note: string; items: RequiredLayerItem[] }> = {
+  quote: {
+    label: '报价前必填',
+    note: '这些信息不齐时，内部成本和对外报价口径都不完整；待确认项先保留草案状态。',
+    items: [
+      { ref: 'startDate', label: '开始日期', kind: 'field', field: 'startDate', stage: 'requirements' },
+      { ref: 'endDate', label: '结束日期', kind: 'field', field: 'endDate', stage: 'requirements' },
+      { ref: 'students', label: '学生人数', kind: 'field', field: 'students', stage: 'requirements' },
+      { ref: 'teachers', label: '教师人数', kind: 'field', field: 'teachers', stage: 'requirements' },
+      { ref: 'schoolStage', label: '学段', kind: 'field', field: 'schoolStage', stage: 'requirements' },
+      { ref: 'destination', label: '目的地', kind: 'field', field: 'destination', stage: 'requirements' },
+      { ref: 'budgetPerHead', label: '人均预算', kind: 'field', field: 'budgetPerHead', stage: 'requirements' },
+      { ref: 'budgetBasis', label: '收费口径', kind: 'field', field: 'budgetBasis', stage: 'requirements' },
+      { ref: 'policy:teacherFeeBasis', label: '教师费用口径', kind: 'policy', pendingConfirmation: true, stage: 'requirements' },
+    ],
+  },
+  resource: {
+    label: '资源确认前必填',
+    note: '用车、用餐、住宿、场馆、导师、保险和联系人落实后，资源阶段才算确认。',
+    items: [
+      { ref: 'resource:transport', label: '用车', kind: 'resource', category: 'transport', stage: 'resources' },
+      { ref: 'resource:catering', label: '用餐', kind: 'resource', category: 'catering', stage: 'resources' },
+      { ref: 'resource:lodging', label: '住宿', kind: 'resource', category: 'lodging', stage: 'resources' },
+      { ref: 'resource:base', label: '场馆', kind: 'resource', category: 'base', stage: 'resources' },
+      { ref: 'resource:mentor', label: '导师', kind: 'resource', category: 'mentor', stage: 'resources' },
+      { ref: 'resource:insurance', label: '保险', kind: 'resource', category: 'insurance', stage: 'resources' },
+      { ref: 'contact', label: '项目联系人', kind: 'field', field: 'contact', stage: 'requirements' },
+    ],
+  },
+  execution: {
+    label: '执行前必填',
+    note: '带队执行前必须落实分组、应急联络、集合安排、特殊照护和家长同意书。',
+    items: [
+      { ref: 'groupList', label: '分组名单', kind: 'derived', stage: 'curriculum' },
+      { ref: 'contact', label: '紧急联系人', kind: 'field', field: 'contact', stage: 'requirements' },
+      { ref: 'policy:meetingArrangement', label: '集合安排', kind: 'policy', pendingConfirmation: true, stage: 'requirements' },
+      { ref: 'specialCare', label: '特殊照护要求', kind: 'field', field: 'specialCare', stage: 'requirements' },
+      { ref: 'policy:parentConsent', label: '家长同意书', kind: 'policy', pendingConfirmation: true, stage: 'delivery' },
+    ],
+  },
+};
 
 export const REVIEW_LEVELS = ['error', 'warning', 'suggestion'] as const;
 export interface ReviewIssue {

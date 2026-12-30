@@ -26,6 +26,8 @@ import { HttpError } from '../errors.ts';
 import type { ProjectRecord } from '../projects/store.ts';
 import { budgetCsv } from './budget.ts';
 import { budgetXlsx, bundleZip, exportDraftReason, proposalDocx, proposalMarkdown, proposalStatus } from './export.ts';
+import { impactModules } from './dependency.ts';
+import { diffRequirements } from './diff.ts';
 import { ARTIFACT_LABEL, LIMITS, STAGES, STAGE_LABEL, appendEvent, isIsoDate, newId, parseDecimal, seedDoc, upgradeDoc, type Actor, type PlanningDoc, type PriceSource, type StageKey } from './model.ts';
 import { hubItemStatus, hubItems, hubLocked, type HubItemStatus, type HubLookup, type PlanningHubBridge } from './hub.ts';
 import { AHEAD_STAGES, applyPatch, stageGate, beijingDay, projectWriteBack, recordReview, registerArtifact, snapshotOf, stageViews, type AheadStage } from './service.ts';
@@ -442,6 +444,27 @@ export function registerPlanningRoutes(app: FastifyInstance, ctx: PlanningRouteC
     await ctx.assertProjectWrite(req, project);
     reply.header('cache-control', 'private, no-store');
     return { versions: await store().history(project.projectId) };
+  });
+
+  /** 对比某个历史版本与当前版本的需求字段：前后值、来源、时间和受影响模块（M3）。 */
+  app.get('/api/projects/:id/planning/diff', async (req) => {
+    userOnly(actorOf(req), '查看版本对比');
+    const { project, doc } = await load(req);
+    await ctx.assertProjectWrite(req, project);
+    const query = req.query as { revision?: string };
+    const target = Number(query.revision);
+    if (!Number.isInteger(target) || target < 0 || target >= doc.revision)
+      throw new HttpError(400, 'invalid_diff', '要对比的版本号不正确');
+    const base = target === 0 ? null : await store().snapshot(project.projectId, target);
+    if (target > 0 && (!base || base.revision !== target)) throw new HttpError(404, 'revision_missing', '该历史版本不可用');
+    const fields = diffRequirements(base ? upgradeDoc(base) : null, doc);
+    const changed = new Set(fields.map((f) => f.dep));
+    return {
+      baseRevision: target,
+      currentRevision: doc.revision,
+      fields,
+      impacts: impactModules(changed),
+    };
   });
 
   app.post('/api/projects/:id/planning/restore', async req => mutate(req, async (current, body, actor) => {

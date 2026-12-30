@@ -28,7 +28,9 @@ export interface WorkspaceProjectRow {
   updatedAt: number;
 }
 
-export type TodoKind = '方案确认' | '清单确认' | '审核' | '交付';
+export type TodoKind = '方案确认' | '清单确认' | '审核' | '交付' | '需求补充' | '成本核对' | '资源确认' | '成果复核' | '可导出';
+
+export type TodoSeverity = 'blocker' | 'warning' | 'info' | 'ready';
 
 export interface WorkspaceTodoRow {
   id: string;
@@ -38,6 +40,10 @@ export interface WorkspaceTodoRow {
   projectId: string;
   projectName: string;
   priority: number;
+  /** M3 行动中心严重度；旧后端不返回时为 undefined。 */
+  severity?: TodoSeverity;
+  /** M3 直达的策划阶段（requirements / curriculum / resources / proposal / handbook / delivery）。 */
+  targetStage?: string;
 }
 
 export interface ScheduleRow {
