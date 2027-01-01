@@ -177,6 +177,46 @@ trailer << >>
   assert.equal(result.partial, false);
 });
 
+test('pdf: wide CID codes stay whole when the font CMap also maps their low bytes', async () => {
+  const { extractPdfText } = await import('../src/extract/pdf.ts');
+  // WPS-style subset: the same ToUnicode maps ASCII bytes (<001C> → "9",
+  // <0010> → "-") and the two-byte glyph <1C10> → "无". Width selection must
+  // compare coverage, not mapped-character count: splitting into two ASCII
+  // glyphs yields more characters but corrupts the text.
+  const cmap = `/CIDInit /ProcSet findresource begin
+12 dict begin
+begincmap
+1 begincodespacerange
+<0000> <FFFF>
+endcodespacerange
+3 beginbfchar
+<0010> <002D>
+<001C> <0039>
+<1C10> <65E0>
+endbfchar
+endcmap
+end`;
+  const content = 'BT /FT12 24 Tf 100 700 Td <1C10> Tj ET';
+  const pdf = `%PDF-1.4
+3 0 obj << /Type /Page /Contents 4 0 R /Resources << /Font << /FT12 5 0 R >> >> >> endobj
+4 0 obj << /Length ${content.length} >>
+stream
+${content}
+endstream
+endobj
+5 0 obj << /Type /Font /Subtype /Type0 /Encoding /Identity-H /ToUnicode 6 0 R >> endobj
+6 0 obj << /Length ${cmap.length} >>
+stream
+${cmap}
+endstream
+endobj
+%%EOF`;
+  const result = extractPdfText(Buffer.from(pdf, 'latin1'));
+  assert.equal(result.text.trim(), '无');
+  assert.equal(result.stats.unmappedGlyphs, 0);
+  assert.equal(result.partial, false);
+});
+
 test('pdf: empty/image-only input reports partial honestly', async () => {
   const { extractPdfText } = await import('../src/extract/pdf.ts');
   const result = extractPdfText(Buffer.from('%PDF-1.4\n1 0 obj <<>> endobj\n%%EOF', 'latin1'));
