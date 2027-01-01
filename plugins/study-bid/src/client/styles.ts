@@ -60,6 +60,7 @@ export const BID_CSS = String.raw`
 .bid-banner-info { background: #EEF3FF; color: #2D4FA8; border-color: #D6E1FB; }
 .bid-banner-warn { background: #FFF5E5; color: #9A5B00; border-color: #FBE0B4; }
 .bid-banner-error { background: #FDECEB; color: #A8241C; border-color: #F7C9C5; }
+.bid-banner a { color: inherit; font-weight: 700; text-decoration: underline; }
 
 .bid-tag { display: inline-flex; align-items: center; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 6px; background: var(--bg); color: var(--sub); border: 1px solid var(--line); }
 .bid-tag-protect { background: #FFF1E4; color: #B3600A; border-color: #FBD9B4; }
@@ -160,6 +161,16 @@ export const BID_CSS = String.raw`
 .bid-detail-meta { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--sub); }
 .bid-editor { display: flex; flex-direction: column; gap: 8px; border-top: 1px dashed var(--line); padding-top: 10px; }
 .bid-editor-tip { font-size: 12px; color: var(--sub); line-height: 1.6; }
+
+/* 方案生成 */
+.bid-draft-meta { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; font-size: 12px; color: var(--sub); }
+.bid-draft-meta strong { color: var(--text); }
+.bid-draft-warnings { display: flex; flex-direction: column; gap: 8px; }
+.bid-draft-section { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--sh-soft); padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
+.bid-draft-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
+.bid-draft-section-title { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; }
+.bid-draft-sources { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.bid-draft-pre { margin: 0; max-height: 420px; overflow: auto; background: #FAFAFC; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 1.7; font-family: var(--font); white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; tab-size: 2; color: #2A2A32; }
 
 /* 登录门 */
 .bid-login-wrap { min-height: 480px; display: flex; align-items: center; justify-content: center; padding: 24px; font-family: var(--font); }
