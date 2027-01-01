@@ -343,13 +343,6 @@ function decodeHexGlyphs(bytes: Buffer, cmap: Map<number, string>): { text: stri
   return decodeAtWidth(bytes, 1, cmap);
 }
 
-function fontCmapHasWideCodes(cmap: Map<number, string>): boolean {
-  let wide = 0;
-  let narrow = 0;
-  for (const k of cmap.keys()) (k > 0xff ? wide++ : narrow++);
-  return wide > narrow;
-}
-
 function decodeUtf16beLoose(bytes: Buffer): string {
   let s = '';
   for (let i = 0; i + 1 < bytes.length; i += 2) {
@@ -531,12 +524,7 @@ export function extractPdfText(buf: Buffer): PdfTextResult {
       }
       const fontCmap = currentFont ? fontCmaps.get(currentFont) : undefined;
       if (fontCmap) {
-        const width = fontCmapHasWideCodes(fontCmap) ? 2 : 1;
-        // Try the width suggested by the cmap first, then the other — coverage decides.
-        const primary = decodeAtWidth(strTok.bytes, width, fontCmap);
-        const altWidth = width === 2 ? 1 : 2;
-        const alt = strTok.bytes.length % altWidth === 0 || altWidth === 1 ? decodeAtWidth(strTok.bytes, altWidth, fontCmap) : { text: '', mapped: 0, unmapped: 1 };
-        const pick = primary.mapped >= alt.mapped ? primary : alt;
+        const pick = decodeHexGlyphs(strTok.bytes, fontCmap);
         if (pick.mapped > 0) {
           stats.unmappedGlyphs += pick.unmapped;
           return pick.text;
