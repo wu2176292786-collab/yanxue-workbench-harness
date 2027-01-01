@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "id": "bid-extraction-18",
+  "version": "1.0.0",
+  "description": "研学标书 18 项结构化提取基准：3 份真实招标 PDF、151 条确定性金标检查。检测模型能否在固定提示词、切块与归一化下抽对关键事实。仅衡量结构化抽取，不衡量方案正文写作。",
+  "dataset": {
+    "corpus": "corpus.json",
+    "files": {
+      "corpus.json": "8d2128129d1c3509d2c21081e8359c867c041d1ec15d8ace4ec0635f31f477da",
+      "gold/shaanxi-2025-yanxue.json": "6f45f2df143ee391460984b83f496dcc1be7216016d840220fc382f7ea42bdee",
+      "gold/yongzhou-2026-yanxue.json": "e0bea455c18eb9a272ceda6873b0b2b5d1b9c85103ba766e8a466f2547f17bd7",
+      "gold/yongzhou-2026-yanxue-second.json": "cbd7f5d411b18b2476b9e2da81910978331f1d8168307c17309b7b81824c5ad7"
+    }
+  },
+  "protocol": {
+    "promptVersion": "v2",
+    "chunkChars": 24000,
+    "temperature": 0.1,
+    "itemsPerSample": 18
+  },
+  "gates": [
+    { "metric": "parserLossChecks", "op": "eq", "target": 0 },
+    { "metric": "criticalRecall", "op": "gte", "target": 1 },
+    { "metric": "recall", "op": "gte", "target": 0.95 },
+    { "metric": "highRecall", "op": "gte", "target": 0.95 },
+    { "metric": "precision", "op": "gte", "target": 0.95 },
+    { "metric": "itemCoverage", "op": "gte", "target": 0.95 }
+  ],
+  "reference": {
+    "model": "minimax-code/DeepSeek-Flash",
+    "displayName": "DeepSeek V4.1 Flash",
+    "run": "bid-eval-live-20270101-051337",
+    "recordedAt": "2027-01-01",
+    "metrics": {
+      "parserLossChecks": 0,
+      "criticalRecall": 1,
+      "highRecall": 0.9743589743589743,
+      "normalRecall": 0.9629629629629629,
+      "recall": 0.9801324503311258,
+      "sourceAvailableRecall": 0.9801324503311258,
+      "precision": 0.9866666666666667,
+      "itemCoverage": 0.9814814814814815
+    }
+  }
+}

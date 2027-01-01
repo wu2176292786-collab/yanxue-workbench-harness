@@ -5,6 +5,7 @@
 import { BID_ITEM_BY_ID } from '../analysis/tasks.ts';
 import { BID_ITEM_IDS, type BidItemId } from '../types.ts';
 import type {
+  BenchmarkMetric,
   BuildReportInput,
   CheckResultEntry,
   CheckScore,
@@ -15,6 +16,7 @@ import type {
   FailureKind,
   GoldCheck,
   GoldSample,
+  ItemErrorEntry,
   ItemStats,
   Metrics,
   SampleStats,
@@ -326,6 +328,7 @@ export function buildReport(input: BuildReportInput): EvalReport {
 
   const allEntries: CheckResultEntry[] = [];
   const failures: FailureEntry[] = [];
+  const itemErrors: ItemErrorEntry[] = [];
   const failureCounts: Record<FailureKind, number> = { model_error: 0, missing_value: 0, wrong_value: 0, parser_loss: 0 };
   const perSample: SampleStats[] = [];
   const itemEntries = new Map<BidItemId, CheckResultEntry[]>(BID_ITEM_IDS.map((id) => [id, []]));
@@ -341,6 +344,16 @@ export function buildReport(input: BuildReportInput): EvalReport {
     const gold = goldBySample.get(run.sampleId);
     if (!gold) throw new Error(`buildReport：缺少金标准样本：${run.sampleId}`);
     const itemById = new Map(run.items.map((item) => [item.itemId, item]));
+    for (const item of run.items) {
+      if (item.status !== 'error') continue;
+      itemErrors.push({
+        sampleId: run.sampleId,
+        itemId: item.itemId,
+        calls: item.calls,
+        durationMs: item.durationMs,
+        error: item.error ?? '未知错误',
+      });
+    }
     const entries: CheckResultEntry[] = [];
     for (const check of gold.checks) {
       if (!itemEntries.has(check.itemId)) {
@@ -471,6 +484,7 @@ export function buildReport(input: BuildReportInput): EvalReport {
     failureCounts,
     failures,
     checks: allEntries,
+    itemErrors,
   };
 }
 
@@ -482,6 +496,36 @@ function pct(value: number | null | undefined): string {
 
 function cell(value: string): string {
   return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
+}
+
+const RATE_BENCHMARK_METRICS: ReadonlySet<BenchmarkMetric> = new Set([
+  'criticalRecall',
+  'highRecall',
+  'normalRecall',
+  'recall',
+  'sourceAvailableRecall',
+  'precision',
+  'itemCoverage',
+]);
+
+function benchmarkValue(metric: BenchmarkMetric, value: number | null | undefined): string {
+  if (value === null || value === undefined) return '—';
+  return RATE_BENCHMARK_METRICS.has(metric) ? pct(value) : String(value);
+}
+
+function benchmarkRequirement(gate: { metric: BenchmarkMetric; op: 'eq' | 'gte'; target: number }): string {
+  const symbol = gate.op === 'eq' ? '=' : '≥';
+  return `${symbol} ${benchmarkValue(gate.metric, gate.target)}`;
+}
+
+function benchmarkDelta(metric: BenchmarkMetric, actual: number | null, reference: number | undefined): string {
+  if (actual === null || reference === undefined) return '—';
+  if (RATE_BENCHMARK_METRICS.has(metric)) {
+    const points = (actual - reference) * 100;
+    return `${points >= 0 ? '+' : ''}${points.toFixed(1)} pp`;
+  }
+  const delta = actual - reference;
+  return `${delta >= 0 ? '+' : ''}${delta}`;
 }
 
 const FAILURE_KIND_LABEL: Record<FailureKind, string> = {
@@ -503,6 +547,34 @@ export function renderMarkdownReport(report: EvalReport): string {
   lines.push(`- 样本数：${totals.samples}`);
   lines.push(`- 金标检查项：${totals.checks}`);
   lines.push('');
+  if (report.benchmark) {
+    const benchmark = report.benchmark;
+    lines.push('## Benchmark 判定', '');
+    lines.push(`- Benchmark：\`${benchmark.id}@${benchmark.version}\``);
+    lines.push(`- 运行模式：${benchmark.mode}`);
+    lines.push(`- 判定：**${benchmark.passed ? 'PASS' : 'FAIL'}**${benchmark.mode === 'mock' ? '（Mock 运行永远不算通过）' : '（仅代表本次运行）'}`);
+    lines.push('');
+    lines.push('| 指标 | 门槛 | 本次实测 | 结果 |');
+    lines.push('|---|---|---|---|');
+    for (const gate of benchmark.gates) {
+      lines.push(`| ${gate.metric} | ${benchmarkRequirement(gate)} | ${benchmarkValue(gate.metric, gate.actual)} | ${gate.passed ? 'PASS' : 'FAIL'} |`);
+    }
+    lines.push('');
+    if (benchmark.reference) {
+      const reference = benchmark.reference;
+      lines.push(`### 参考基线（历史单次运行，不参与本次判定）`, '');
+      lines.push(`- 模型：${reference.displayName}（\`${reference.model}\`）`);
+      lines.push(`- 记录：${reference.recordedAt} · \`${reference.run}\``);
+      lines.push('');
+      lines.push('| 指标 | 参考 | 本次 | 差值（本次 - 参考） |');
+      lines.push('|---|---|---|---|');
+      for (const gate of benchmark.gates) {
+        const baseline = reference.metrics[gate.metric];
+        lines.push(`| ${gate.metric} | ${benchmarkValue(gate.metric, baseline)} | ${benchmarkValue(gate.metric, gate.actual)} | ${benchmarkDelta(gate.metric, gate.actual, baseline)} |`);
+      }
+      lines.push('');
+    }
+  }
   lines.push(
     '> 口径说明：精度（precision）只对金标检查覆盖的字段计算，未标注的字段即使漏抽或抽错也不扣分，'
     + '因此 precision 只是“已抽取值与金标不矛盾”的乐观指标，不等同于字段级精确率。'
@@ -591,6 +663,17 @@ export function renderMarkdownReport(report: EvalReport): string {
     if (report.failures.length > TOP_FAILURES_IN_MARKDOWN) {
       lines.push(`其余 ${report.failures.length - TOP_FAILURES_IN_MARKDOWN} 条见 JSON 报告的 \`failures\` 字段。`, '');
     }
+  }
+
+  const itemErrors = report.itemErrors ?? [];
+  if (itemErrors.length > 0) {
+    lines.push(`### 失败调用错误（共 ${itemErrors.length} 项，已脱敏）`, '');
+    lines.push('| 样本 | 解析项 | 调用 | 耗时(ms) | 错误 |');
+    lines.push('|---|---|---|---|---|');
+    for (const itemError of itemErrors) {
+      lines.push(`| ${cell(itemError.sampleId)} | ${itemError.itemId} | ${itemError.calls} | ${itemError.durationMs} | ${cell(itemError.error)} |`);
+    }
+    lines.push('');
   }
 
   return `${lines.join('\n')}\n`;

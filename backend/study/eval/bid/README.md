@@ -4,7 +4,8 @@
 
 用一套可重复、确定性的评测衡量「十八项招标解析」在真实招标文件上的抽取质量：
 
-- **调用链路与生产一致**：同一套 `BID_ITEMS` 的 system/user 提示词、`segmentText` 切块（默认 `config.bid.analysisChunkChars` = 24000）、`maxTokens 4096` / `temperature 0.1`、`salvageJson`、逐块 `def.normalize`、`mergeResults` 合并、最终 `def.normalize`；按 `BID_ITEM_IDS` 注册顺序对每个样本跑满 18 项。
+- **调用链路与生产一致**：同一套 `BID_ITEMS` 的 system/user 提示词、`segmentText` 切块（默认 `config.bid.analysisChunkChars` = 24000）、`temperature 0.1`、`salvageJson`、逐块 `def.normalize`、`mergeResults` 合并、最终 `def.normalize`；按 `BID_ITEM_IDS` 注册顺序对每个样本跑满 18 项。`LiveBidLlm` 不向上游传 `max_tokens`，由推理模型自行决定输出预算；连接失败与 HTTP 408/425/429/5xx 最多有限重试 2 次。
+- **Benchmark 可判定**：`benchmark.json` 固定数据集哈希、协议与通过门槛；报告附带 PASS/FAIL、逐门实测、参考基线与 `itemErrors`，详见 `eval/bid/BENCHMARK.md`。
 - **评分不调用任何 LLM 裁判**：只对整理好的金标要点做正则检查，同样输入永远得到同样的分数。
 - **区分解析损失与模型失误**：每条检查都会在样本解析出的 Markdown 里查一遍要点是否存在（`sourceAvailable`）；源文里找不到的要点记 `parser_loss`，不归咎模型，并单独给出源文本可得召回。
 - **对 PDF 断行鲁棒**：匹配前去掉候选字段文本与解析 Markdown 两边的全部 Unicode 空白，金标正则可以直接写 `四天三晚`、`2025年07月18日` 这类跨行拆开的词。
@@ -16,6 +17,8 @@
 backend/study/
   eval/bid/
     corpus.json              样本清单（版本化：PDF 来源 URL、字节数、sha256、金标文件名）
+    benchmark.json           Benchmark 定义：固定文件哈希、协议、通过门槛与参考基线
+    BENCHMARK.md             Benchmark 口径、门槛、运行方法与模型结果
     gold/<goldFile>          每个样本的金标要点检查（GoldSample）
     cache/                   PDF 缓存（gitignore；--prepare 下载并校验）
     runs/                    评测报告 bid-eval-<mode>-<YYYYMMDD-HHMMSS>.json / .md（gitignore）
@@ -23,6 +26,7 @@ backend/study/
     types.ts                 评测领域类型
     scorer.ts                纯函数：resolveFieldText / normalizeForMatch / isSourceAvailable / scoreCheck / validateGoldSample / buildReport / renderMarkdownReport
     run.ts                   生产同构调用：runEvaluation / estimateCalls / safeErrorMessage
+    benchmark.ts             纯函数：validateBenchmarkManifest / evaluateBenchmark
   scripts/bid-eval.mjs       CLI
   test/bid-eval.test.mjs     离线测试（不下载 PDF、不依赖真实缓存与金标、不调用真实模型）
 ```
@@ -142,6 +146,12 @@ node scripts/bid-eval.mjs --estimate
 # 3) 默认离线 Mock 评测（零外呼）：写 eval/bid/runs/bid-eval-mock-<时间戳>.json 和 .md
 node scripts/bid-eval.mjs
 node scripts/bid-eval.mjs --sample shaanxi-2025-yanxue --out-dir /tmp/bid-eval-run
+
+# 4) 按 Benchmark 定义校准协议/哈希（Mock 演练永远 FAIL、退出码 2，不产生模型调用）
+node scripts/bid-eval.mjs --mode live --estimate --benchmark eval/bid/benchmark.json
+# 真实模型走 Benchmark：需 live 审批；换模型只改 ENHANCE_MODEL
+BID_LLM_MODE=live BID_EVAL_LIVE_APPROVED=1 ENHANCE_API_KEY=... \
+  node scripts/bid-eval.mjs --mode live --allow-live --benchmark eval/bid/benchmark.json
 ```
 
 参数：
@@ -155,10 +165,11 @@ node scripts/bid-eval.mjs --sample shaanxi-2025-yanxue --out-dir /tmp/bid-eval-r
 | `--allow-live` | 真实模型审批开关之一 |
 | `--out-dir <dir>` | 报告输出目录，默认 `eval/bid/runs` |
 | `--corpus <path>` | 覆盖清单路径；该清单所在目录下的 `gold/` 与 `cache/` 作为这份数据集的金标与缓存目录 |
+| `--benchmark <path>` | 使用 Benchmark 定义：核对协议与固定文件哈希，跑完整考卷，报告写判定；不能与 `--sample` 或 `--corpus` 同用。完整说明见 `BENCHMARK.md` |
 
 `--estimate` 需要先用缓存里的 PDF 解析出 Markdown 才能算切块数；如果缓存缺失会报错并提示 `--prepare`（不会自动下载）。只有显式 `--prepare` 且缓存缺失/无效时才会发起 PDF 下载；默认 Mock 评测在缓存齐全时不产生任何网络请求。
 
-退出码：评测完成并写出报告为 0（解析项失败会记入报告，不算命令错误）；参数、清单、金标、缓存、下载、PDF 解析、live 审批等错误为 1。
+退出码：评测完成并写出报告为 0（未启用 benchmark 时解析项失败只记入报告，不算命令错误）；启用 `--benchmark` 且完成但未通过门槛为 2（报告已写出）；参数、清单、Benchmark 协议或哈希不符、金标、缓存、下载、PDF 解析、live 审批等错误为 1。
 
 ## 真实模型评测（live）审批门与费用警告
 
@@ -192,6 +203,6 @@ BID_EVAL_LIVE_APPROVED=1 BID_LLM_MODE=live ENHANCE_API_KEY=... \
 - **`sourceAvailable` 是正则存在性启发式，不是解析正确性的证明**：它只看每条检查的 `match` 正则能否在去空白后的解析 Markdown 任意位置找到（忽略 `notMatch`），分不清三种情况：(a) 解析真的丢字、乱码或字形未映射；(b) 金标正则的写法与原文措辞/格式不一致（例如原文写「伍万元」而正则只认 `50,?000`）；(c) 该事实只出现在 PDF 的图片里、解析器本就不输出。命中只说明「去空白后的源文里有这段文本」，不说明它出现在正确位置或语义完整。因此 `parser_loss` 应读作「源文文本里找不到该要点，待人工确认是解析损失还是金标写法问题」，`sourceAvailableRecall` 是剔除了这类不可得检查后的召回，与端到端 `recall` 一起看才有意义。
 - 正则对措辞与格式敏感，不理解同义改写或数值等价（`50,000` 与 `50000`、`伍万元` 需要在 `match` 里自行兼容）；可能把等价写法误判为 `wrong_value`。去空白后字面空格无法匹配，若原文确实含空格而正则写了字面空格会判 `wrong_value`。
 - 路径解析把整个字段（含数组所有元素）拼成一段文本：一条检查的两个 `match` 可以分别命中不同数组元素，这是召回清单口径，不是字段级精确校验。
-- 逐项顺序调用，无并发、无重试；同一 `checks` 的 `model_error` 只说明该次运行失败。temperature 0.1 也不是确定性的，跨次/跨模型比较应重复运行并保留每次报告（`runs/`）。
+- 逐项顺序调用，无并发。`LiveBidLlm` 仅对连接失败与可重试 HTTP 状态最多再试 2 次（800 ms、2,500 ms）；超时、空输出、截断、输出 JSON/结构校验失败不重试。同一 `checks` 的 `model_error` 只说明该次运行失败，具体脱敏错误见报告 `itemErrors`。temperature 0.1 也不是确定性的，跨次/跨模型比较应重复运行并保留每次报告（`runs/`）。
 - 成本估算只统计用户消息中 Markdown 正文字符（切块 × 18），不含系统提示词、模板文字与输出 token；真实计费以模型供应商口径为准。
-- 仓库里没有、也不声称有任何真实 LLM 评测结果；`runs/` 被 gitignore，真实结果以实际运行产物为准。
+- `runs/` 被 gitignore，官方真实运行产物只在本机；已记录的真实指标、残余失败与限制见 `BASELINE.md` 与 `BENCHMARK.md`。`--benchmark` 只固定这一次 3 样本考卷，通过不表示稳定或可无人复核出稿。

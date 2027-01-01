@@ -152,6 +152,81 @@ export interface FailureEntry {
   actualExcerpt: string;
 }
 
+/** 某个解析项失败的调用级诊断（错误文本已脱敏并截断）。 */
+export interface ItemErrorEntry {
+  sampleId: string;
+  itemId: BidItemId;
+  calls: number;
+  durationMs: number;
+  error: string;
+}
+
+/** Benchmark 可判定的指标，均为 Totals 上的数值字段。 */
+export type BenchmarkMetric =
+  | 'parserLossChecks'
+  | 'criticalRecall'
+  | 'highRecall'
+  | 'normalRecall'
+  | 'recall'
+  | 'sourceAvailableRecall'
+  | 'precision'
+  | 'itemCoverage';
+
+export type BenchmarkGateOp = 'eq' | 'gte';
+
+export interface BenchmarkGate {
+  metric: BenchmarkMetric;
+  op: BenchmarkGateOp;
+  target: number;
+}
+
+export interface BenchmarkProtocol {
+  promptVersion: string;
+  chunkChars: number;
+  temperature: number;
+  itemsPerSample: number;
+}
+
+export interface BenchmarkReference {
+  model: string;
+  displayName: string;
+  run: string;
+  recordedAt: string;
+  metrics: Partial<Record<BenchmarkMetric, number>>;
+}
+
+export interface BenchmarkDatasetPin {
+  /** 相对 benchmark 定义文件所在目录的 corpus 路径。 */
+  corpus: string;
+  /** 相对路径 → 期望 sha256（小写十六进制）。必须至少固定 corpus 与所有金标文件。 */
+  files: Record<string, string>;
+}
+
+export interface BenchmarkManifest {
+  schemaVersion: 1;
+  id: string;
+  version: string;
+  description: string;
+  dataset: BenchmarkDatasetPin;
+  protocol: BenchmarkProtocol;
+  gates: BenchmarkGate[];
+  reference?: BenchmarkReference;
+}
+
+export interface BenchmarkGateResult extends BenchmarkGate {
+  actual: number | null;
+  passed: boolean;
+}
+
+export interface BenchmarkResult {
+  id: string;
+  version: string;
+  mode: EvalMode;
+  passed: boolean;
+  gates: BenchmarkGateResult[];
+  reference?: BenchmarkReference;
+}
+
 export interface EvalReport {
   schemaVersion: 1;
   mode: EvalMode;
@@ -167,6 +242,10 @@ export interface EvalReport {
   failures: FailureEntry[];
   /** 每个金标检查的逐条结果，保持样本顺序与金标内顺序。 */
   checks: CheckResultEntry[];
+  /** 调用级失败原因；即使错误检查落在 parser_loss 下也保留便于诊断模型路由问题。 */
+  itemErrors: ItemErrorEntry[];
+  /** 仅使用 --benchmark 运行时存在。 */
+  benchmark?: BenchmarkResult;
 }
 
 export interface BuildReportInput {

@@ -31,6 +31,7 @@ const {
   validateGoldSample,
 } = await import('../src/bid/eval/scorer.ts');
 const { runEvaluation, estimateCalls, safeErrorMessage } = await import('../src/bid/eval/run.ts');
+const { validateBenchmarkManifest, evaluateBenchmark, isSafeBenchmarkPath } = await import('../src/bid/eval/benchmark.ts');
 const { BID_ITEM_IDS } = await import('../src/bid/types.ts');
 const { BID_ITEM_BY_ID, PROMPT_VERSION } = await import('../src/bid/analysis/tasks.ts');
 const { parseSource } = await import('../src/bid/parse/parse.ts');
@@ -1325,6 +1326,287 @@ test('CLI --estimate：只输出 JSON 估算（配置名与是否已配置，不
     assert.equal(estimate.totalInputChars, mdLen * 18);
     assert.equal(Object.prototype.hasOwnProperty.call(estimate.model, 'apiKey'), false);
     assert.equal(existsSync(outDir), false); // 不写报告
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+// ---------------------------------------------------------------- benchmark
+
+function benchmarkRaw() {
+  return {
+    schemaVersion: 1,
+    id: 'fixture-bench',
+    version: '1.0.0',
+    description: '离线夹具基准',
+    dataset: {
+      corpus: 'corpus.json',
+      files: {
+        'corpus.json': 'a'.repeat(64),
+        'gold/a.json': 'b'.repeat(64),
+      },
+    },
+    protocol: { promptVersion: 'v2', chunkChars: 24_000, temperature: 0.1, itemsPerSample: 18 },
+    gates: [
+      { metric: 'parserLossChecks', op: 'eq', target: 0 },
+      { metric: 'criticalRecall', op: 'gte', target: 1 },
+      { metric: 'recall', op: 'gte', target: 0.95 },
+      { metric: 'highRecall', op: 'gte', target: 0.95 },
+      { metric: 'precision', op: 'gte', target: 0.95 },
+      { metric: 'itemCoverage', op: 'gte', target: 0.95 },
+    ],
+    reference: {
+      model: 'reference/model',
+      displayName: 'Reference Model',
+      run: 'fixture-run',
+      recordedAt: '2027-01-01',
+      metrics: { parserLossChecks: 0, criticalRecall: 1, recall: 0.95, highRecall: 0.95, precision: 0.95, itemCoverage: 0.95 },
+    },
+  };
+}
+
+function passingTotals() {
+  return {
+    ...buildFixtureReport().totals,
+    parserLossChecks: 0,
+    criticalRecall: 1,
+    recall: 0.98,
+    highRecall: 0.96,
+    precision: 0.98,
+    itemCoverage: 0.98,
+  };
+}
+
+test('Benchmark 定义校验：接受合法定义并拒绝错误版本、路径、哈希、协议与门槛', () => {
+  const valid = validateBenchmarkManifest(benchmarkRaw(), 'fixture');
+  assert.equal(valid.id, 'fixture-bench');
+  assert.equal(valid.version, '1.0.0');
+  assert.equal(valid.dataset.corpus, 'corpus.json');
+  assert.equal(valid.gates.length, 6);
+  assert.equal(valid.reference.displayName, 'Reference Model');
+  // 返回规范化副本，不共享输入引用。
+  const raw = benchmarkRaw();
+  const normalized = validateBenchmarkManifest(raw);
+  raw.gates[0].target = 99;
+  assert.equal(normalized.gates[0].target, 0);
+  // 纯路径守卫
+  for (const ok of ['corpus.json', 'gold/a.json', 'nested/dir/file.json']) assert.equal(isSafeBenchmarkPath(ok), true, ok);
+  for (const bad of ['/abs.json', '../escape.json', 'a/../b.json', 'a\\b.json', '', ' lead.json', './a.json', 'a//b.json']) {
+    assert.equal(isSafeBenchmarkPath(bad), false, bad);
+  }
+
+  const cases = [
+    ['schemaVersion 2', (r) => { r.schemaVersion = 2; }, /schemaVersion 必须为 1/],
+    ['空 id', (r) => { r.id = '  '; }, /\.id 必须是非空字符串/],
+    ['空版本', (r) => { r.version = ''; }, /\.version 必须是非空字符串/],
+    ['空描述', (r) => { r.description = ''; }, /\.description 必须是非空字符串/],
+    ['dataset 非对象', (r) => { r.dataset = []; }, /dataset 必须是对象/],
+    ['corpus 逃逸', (r) => { r.dataset.corpus = '../corpus.json'; }, /corpus 必须是定义目录内的相对路径/],
+    ['files 为空', (r) => { r.dataset.files = {}; }, /files 必须是非空对象/],
+    ['files 路径绝对', (r) => { r.dataset.files['/abs.json'] = 'c'.repeat(64); }, /路径不安全/],
+    ['files 哈希太短', (r) => { r.dataset.files['gold/a.json'] = 'abc'; }, /64 位小写十六进制 sha256/],
+    ['files 哈希大写', (r) => { r.dataset.files['gold/a.json'] = 'B'.repeat(64); }, /64 位小写十六进制 sha256/],
+    ['未固定 corpus', (r) => { delete r.dataset.files['corpus.json']; }, /必须固定 corpus 文件/],
+    ['protocol 非对象', (r) => { r.protocol = null; }, /protocol 必须是对象/],
+    ['空提示词版本', (r) => { r.protocol.promptVersion = ''; }, /promptVersion 必须是非空字符串/],
+    ['chunkChars 非整数', (r) => { r.protocol.chunkChars = 10.5; }, /chunkChars 必须是正整数/],
+    ['chunkChars 为 0', (r) => { r.protocol.chunkChars = 0; }, /chunkChars 必须是正整数/],
+    ['temperature 越界', (r) => { r.protocol.temperature = 2.1; }, /temperature 必须是 0 到 2/],
+    ['temperature NaN', (r) => { r.protocol.temperature = Number.NaN; }, /temperature 必须是 0 到 2/],
+    ['itemsPerSample 非整数', (r) => { r.protocol.itemsPerSample = 1.5; }, /itemsPerSample 必须是正整数/],
+    ['gates 为空', (r) => { r.gates = []; }, /gates 必须是非空数组/],
+    ['gates 非数组', (r) => { r.gates = {}; }, /gates 必须是非空数组/],
+    ['未知指标', (r) => { r.gates[0].metric = 'vibes'; }, /metric 未知/],
+    ['重复指标', (r) => { r.gates.push({ metric: 'recall', op: 'gte', target: 0.9 }); }, /metric 重复/],
+    ['未知操作符', (r) => { r.gates[0].op = 'lte'; }, /op 只能是 eq 或 gte/],
+    ['负目标', (r) => { r.gates[0].target = -1; }, /target 必须是非负有限数值/],
+    ['比例目标大于 1', (r) => { r.gates[2].target = 1.1; }, /比例指标必须在 0 到 1 之间/],
+    ['计数目标非整数', (r) => { r.gates[0].target = 0.5; }, /计数指标必须是整数/],
+    ['参考指标未知', (r) => { r.reference.metrics.madeUp = 1; }, /含未知指标/],
+    ['参考缺字段', (r) => { delete r.reference.model; }, /reference\.model 必须是非空字符串/],
+  ];
+  for (const [name, mutate, pattern] of cases) {
+    const r = benchmarkRaw();
+    mutate(r);
+    assert.throws(() => validateBenchmarkManifest(r, 'fixture'), pattern, name);
+  }
+  assert.throws(() => validateBenchmarkManifest([], 'fixture'), /顶层必须是对象/);
+});
+
+test('Benchmark 判定：所有门槛按实测决定，Mock 永不通过，参考基线不参与判定', () => {
+  const manifest = validateBenchmarkManifest(benchmarkRaw());
+  const pass = evaluateBenchmark(manifest, { mode: 'live', totals: passingTotals() });
+  assert.equal(pass.passed, true);
+  assert.equal(pass.id, 'fixture-bench');
+  assert.equal(pass.mode, 'live');
+  assert.equal(pass.gates.length, 6);
+  assert.equal(pass.gates.every((g) => g.passed), true);
+  assert.equal(pass.gates.find((g) => g.metric === 'recall').actual, 0.98);
+  assert.deepEqual(pass.reference, manifest.reference);
+
+  const failing = [
+    ['parserLossChecks', 1],
+    ['criticalRecall', 45 / 46],
+    ['recall', 0.949],
+    ['highRecall', 0.94],
+    ['precision', 0.94],
+    ['itemCoverage', 0.94],
+    ['precision', null],
+  ];
+  for (const [metric, value] of failing) {
+    const result = evaluateBenchmark(manifest, { mode: 'live', totals: { ...passingTotals(), [metric]: value } });
+    assert.equal(result.passed, false, `${metric}=${String(value)} 应不通过`);
+    assert.equal(result.gates.find((g) => g.metric === metric).passed, false, metric);
+    assert.equal(result.gates.filter((g) => !g.passed).length, 1, `${metric} 只应影响自己的门槛`);
+  }
+  // 边界：恰好等于 gte 门槛算通过；仅参考基线差异不影响判定。
+  const boundary = evaluateBenchmark(manifest, { mode: 'live', totals: { ...passingTotals(), recall: 0.95, highRecall: 0.95, precision: 0.95, itemCoverage: 0.95, criticalRecall: 1 } });
+  assert.equal(boundary.passed, true);
+  const aboveRef = evaluateBenchmark(manifest, { mode: 'live', totals: { ...passingTotals(), recall: 1 } });
+  assert.equal(aboveRef.passed, true);
+  // Mock 即使数值碰巧全过也不算通过。
+  const mock = evaluateBenchmark(manifest, { mode: 'mock', totals: passingTotals() });
+  assert.equal(mock.passed, false);
+  assert.equal(mock.gates.every((g) => g.passed), true);
+  // 缺 reference 的定义不携带基线。
+  const noRef = benchmarkRaw();
+  delete noRef.reference;
+  const resultNoRef = evaluateBenchmark(validateBenchmarkManifest(noRef), { mode: 'live', totals: passingTotals() });
+  assert.equal(Object.prototype.hasOwnProperty.call(resultNoRef, 'reference'), false);
+});
+
+test('报告渲染：Benchmark PASS/FAIL、门槛表、参考差值、失败调用错误，并记录 itemErrors', () => {
+  const manifest = validateBenchmarkManifest(benchmarkRaw());
+  const base = buildFixtureReport({ mode: 'live' });
+  assert.equal(base.itemErrors.length, 1);
+  assert.equal(base.itemErrors[0].sampleId, 'B');
+  assert.equal(base.itemErrors[0].itemId, 'openBid');
+  assert.equal(base.itemErrors[0].calls, 1);
+  assert.equal(base.itemErrors[0].error, '模型调用失败，请稍后重试');
+  assert.equal(typeof base.itemErrors[0].durationMs, 'number');
+  const passReport = { ...base, benchmark: evaluateBenchmark(manifest, { mode: 'live', totals: passingTotals() }) };
+  const md = renderMarkdownReport(passReport);
+  assert.ok(md.includes('## Benchmark 判定'));
+  assert.ok(md.includes('- Benchmark：`fixture-bench@1.0.0`'));
+  assert.ok(md.includes('- 判定：**PASS**'));
+  assert.ok(md.includes('| parserLossChecks | = 0 | 0 | PASS |'));
+  assert.ok(md.includes('| recall | ≥ 95.0% | 98.0% | PASS |'));
+  assert.ok(md.includes('### 参考基线（历史单次运行，不参与本次判定）'));
+  assert.ok(md.includes('- 模型：Reference Model（`reference/model`）'));
+  assert.ok(md.includes('| recall | 95.0% | 98.0% | +3.0 pp |'));
+  assert.ok(md.includes('### 失败调用错误（共 1 项，已脱敏）'));
+  assert.ok(md.includes(`| B | openBid | 1 | ${base.itemErrors[0].durationMs} | 模型调用失败，请稍后重试 |`));
+
+  const failReport = { ...base, benchmark: evaluateBenchmark(manifest, { mode: 'live', totals: { ...passingTotals(), recall: 0.94 } }) };
+  const failMd = renderMarkdownReport(failReport);
+  assert.ok(failMd.includes('- 判定：**FAIL**'));
+  assert.ok(failMd.includes('| recall | ≥ 95.0% | 94.0% | FAIL |'));
+  assert.ok(failMd.includes('| recall | 95.0% | 94.0% | -1.0 pp |'));
+  const mockMd = renderMarkdownReport({ ...base, mode: 'mock', benchmark: evaluateBenchmark(manifest, { mode: 'mock', totals: passingTotals() }) });
+  assert.ok(mockMd.includes('- 判定：**FAIL**（Mock 运行永远不算通过）'));
+  // 不带 benchmark 的旧用法不出现判定区。
+  assert.equal(base.benchmark, undefined);
+  assert.equal(md.includes('Benchmark 判定'), true);
+  assert.equal(renderMarkdownReport(base).includes('Benchmark 判定'), false);
+});
+
+test('CLI --benchmark：校验协议与文件哈希后跑完整基准，报告写判定并以退出码 2 表示未通过', () => {
+  const dir = makeTempDataset();
+  try {
+    const pdf = buildTinyPdf('Tender document Mock budget 50,000 yuan');
+    writeFileSync(join(dir, 'cache', 'fixture.pdf'), pdf);
+    writeManifest(dir, [
+      {
+        id: 'fixture-1',
+        title: '离线夹具样本',
+        filename: 'fixture.pdf',
+        sourceUrl: 'https://example.invalid/never-fetched.pdf',
+        sha256: sha256Hex(pdf),
+        bytes: pdf.length,
+        goldFile: 'fixture-1.json',
+      },
+    ]);
+    const gold = {
+      sampleId: 'fixture-1',
+      title: '离线夹具样本',
+      checks: [
+        { id: 'mock-name', itemId: 'projectInfo', path: 'projectName', severity: 'critical', description: 'Mock 占位项目名', match: ['Mock'] },
+      ],
+    };
+    const goldPath = join(dir, 'gold', 'fixture-1.json');
+    writeFileSync(goldPath, JSON.stringify(gold, null, 2));
+    const manifest = benchmarkRaw();
+    manifest.id = 'cli-fixture';
+    manifest.protocol.promptVersion = PROMPT_VERSION;
+    manifest.dataset.files = {
+      'corpus.json': sha256Hex(readFileSync(join(dir, 'corpus.json'))),
+      'gold/fixture-1.json': sha256Hex(readFileSync(goldPath)),
+    };
+    const benchmarkPath = join(dir, 'benchmark.json');
+    writeFileSync(benchmarkPath, JSON.stringify(manifest, null, 2));
+    const outDir = join(dir, 'runs');
+
+    // 与 --sample / --corpus 互斥，且不写报告。
+    const withSample = runCli(['--benchmark', benchmarkPath, '--sample', 'fixture-1', '--out-dir', outDir]);
+    assert.equal(withSample.status, 1);
+    assert.match(withSample.stderr, /必须跑完整基准数据集/);
+    const withCorpus = runCli(['--benchmark', benchmarkPath, '--corpus', join(dir, 'corpus.json'), '--out-dir', outDir]);
+    assert.equal(withCorpus.status, 1);
+    assert.match(withCorpus.stderr, /不能同时使用 --corpus/);
+    assert.equal(existsSync(outDir), false);
+
+    // Mock 不是合格基准运行：报告仍写出，判定 FAIL，退出码 2。
+    const res = runCli(['--mode', 'mock', '--benchmark', benchmarkPath, '--out-dir', outDir]);
+    assert.equal(res.status, 2, `${res.stdout}\n${res.stderr}`);
+    assert.ok(res.stdout.includes('[bid-eval] benchmark=cli-fixture@1.0.0 判定=FAIL 通过门槛='));
+    const files = readdirSync(outDir).sort();
+    assert.equal(files.length, 2, files.join(', '));
+    const jsonName = files.find((f) => f.endsWith('.json'));
+    const mdName = files.find((f) => f.endsWith('.md'));
+    const report = JSON.parse(readFileSync(join(outDir, jsonName), 'utf8'));
+    assert.equal(report.benchmark.id, 'cli-fixture');
+    assert.equal(report.benchmark.version, '1.0.0');
+    assert.equal(report.benchmark.mode, 'mock');
+    assert.equal(report.benchmark.passed, false);
+    assert.equal(report.benchmark.gates.length, 6);
+    assert.equal(report.benchmark.reference.displayName, 'Reference Model');
+    assert.ok(Array.isArray(report.itemErrors));
+    const md = readFileSync(join(outDir, mdName), 'utf8');
+    assert.ok(md.includes('## Benchmark 判定'));
+    assert.ok(md.includes('- 判定：**FAIL**（Mock 运行永远不算通过）'));
+
+    // 金标被改：哈希校验失败，不进入评测、不写报告。
+    const outTampered = join(dir, 'runs-tampered');
+    writeFileSync(goldPath, JSON.stringify({ ...gold, title: '被篡改' }, null, 2));
+    const tampered = runCli(['--mode', 'mock', '--benchmark', benchmarkPath, '--out-dir', outTampered]);
+    assert.equal(tampered.status, 1);
+    assert.match(tampered.stderr, /Benchmark 数据集校验失败/);
+    assert.match(tampered.stderr, /gold\/fixture-1\.json sha256 不一致/);
+    assert.equal(existsSync(outTampered), false);
+    writeFileSync(goldPath, JSON.stringify(gold, null, 2));
+
+    // 协议漂移：提示词版本不符，在解析/调用前拒绝。
+    const outProtocol = join(dir, 'runs-protocol');
+    const stale = { ...manifest, protocol: { ...manifest.protocol, promptVersion: 'v1' } };
+    const stalePath = join(dir, 'benchmark-stale.json');
+    writeFileSync(stalePath, JSON.stringify(stale, null, 2));
+    const protocol = runCli(['--mode', 'mock', '--benchmark', stalePath, '--out-dir', outProtocol]);
+    assert.equal(protocol.status, 1);
+    assert.match(protocol.stderr, /Benchmark 协议与当前代码不一致/);
+    assert.match(protocol.stderr, /提示词版本：定义要求 v1，当前代码 v2/);
+    assert.equal(existsSync(outProtocol), false);
+
+    // 金标未固定：即使 corpus 固定了也拒绝。
+    const outUnpinned = join(dir, 'runs-unpinned');
+    const unpinned = { ...manifest, dataset: { corpus: 'corpus.json', files: { 'corpus.json': manifest.dataset.files['corpus.json'] } } };
+    const unpinnedPath = join(dir, 'benchmark-unpinned.json');
+    writeFileSync(unpinnedPath, JSON.stringify(unpinned, null, 2));
+    const missing = runCli(['--mode', 'mock', '--benchmark', unpinnedPath, '--out-dir', outUnpinned]);
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /未固定以下金标文件/);
+    assert.match(missing.stderr, /gold\/fixture-1\.json/);
+    assert.equal(existsSync(outUnpinned), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

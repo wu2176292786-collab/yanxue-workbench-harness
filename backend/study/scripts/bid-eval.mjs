@@ -23,14 +23,15 @@ import { PROMPT_VERSION } from '../src/bid/analysis/tasks.ts';
 import { resolveBidLlm } from '../src/bid/analysis/llm.ts';
 import { textLlmConfigured } from '../src/plans/llm.ts';
 import { parseSource } from '../src/bid/parse/parse.ts';
-import { estimateCalls, runEvaluation } from '../src/bid/eval/run.ts';
+import { EVAL_TEMPERATURE, estimateCalls, runEvaluation } from '../src/bid/eval/run.ts';
+import { evaluateBenchmark, validateBenchmarkManifest } from '../src/bid/eval/benchmark.ts';
 import { buildReport, renderMarkdownReport, validateGoldSample } from '../src/bid/eval/scorer.ts';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const STUDY_ROOT = resolve(SCRIPT_DIR, '..');
 const DEFAULT_CORPUS = join(STUDY_ROOT, 'eval', 'bid', 'corpus.json');
 const DEFAULT_OUT_DIR = join(STUDY_ROOT, 'eval', 'bid', 'runs');
-const USAGE = '用法：node scripts/bid-eval.mjs [--mode mock|live] [--sample <id>]... [--prepare] [--estimate] [--allow-live] [--out-dir <dir>] [--corpus <path>]';
+const USAGE = '用法：node scripts/bid-eval.mjs [--mode mock|live] [--benchmark <path>] [--sample <id>]... [--prepare] [--estimate] [--allow-live] [--out-dir <dir>] [--corpus <path>]';
 const BROWSER_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 const DOWNLOAD_TIMEOUT_MS = 120_000;
 const PARSE_TIMEOUT_MS = 30_000;
@@ -51,6 +52,7 @@ function parseArgs(argv) {
     allowLive: false,
     outDir: null,
     corpus: null,
+    benchmark: null,
     help: false,
   };
   // 支持 --flag=value 形式。
@@ -94,6 +96,9 @@ function parseArgs(argv) {
         break;
       case '--corpus':
         opts.corpus = resolve(takeValue());
+        break;
+      case '--benchmark':
+        opts.benchmark = resolve(takeValue());
         break;
       case '--help':
       case '-h':
@@ -369,6 +374,63 @@ async function parseSamples(samples, cacheDir) {
   return parsed;
 }
 
+// ---------------------------------------------------------------- benchmark
+
+/** Benchmark 协议必须与当前生产代码一致，任何漂移都在缓存/模型调用之前拒绝。 */
+function assertBenchmarkProtocol(benchmark) {
+  const problems = [];
+  if (benchmark.protocol.promptVersion !== PROMPT_VERSION) {
+    problems.push(`提示词版本：定义要求 ${benchmark.protocol.promptVersion}，当前代码 ${PROMPT_VERSION}`);
+  }
+  if (benchmark.protocol.chunkChars !== config.bid.analysisChunkChars) {
+    problems.push(`chunkChars：定义要求 ${benchmark.protocol.chunkChars}，当前运行配置 ${config.bid.analysisChunkChars}`);
+  }
+  if (benchmark.protocol.temperature !== EVAL_TEMPERATURE) {
+    problems.push(`temperature：定义要求 ${benchmark.protocol.temperature}，当前评测代码 ${EVAL_TEMPERATURE}`);
+  }
+  if (benchmark.protocol.itemsPerSample !== BID_ITEM_IDS.length) {
+    problems.push(`itemsPerSample：定义要求 ${benchmark.protocol.itemsPerSample}，当前注册表 ${BID_ITEM_IDS.length}`);
+  }
+  if (problems.length > 0) {
+    throw new Error(`Benchmark 协议与当前代码不一致，拒绝运行（未调用模型）：\n${problems.map((p) => `  - ${p}`).join('\n')}`);
+  }
+}
+
+/** 在读取金标或调用模型之前，逐个核对 Benchmark 固定的 corpus 与金标字节哈希。 */
+function verifyBenchmarkPins(benchmark, benchmarkPath) {
+  const benchmarkDir = dirname(benchmarkPath);
+  const problems = [];
+  for (const [rel, expected] of Object.entries(benchmark.dataset.files)) {
+    const path = resolve(benchmarkDir, rel);
+    let buf;
+    try {
+      if (!statSync(path).isFile()) throw new Error('不是普通文件');
+      buf = readFileSync(path);
+    } catch (err) {
+      problems.push(`${rel} 无法读取（${err?.code ?? err?.message ?? err}）`);
+      continue;
+    }
+    const actual = createHash('sha256').update(buf).digest('hex');
+    if (actual !== expected) problems.push(`${rel} sha256 不一致（期望 ${expected}，实际 ${actual}）`);
+  }
+  if (problems.length > 0) {
+    throw new Error(`Benchmark 数据集校验失败，拒绝运行（未调用模型）：\n${problems.map((p) => `  - ${p}`).join('\n')}`);
+  }
+}
+
+/** corpus 里每个样本的金标也必须在 dataset.files 里有固定哈希，防止可改金标。 */
+function assertGoldPinsComplete(benchmark, benchmarkPath, datasetDir, samples) {
+  const benchmarkDir = dirname(benchmarkPath);
+  const missing = [];
+  for (const sample of samples) {
+    const rel = relative(benchmarkDir, resolve(datasetDir, 'gold', sample.goldFile));
+    if (!Object.prototype.hasOwnProperty.call(benchmark.dataset.files, rel)) missing.push(rel);
+  }
+  if (missing.length > 0) {
+    throw new Error(`Benchmark 定义未固定以下金标文件，拒绝运行（未调用模型）：${missing.join(', ')}`);
+  }
+}
+
 // ---------------------------------------------------------------- estimate / report
 
 function buildEstimate(opts, parsed) {
@@ -422,6 +484,14 @@ function printSummary(report, jsonPath, mdPath) {
       `[bid-eval] 检查=${t.checks} 命中=${t.hits} 缺失=${t.misses} 错误=${t.wrongs} 召回=${percent(t.recall)} 源文本可得召回=${percent(t.sourceAvailableRecall)} 精度=${percent(t.precision)} 关键项召回=${percent(t.criticalRecall)}`,
       `[bid-eval] 失败分类：parser_loss=${report.failureCounts.parser_loss} model_error=${report.failureCounts.model_error} missing_value=${report.failureCounts.missing_value} wrong_value=${report.failureCounts.wrong_value}`,
       `[bid-eval] 解析损失 parserLossChecks=${t.parserLossChecks}（源文本缺该要点的匹配，不计入模型失误）`,
+      ...(report.benchmark
+        ? [
+            `[bid-eval] benchmark=${report.benchmark.id}@${report.benchmark.version} 判定=${report.benchmark.passed ? 'PASS' : 'FAIL'} 通过门槛=${report.benchmark.gates.filter((g) => g.passed).length}/${report.benchmark.gates.length}`,
+            ...report.benchmark.gates
+              .filter((g) => !g.passed)
+              .map((g) => `[bid-eval] benchmark 未通过：${g.metric} 实测=${g.actual ?? '—'} 要求 ${g.op === 'eq' ? '=' : '≥'} ${g.target}`),
+          ]
+        : []),
       `JSON: ${jsonPath}`,
       `Markdown: ${mdPath}`,
     ].join('\n'),
@@ -441,13 +511,25 @@ async function main() {
   // --estimate 不发任何模型请求，因此不要求 live 审批。
   if (opts.mode === 'live' && !opts.estimate) liveGuard(opts);
 
-  const corpusPath = opts.corpus ?? DEFAULT_CORPUS;
+  let benchmark = null;
+  let corpusPath;
+  if (opts.benchmark) {
+    if (opts.samples.length > 0) throw new Error('--benchmark 必须跑完整基准数据集，不能与 --sample 同用');
+    if (opts.corpus) throw new Error('--benchmark 已定义数据集，不能同时使用 --corpus');
+    benchmark = validateBenchmarkManifest(readJsonFile(opts.benchmark, 'Benchmark 定义'), opts.benchmark);
+    assertBenchmarkProtocol(benchmark);
+    verifyBenchmarkPins(benchmark, opts.benchmark);
+    corpusPath = resolve(dirname(opts.benchmark), benchmark.dataset.corpus);
+  } else {
+    corpusPath = opts.corpus ?? DEFAULT_CORPUS;
+  }
   const datasetDir = dirname(corpusPath);
   const goldDir = join(datasetDir, 'gold');
   const cacheDir = join(datasetDir, 'cache');
   const outDir = opts.outDir ?? DEFAULT_OUT_DIR;
 
   const manifest = validateCorpusManifest(readJsonFile(corpusPath, '评测清单'), corpusPath);
+  if (benchmark) assertGoldPinsComplete(benchmark, opts.benchmark, datasetDir, manifest.samples);
   let selected = manifest.samples;
   if (opts.samples.length > 0) {
     const known = new Set(manifest.samples.map((s) => s.id));
@@ -488,7 +570,7 @@ async function main() {
   const durationMs = Date.now() - startedAt;
   const generatedAt = new Date().toISOString();
   const modelLabel = resolveModelLabel(runs, opts.mode === 'live' ? config.enhance.model : 'mock-bid-llm');
-  const report = buildReport({
+  const baseReport = buildReport({
     mode: opts.mode,
     model: modelLabel,
     promptVersion: PROMPT_VERSION,
@@ -497,6 +579,7 @@ async function main() {
     durationMs,
     generatedAt,
   });
+  const report = benchmark ? { ...baseReport, benchmark: evaluateBenchmark(benchmark, baseReport) } : baseReport;
   const markdown = renderMarkdownReport(report);
 
   mkdirSync(outDir, { recursive: true });
@@ -507,6 +590,8 @@ async function main() {
   writeFileSync(mdPath, markdown, 'utf8');
 
   printSummary(report, jsonPath, mdPath);
+  // 评测完成但未过 Benchmark 门槛：报告已写出，以退出码 2 区分于 0 通过、1 运行错误。
+  if (report.benchmark && !report.benchmark.passed) process.exitCode = 2;
 }
 
 try {
