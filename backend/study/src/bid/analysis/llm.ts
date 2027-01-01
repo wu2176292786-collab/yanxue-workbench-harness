@@ -5,7 +5,7 @@
  *    task record was frozen with llmMode 'live' (which itself requires the
  *    process env BID_LLM_MODE=live).
  */
-import { callTextLlm } from '../../plans/llm.ts';
+import { callTextLlm, TextLlmError } from '../../plans/llm.ts';
 import { mockItemResult, parseMockItemId } from './mock.ts';
 
 export interface BidLlmRequest {
@@ -35,19 +35,41 @@ export class MockBidLlm implements BidLlm {
 }
 
 const LIVE_TIMEOUT_MS = 120_000;
+/** Wait before the 2nd and 3rd attempt for transient gateway/upstream failures only. */
+const LIVE_RETRY_DELAYS_MS: readonly number[] = [800, 2_500];
+
+export interface LiveBidLlmOptions {
+  retryDelaysMs?: readonly number[];
+  sleep?: (ms: number) => Promise<void>;
+}
 
 export class LiveBidLlm implements BidLlm {
+  private readonly retryDelaysMs: readonly number[];
+  private readonly sleep: (ms: number) => Promise<void>;
+
+  constructor(opts: LiveBidLlmOptions = {}) {
+    this.retryDelaysMs = opts.retryDelaysMs ?? LIVE_RETRY_DELAYS_MS;
+    this.sleep = opts.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  }
+
   async complete(req: BidLlmRequest): Promise<BidLlmResult> {
-    // Live models may be reasoning models whose visible answer starts only after
-    // hidden reasoning. A fixed output cap lets reasoning consume the budget and
-    // truncates the JSON, so leave max_tokens to the upstream model's own limit.
-    const res = await callTextLlm({
-      system: req.system,
-      user: req.user,
-      temperature: req.temperature ?? 0.1,
-      timeoutMs: LIVE_TIMEOUT_MS,
-    });
-    return { content: res.content, model: res.model, durationMs: res.durationMs };
+    for (let attempt = 0; ; attempt++) {
+      try {
+        // Live models may be reasoning models whose visible answer starts only after
+        // hidden reasoning. A fixed output cap lets reasoning consume the budget and
+        // truncates the JSON, so leave max_tokens to the upstream model's own limit.
+        const res = await callTextLlm({
+          system: req.system,
+          user: req.user,
+          temperature: req.temperature ?? 0.1,
+          timeoutMs: LIVE_TIMEOUT_MS,
+        });
+        return { content: res.content, model: res.model, durationMs: res.durationMs };
+      } catch (err) {
+        if (!(err instanceof TextLlmError) || !err.retryable || attempt >= this.retryDelaysMs.length) throw err;
+        await this.sleep(this.retryDelaysMs[attempt]!);
+      }
+    }
   }
 }
 
