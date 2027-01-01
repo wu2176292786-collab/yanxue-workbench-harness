@@ -3,8 +3,9 @@
 - 日期：2027-01-01
 - Mock 命令：`cd backend/study && node scripts/bid-eval.mjs --mode mock`
 - Mock 产物：`eval/bid/runs/bid-eval-mock-20270101-031306.json` 与同名 `.md`（`runs/` 不入库，可重跑复现）
-- 真实模型产物：最新为 v2 全量 `eval/bid/runs/bid-eval-live-20270101-051337.json` 与同名 `.md`；此前两轮是 `042119`（取消输出上限后）与 `040602`（仍带 4,096 上限）
+- 真实模型产物：DeepSeek V4.1 Flash 最新为 v2 全量 `eval/bid/runs/bid-eval-live-20270101-051337.json` 与同名 `.md`；此前两轮是 `042119`（取消输出上限后）与 `040602`（仍带 4,096 上限）。换模型 MiniMax-M4 的 Benchmark 首测见 `BENCHMARK.md` 与本机 `bid-eval-live-20270101-061837.{json,md}`，不并入本页 DeepSeek 各轮指标。
 - 提示词版本：当前 v2；Mock 标签 `mock-bid-llm`；真实模型标签 `minimax-code/DeepSeek-Flash`（magpie 显示名 DeepSeek V4.1 Flash）
+- Benchmark：`eval/bid/benchmark.json` 的 `bid-extraction-18@1.0.0` 固定本页 v2 的 3 样本、金标哈希、协议与六道门槛。DeepSeek V4.1 Flash 的 `051337` 结果六门均达线，作为历史参考基线；换模型对照与门槛定义见 `BENCHMARK.md`。
 - 结论口径：Mock 是链路与解析基线，不是模型准确率。真实模型负责 18 项结构化抽取，方案初稿由确定性汇编器据此排版，不是模型自由撰写投标正文。
 - 生产改动：`task/bid-harness-mvp`（PR #96）的 `b79378e1` 解析器字形修复、`08999bcd` 取消固定输出上限、`5280254b` 提示词 v2 与保证金归一化、`a33d3546` 瞬时失败有限重试；初稿汇编修复 `86661d60` 在 `task/bid-draft-generation`（PR #98）。评测分支（PR #97）已合入全部生产改动并更新断言。
 
@@ -168,7 +169,7 @@ v2 按样本：
 ## 测试与提交
 
 - `bid-harness`（PR #96，`task/bid-harness-mvp`）：`npx tsc --noEmit` 通过；`node --test 'test/bid-*.test.mjs'` 53/53 通过。
-- `bid-eval`（PR #97，`task/bid-extraction-eval`）：合入生产改动，CLI 端到端测试改为跟随 `PROMPT_VERSION` 而非硬编码 v1；`tsc --noEmit` 通过，评测测试 69/69 通过。
+- `bid-eval`（PR #97，`task/bid-extraction-eval`）：合入生产改动，CLI 端到端测试改为跟随 `PROMPT_VERSION` 而非硬编码 v1；新增 Benchmark 定义校验、门槛判定、报告渲染与 CLI 集成测试 4 个（`7173c69b`）；`tsc --noEmit` 通过，评测测试 20/20，标书全量 73/73 通过。
 - `bid-generation`（PR #98，`task/bid-draft-generation`）：合入生产改动并提交汇编器修复 `86661d60`；`tsc --noEmit` 通过，标书测试 72/72 通过（其中 `bid-draft.test.mjs` 19/19）。
 
 ## 口径与限制

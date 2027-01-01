@@ -102,8 +102,40 @@ DeepSeek V4.1 Flash（`minimax-code/DeepSeek-Flash`）2027-01-01 全量运行 `b
 | 模型 | 日期 | 运行报告 | 判定 | 项成功 | recall | criticalRecall | highRecall | normalRecall | precision | parserLoss |
 |---|---|---|---|---|---:|---:|---:|---:|---:|---:|
 | DeepSeek V4.1 Flash（`minimax-code/DeepSeek-Flash`） | 2027-01-01 | `bid-eval-live-20270101-051337` | 参考基线；六门均达线 | 53/54 | 98.0% | 100.0% | 97.4% | 96.3% | 98.7% | 0 |
+| MiniMax-M4（`minimax-code/MiniMax-M4`） | 2027-01-01 | `bid-eval-live-20270101-061837` | **FAIL**；3/6 门通过 | 52/54 | 92.1% | 91.3% | 93.6% | 88.9% | 99.3% | 0 |
 
-后续模型结果追加在 `eval/bid/BENCHMARK.md` 或 `BASELINE.md`，原始报告留在本机 gitignored `runs/`。
+原始报告留在本机 gitignored `runs/`，均为 v1.0.0 冻结口径下的单次全量。
+
+### MiniMax-M4 首测（2027-01-01）
+
+同一个本机 magpie 路由只把 `ENHANCE_MODEL` 换成 `minimax-code/MiniMax-M4`，协议、数据、判分未动。耗时 2,691,495 ms（44 分 51 秒，约参考基线 16 分 23 秒的 2.74 倍），实际 `llm.complete` 调用 107 次：有一个解析项在首块超时后按生产语义停止该项剩余块。
+
+逐门结果：
+
+| 门槛 | 要求 | 实测 | 结果 |
+|---|---:|---:|---|
+| parserLossChecks | = 0 | 0 | PASS |
+| criticalRecall | = 100% | 91.3%（42/46） | FAIL |
+| recall | ≥ 95% | 92.1%（139/151） | FAIL |
+| highRecall | ≥ 95% | 93.6%（73/78） | FAIL |
+| precision | ≥ 95% | 99.3%（139/140） | PASS |
+| itemCoverage | ≥ 95% | 96.3%（52/54） | PASS |
+
+按样本：
+
+| 样本 | 项成功/出错 | 命中/总 | recall | criticalRecall | highRecall | normalRecall | 耗时(ms) |
+|---|---|---|---:|---:|---:|---:|---:|
+| shaanxi-2025-yanxue | 18/0 | 47/47 | 100.0% | 100.0% | 100.0% | 100.0% | 838,211 |
+| yongzhou-2026-yanxue | 17/1 | 47/52 | 90.4% | 100.0% | 92.9% | 66.7% | 883,442 |
+| yongzhou-2026-yanxue-second | 17/1 | 45/52 | 86.5% | 73.3% | 89.3% | 100.0% | 969,838 |
+
+失败构成：`model_error=11`、`wrong_value=1`、`missing_value=0`、`parser_loss=0`。报告新增的 `itemErrors` 记下了两处调用级错误：
+
+1. **永州第一次 `serviceRequirements`：结构化输出不合约定。** 两段调用都返回后归一化报 `serviceRequirements.content 应为数组`，整项记失败，连带该样本服务需求的 5 条检查（high 2、normal 3）全部记 `model_error`。属于模型没有按提示词给出数组字段，不是路由失败；当前生产归一化遇错即整项失败，没有保留部分字段。
+2. **永州第二次 `discardedBids`：超时。** 第一块调用 120,022 ms 后报「文字模型这次想得太久，超时了」，超时不属于可重试错误，该项停在第一块、没有跑第二块，连带废标条款 6 条检查（critical 3、high 3）全部记 `model_error`。
+3. **永州第二次 `keyInfo` 的 1 条 critical `wrong_value` 是金标格式覆盖不足。** 官方摘录显示模型抽到 `获取竞争性磋商文件…2026年4月27日14:30（北京时间）` 等时间节点，其中包含 `2026年4月27日14:30`；冻结金标只接受 `2026年4月27日14时30分` 或 `2026-04-27T14:30` 这类写法，没覆盖「年月日 + 冒号时刻」。按冻结口径它记 `wrong_value`，官方分不变。敏感性仅作说明：若把这一条按语义等价的 `hit` 计，非官方结果为 hits 140、wrongs 0、recall 92.7%、criticalRecall 93.5%、highRecall 93.6%，precision 变成 100.0%（分母只有命中，更乐观）；**criticalRecall、recall、highRecall 三门仍不过，最终仍 FAIL**。下一版 Benchmark 应扩大日期的等价写法并重新评定，而不是在看到结果后修改 v1.0.0。
+
+结论：MiniMax-M4 在陕西样本 47/47 全中，precision 门槛也通过；但这次运行在永州两份出现结构化输出不合约定与超时，加上一条日期写法判负，未达到 v1.0.0 的三门召回线。按当前生产链路与 Benchmark，**DeepSeek V4.1 Flash 仍是更稳的选择**；该判断只覆盖这次单次运行，不代表模型全面能力排序。重试或重跑可能改变超时与偶发格式错误的结果，需重复运行才能估计稳定性。
 
 ## 6. 限制
 
