@@ -23,9 +23,16 @@
  */
 import { inflateSync } from 'node:zlib';
 
+/** Hard cap on a single inflated PDF stream (decompression-bomb guard; see ADR-0004). */
+export const MAX_PDF_STREAM_BYTES = 64 * 1024 * 1024;
+/** Hard cap on the cumulative inflated bytes across all streams of one document. */
+export const MAX_PDF_TOTAL_INFLATE_BYTES = 256 * 1024 * 1024;
+
 export interface PdfTextResult {
   text: string;
   partial: boolean;
+  /** True when inflation hit the decompression-bomb guard (distinct from a corrupt/partial stream). */
+  limitExceeded?: boolean;
   /** Diagnostic counters — surfaced in logs, not the API contract. */
   stats: { streams: number; inflated: number; cmapEntries: number; unmappedGlyphs: number; textOps: number };
 }
@@ -40,9 +47,11 @@ interface PdfStream {
 }
 
 /** Scan raw bytes for stream objects; decode FlateDecode when flagged. */
-function scanStreams(buf: Buffer): { streams: PdfStream[]; failures: number } {
+function scanStreams(buf: Buffer): { streams: PdfStream[]; failures: number; limitExceeded: boolean } {
   const streams: PdfStream[] = [];
   let failures = 0;
+  let limitExceeded = false;
+  let inflatedTotal = 0;
   const STREAM = Buffer.from('stream', 'ascii');
   const ENDSTREAM = Buffer.from('endstream', 'ascii');
   let pos = 0;
@@ -99,15 +108,22 @@ function scanStreams(buf: Buffer): { streams: PdfStream[]; failures: number } {
     let data = buf.subarray(dataStart, dataEnd);
     if (dictBytes.includes(Buffer.from('FlateDecode', 'ascii'))) {
       try {
-        data = inflateSync(data);
-      } catch {
+        data = inflateSync(data, { maxOutputLength: MAX_PDF_STREAM_BYTES });
+      } catch (err) {
+        if ((err as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') limitExceeded = true;
         failures += 1;
         continue;
+      }
+      inflatedTotal += data.length;
+      if (inflatedTotal > MAX_PDF_TOTAL_INFLATE_BYTES) {
+        limitExceeded = true;
+        failures += 1;
+        break;
       }
     }
     streams.push({ objNum, dictBytes, data: Buffer.from(data) });
   }
-  return { streams, failures };
+  return { streams, failures, limitExceeded };
 }
 
 // ---------------------------------------------------------------- ToUnicode CMaps
@@ -470,7 +486,7 @@ export function extractPdfText(buf: Buffer): PdfTextResult {
   if (!buf.subarray(0, 5).equals(Buffer.from('%PDF-', 'latin1'))) {
     return { text: '', partial: true, stats };
   }
-  const { streams, failures } = scanStreams(buf);
+  const { streams, failures, limitExceeded } = scanStreams(buf);
   stats.streams = streams.length;
   stats.inflated = streams.length;
 
@@ -657,5 +673,5 @@ export function extractPdfText(buf: Buffer): PdfTextResult {
     (sawCidEvidence && stats.unmappedGlyphs > 0) ||
     (stats.textOps > 0 && stats.unmappedGlyphs > stats.textOps);
 
-  return { text, partial, stats };
+  return { text, partial, stats, ...(limitExceeded ? { limitExceeded: true } : {}) };
 }

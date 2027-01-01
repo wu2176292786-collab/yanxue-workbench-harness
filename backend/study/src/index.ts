@@ -26,6 +26,11 @@ import { JsonlTelemetry } from './telemetry/index.ts';
 import { PgAuthStore, MemoryAuthStore, type AuthStore } from './auth/store.ts';
 import { selectSmsSender } from './auth/sms.ts';
 import { selectStorageDriver } from './storage/index.ts';
+import { JsonlBidStore, PostgresBidStore, type BidStore } from './bid/store.ts';
+import { JsonlTaskStore, type TaskStore } from './bid/tasks/task-store.ts';
+import { PostgresTaskStore } from './bid/tasks/pg-task-store.ts';
+import { createBidTaskStrategy } from './bid/tasks/strategy.ts';
+import { InProcessBidExecutor } from './bid/tasks/executor.ts';
 
 mkdirSync(DATA_DIR, { recursive: true });
 mkdirSync(FILES_DIR, { recursive: true });
@@ -40,6 +45,8 @@ async function main(): Promise<void> {
   let planningStore: PlanningStore;
   let contextStore: ContextStore;
   let visualStore: VisualStore;
+  let bidStore: BidStore;
+  let bidTaskStore: TaskStore;
   let authDriverName: string;
 
   if (config.databaseUrl) {
@@ -58,6 +65,8 @@ async function main(): Promise<void> {
     planningStore = new PostgresPlanningStore(pool);
     contextStore = new PostgresContextStore(pool);
     visualStore = new PostgresVisualStore(pool);
+    bidStore = new PostgresBidStore(pool);
+    bidTaskStore = new PostgresTaskStore(pool);
     authDriverName = 'postgres';
   } else {
     console.warn('[db] DATABASE_URL not set — JSONL stores + in-memory auth (dev mode; auth data lost on restart)');
@@ -69,6 +78,8 @@ async function main(): Promise<void> {
     planningStore = new JsonlPlanningStore(join(DATA_DIR, 'planning.jsonl'));
     contextStore = new JsonlContextStore(join(DATA_DIR, 'context.jsonl'));
     visualStore = new JsonlVisualStore(join(DATA_DIR, 'visual.jsonl'));
+    bidStore = new JsonlBidStore(join(DATA_DIR, 'bid.jsonl'));
+    bidTaskStore = new JsonlTaskStore(join(DATA_DIR, 'bid-tasks.jsonl'));
     authDriverName = 'memory';
   }
   if (templateStore.init) await templateStore.init();
@@ -76,6 +87,10 @@ async function main(): Promise<void> {
 
   const storage = selectStorageDriver();
   const smsSender = selectSmsSender();
+
+  // 研学标书后台任务：先恢复上次进程未落定的任务，再开始接收新请求。
+  const bidExecutor = new InProcessBidExecutor({ store: bidTaskStore, storage, strategy: createBidTaskStrategy({ bidStore }) });
+  await bidExecutor.sweep();
 
   const app = buildApp({
     storage,
@@ -89,6 +104,9 @@ async function main(): Promise<void> {
     planningStore,
     contextStore,
     visualStore,
+    bidStore,
+    bidTaskStore,
+    bidTaskExecutor: bidExecutor,
     // 使用埋点：只记元数据，落在数据目录里；YX_TELEMETRY=off 时不记。
     ...(process.env.YX_TELEMETRY === 'off' ? {} : { telemetry: new JsonlTelemetry(join(DATA_DIR, 'telemetry.jsonl')) }),
   });
@@ -105,9 +123,11 @@ async function main(): Promise<void> {
 
   const shutdown = async (): Promise<void> => {
     try {
+      await bidExecutor.close();
       await app.close();
       await templateStore.close?.();
       await assetStore.close?.();
+      await bidTaskStore.close().catch(() => undefined);
       if (pool) await pool.end();
     } finally {
       process.exit(0);

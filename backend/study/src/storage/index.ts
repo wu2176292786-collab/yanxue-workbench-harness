@@ -12,7 +12,7 @@
  * stay private; browsers follow the redirect transparently).
  */
 import { createHash, createHmac } from 'node:crypto';
-import { mkdirSync, existsSync, writeFileSync } from 'node:fs';
+import { mkdirSync, existsSync, writeFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { config, FILES_DIR, cosConfigured } from '../config.ts';
 
@@ -26,6 +26,8 @@ export interface StorageDriver {
   exists(key: string): boolean;
   /** Absolute local path for key — print-render needs real files. Null when not on disk. */
   localPath(key: string): string | null;
+  /** Remove local copy and best-effort remote object. */
+  delete?(key: string): Promise<boolean>;
 }
 
 // ---------------------------------------------------------------- local
@@ -49,6 +51,13 @@ export class LocalStorageDriver implements StorageDriver {
 
   localPath(key: string): string {
     return join(FILES_DIR, key);
+  }
+
+  async delete(key: string): Promise<boolean> {
+    const path = join(FILES_DIR, key);
+    if (!existsSync(path)) return false;
+    unlinkSync(path);
+    return true;
   }
 }
 
@@ -159,6 +168,36 @@ export class CosStorageDriver implements StorageDriver {
 
   localPath(key: string): string {
     return join(FILES_DIR, key);
+  }
+
+  async delete(key: string): Promise<boolean> {
+    const path = join(FILES_DIR, key);
+    let removedLocal = false;
+    if (existsSync(path)) {
+      unlinkSync(path);
+      removedLocal = true;
+    }
+    try {
+      const objectKey = this.objectKey(key);
+      const pathname = `/${objectKey.split('/').map(encodeURIComponent).join('/')}`;
+      const authorization = cosAuthorization({
+        method: 'delete',
+        pathname,
+        secretId: config.cos.secretId!,
+        secretKey: config.cos.secretKey!,
+        headers: { host: this.host },
+      });
+      const resp = await fetch(`https://${this.host}${pathname}`, {
+        method: 'DELETE',
+        headers: { authorization, host: this.host },
+      });
+      if (!resp.ok && resp.status !== 404) {
+        console.warn(`[storage] COS DELETE ${objectKey} failed: HTTP ${resp.status} (local copy removed=${removedLocal})`);
+      }
+    } catch (err) {
+      console.warn(`[storage] COS DELETE for ${key} failed: ${(err as Error).message}`);
+    }
+    return removedLocal;
   }
 
   /** Pre-signed GET URL (1h) — used by the /api/files redirect in COS mode. */
