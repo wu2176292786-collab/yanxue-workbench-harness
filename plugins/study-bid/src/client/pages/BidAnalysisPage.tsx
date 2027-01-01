@@ -341,6 +341,7 @@ export function BidAnalysisPage({ projectId, onAuthRequired, onLoggedOut }: { pr
         </div>
         <div className="bid-row">
           <a className="bid-btn" href={`#/study-bid/${projectId}/upload`}>上传与解析</a>
+          <a className="bid-btn bid-btn-primary" href={`#/study-bid/${projectId}/draft`}>下一步：方案生成</a>
           {onLoggedOut && <button type="button" className="bid-btn bid-btn-ghost" onClick={onLoggedOut}>退出登录</button>}
         </div>
       </header>

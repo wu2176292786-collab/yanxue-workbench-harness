@@ -36,7 +36,7 @@ export interface BidCaller {
 
 const pollUrl = (taskId: string): string => `/api/bid/tasks/${taskId}?since=0`;
 
-function requirePlainBody(body: unknown): Record<string, unknown> {
+export function requirePlainBody(body: unknown): Record<string, unknown> {
   if (!isPlainObject(body)) throw new BidHttpError(400, 'invalid_body', '请求体必须是 JSON 对象');
   return body;
 }
@@ -47,13 +47,13 @@ function toInt(value: unknown, fallback: number, min: number, max: number): numb
   return Math.max(min, Math.min(max, Math.floor(n)));
 }
 
-async function loadProject(deps: BidServiceDeps, ctx: BidCaller, id: string): Promise<BidProject> {
+export async function loadProject(deps: BidServiceDeps, ctx: BidCaller, id: string): Promise<BidProject> {
   const p = await deps.bidStore.getProject(id);
   if (!p || p.tenantId !== ctx.tenantId) throw new BidHttpError(404, 'bid_project_not_found', '找不到该标书项目');
   return p;
 }
 
-async function loadFileInProject(deps: BidServiceDeps, ctx: BidCaller, project: BidProject, fileId: unknown): Promise<BidFile> {
+export async function loadFileInProject(deps: BidServiceDeps, ctx: BidCaller, project: BidProject, fileId: unknown): Promise<BidFile> {
   if (typeof fileId !== 'string' || fileId.trim() === '') throw new BidHttpError(400, 'invalid_field', 'fileId 必填');
   const f = await deps.bidStore.getFile(fileId.trim());
   if (!f || f.projectId !== project.id || f.tenantId !== ctx.tenantId) throw new BidHttpError(404, 'bid_file_not_found', '找不到该文件');
@@ -72,7 +72,7 @@ export async function assertProjectWritable(deps: BidServiceDeps, ctx: BidCaller
   assertNotArchived(await loadProject(deps, ctx, projectId));
 }
 
-function assertNotArchived(project: BidProject): void {
+export function assertNotArchived(project: BidProject): void {
   if (project.archivedAt !== null) throw new BidHttpError(409, 'bid_project_archived', '项目已归档，不能再修改；如需继续请先恢复（当前版本不支持恢复）');
 }
 

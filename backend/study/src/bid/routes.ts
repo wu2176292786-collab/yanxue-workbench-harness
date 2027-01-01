@@ -14,6 +14,7 @@ import type { BidLlm } from './analysis/llm.ts';
 import type { BidTaskExecutor } from './tasks/types.ts';
 import type { GenerationTask, TaskStore } from './tasks/task-store.ts';
 import * as bidService from './service.ts';
+import * as bidDraftService from './draft/service.ts';
 import type { BidCaller, BidServiceDeps } from './service.ts';
 
 export interface BidRouteDeps {
@@ -170,6 +171,29 @@ export function registerBidRoutes(app: FastifyInstance, deps: BidRouteDeps): voi
   app.patch('/api/bid/projects/:id/analysis/items/:itemId', async (req, reply) => {
     const { id, itemId } = req.params as { id: string; itemId: string };
     const out = await bidService.patchAnalysisItem(serviceDeps(), callerOf(req), id, itemId, req.body);
+    return reply.status(200).send(out);
+  });
+
+  // ---- drafts (方案初稿) ----------------------------------------------------
+  app.post('/api/bid/projects/:id/drafts', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const out = await bidDraftService.generateDraft(serviceDeps(), callerOf(req), id, req.body);
+    return reply.status(200).send(out);
+  });
+
+  app.get('/api/bid/projects/:id/drafts/latest/download', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const out = await bidDraftService.downloadLatestDraft(serviceDeps(), callerOf(req), id);
+    return reply
+      .header('content-type', 'text/markdown; charset=utf-8')
+      .header('content-disposition', `attachment; filename="${out.filename}"`)
+      .status(200)
+      .send(out.markdown);
+  });
+
+  app.get('/api/bid/projects/:id/drafts/latest', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const out = await bidDraftService.getLatestDraft(serviceDeps(), callerOf(req), id);
     return reply.status(200).send(out);
   });
 

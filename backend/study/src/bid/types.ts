@@ -145,6 +145,27 @@ export interface BidTaskSummary {
   errorMessage?: string;
 }
 
+/** 方案初稿的一个章节；`sourceItems` 列出该章依据的解析项 id。 */
+export interface BidDraftSection {
+  id: string;
+  title: string;
+  markdown: string;
+  sourceItems: string[];
+}
+
+/** 方案初稿视图（持久化记录同形；不暴露 storage key / tenantId / userId）。 */
+export interface BidDraftView {
+  projectId: string;
+  fileId: string;
+  revision: number;
+  generatedAt: number;
+  title: string;
+  markdown: string;
+  sections: BidDraftSection[];
+  warnings: string[];
+  inputSignature: string;
+}
+
 export interface BidItemView {
   itemId: string;
   label: string;

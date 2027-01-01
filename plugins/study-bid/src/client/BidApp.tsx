@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { BidProjectsPage } from './pages/BidProjectsPage.tsx';
 import { BidUploadPage } from './pages/BidUploadPage.tsx';
 import { BidAnalysisPage } from './pages/BidAnalysisPage.tsx';
+import { BidDraftPage } from './pages/BidDraftPage.tsx';
 import { parseBidRoute } from './route.ts';
 
 function useBidRoute(): string[] {
@@ -26,6 +27,8 @@ export function BidApp() {
     page = <BidUploadPage key={segs[0]} projectId={segs[0]!} onAuthRequired={noop} />;
   } else if (segs.length === 2 && segs[1] === 'analysis') {
     page = <BidAnalysisPage key={segs[0]} projectId={segs[0]!} onAuthRequired={noop} />;
+  } else if (segs.length === 2 && segs[1] === 'draft') {
+    page = <BidDraftPage key={segs[0]} projectId={segs[0]!} onAuthRequired={noop} />;
   } else {
     page = (
       <div className="bid-page">

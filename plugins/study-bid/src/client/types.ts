@@ -34,6 +34,28 @@ export const BID_ITEM_STATUS_LABELS: Record<BidItemStatus, string> = {
   stale: '已过期',
 };
 
+/** 18 项关键信息的 itemId → 中文标签，顺序与后端 BID_ITEMS 注册表一致；用于展示 sourceItems / missing 的 itemId。 */
+export const BID_ITEM_LABELS: Record<string, string> = {
+  projectOverview: '项目概述',
+  projectInfo: '项目基本信息',
+  buyerInfo: '采购人信息',
+  serviceRequirements: '服务需求',
+  procurementList: '采购清单',
+  qualificationReview: '资格审查',
+  complianceCheck: '符合性审查',
+  responseFileRequirements: '投标文件要求',
+  keyInfo: '关键信息',
+  marginInfo: '保证金信息',
+  evaluationBid: '评标与定标',
+  techRequirements: '技术要求',
+  businessScoring: '商务评分',
+  discardedBids: '废标条款',
+  signingProcess: '签订流程',
+  terminationCondition: '终止条件',
+  openBid: '开标信息',
+  agentInfo: '代理服务费',
+};
+
 export interface BidProject {
   projectId: string;
   name: string;
@@ -176,6 +198,29 @@ export interface BidAnalysisCreateResult {
   poll: string;
   itemIds: string[];
   reused: boolean;
+}
+
+export interface BidDraftSection {
+  id: string;
+  title: string;
+  markdown: string;
+  sourceItems: string[];
+}
+
+export interface BidDraftView {
+  projectId: string;
+  fileId: string;
+  revision: number;
+  generatedAt: number;
+  title: string;
+  markdown: string;
+  sections: BidDraftSection[];
+  warnings: string[];
+  inputSignature: string;
+}
+
+export interface BidDraftGenerateResult {
+  draft: BidDraftView;
 }
 
 export interface BidUser {

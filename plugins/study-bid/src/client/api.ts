@@ -6,6 +6,8 @@
 import type {
   BidAnalysisCreateResult,
   BidAnalysisView,
+  BidDraftGenerateResult,
+  BidDraftView,
   BidFile,
   BidFileContent,
   BidFileRole,
@@ -15,6 +17,7 @@ import type {
   BidTaskPollResponse,
   BidUploadResult,
 } from './types.ts';
+import { BID_ITEM_LABELS } from './types.ts';
 
 const API_BASE = '/study/api';
 
@@ -121,10 +124,29 @@ export const bidApi = {
       request<{ item: BidItem }>(`/api/bid/projects/${encodeURIComponent(projectId)}/analysis/items/${encodeURIComponent(itemId)}`, { method: 'PATCH', body: JSON.stringify(body) }),
   },
 
+  drafts: {
+    generate: (projectId: string, body: { fileId: string }) =>
+      request<BidDraftGenerateResult>(`/api/bid/projects/${encodeURIComponent(projectId)}/drafts`, { method: 'POST', body: JSON.stringify(body) }),
+    latest: (projectId: string) =>
+      request<{ draft: BidDraftView }>(`/api/bid/projects/${encodeURIComponent(projectId)}/drafts/latest`),
+    downloadUrl: (projectId: string) =>
+      apiPath(`/api/bid/projects/${encodeURIComponent(projectId)}/drafts/latest/download`),
+  },
+
   tasks: {
     get: (taskId: string, since = 0) => request<BidTaskPollResponse>(`/api/bid/tasks/${encodeURIComponent(taskId)}?since=${since}`),
   },
 };
+
+/** 「方案生成」缺失项提示：payload.missing 可能是 itemId（映射为中文标签），未知值原样保留。 */
+function missingItemsHint(err: BidApiError): string {
+  const raw = err.payload.missing;
+  const missing = Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string' && x.trim().length > 0) : [];
+  if (missing.length === 0) return '18 项关键信息尚未全部解析确认，请先到「解析确认」完成全部 18 项后再生成方案初稿';
+  const labels = missing.map((id) => BID_ITEM_LABELS[id] ?? id);
+  const shown = labels.length > 6 ? `${labels.slice(0, 6).join('、')} 等` : labels.join('、');
+  return `还有 ${missing.length} 项关键信息未确认（${shown}），请先到「解析确认」完成全部 18 项后再生成方案初稿`;
+}
 
 /** 按错误码给中文可操作提示（不按文本匹配）。 */
 export function bidErrorHint(err: unknown): string {
@@ -148,6 +170,8 @@ export function bidErrorHint(err: unknown): string {
       case 'bid_analysis_conflict': return '该解析项已被其他人或更新版本修改，请查看最新内容后再决定是否重新编辑';
       case 'bid_project_conflict': return '项目已被更新，请刷新后重试';
       case 'bid_project_archived': return '项目已归档，不能再修改';
+      case 'bid_draft_not_found': return '尚未生成方案初稿：请先确认 18 项关键信息，再点击「生成方案初稿」';
+      case 'bid_analysis_incomplete': return missingItemsHint(err);
       case 'bid_store_unavailable': return '标书存储暂不可用，请稍后重试';
       case 'bid_generation_failed': return err.message || '解析失败，请稍后重试';
       default: return err.message || '操作失败，请稍后重试';

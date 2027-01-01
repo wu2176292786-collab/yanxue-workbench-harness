@@ -32,6 +32,8 @@ export const BID_ERROR_CODES = [
   'bid_parse_in_progress',
   'bid_analysis_missing',
   'bid_analysis_conflict',
+  'bid_analysis_incomplete',
+  'bid_draft_not_found',
   'bid_file_too_large',
   'bid_file_invalid',
   'bid_parse_failed',
