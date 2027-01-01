@@ -1,0 +1,383 @@
+{
+  "sampleId": "shaanxi-2025-yanxue",
+  "title": "2025年百名政协委员资助家庭困难学生研学旅行服务采购项目（陕西杨陵）",
+  "checks": [
+    {
+      "id": "sha-overview-summary",
+      "itemId": "projectOverview",
+      "path": "summary",
+      "severity": "normal",
+      "description": "概述点明面向家庭困难学生的北京研学旅行服务",
+      "match": ["家庭困难学生", "研学旅行", "北京"]
+    },
+    {
+      "id": "sha-project-name",
+      "itemId": "projectInfo",
+      "path": "projectName",
+      "severity": "high",
+      "description": "项目名称包含研学旅行与百名政协委员资助主题",
+      "match": ["研学旅行", "百名政协委员"]
+    },
+    {
+      "id": "sha-project-number",
+      "itemId": "projectInfo",
+      "path": "projectNumber",
+      "severity": "critical",
+      "description": "项目编号为 BRZ-2025-05207 或 05407（公告与填表说明两处写法不一致，均接受）",
+      "match": ["BRZ-2025-05[24]07"]
+    },
+    {
+      "id": "sha-project-budget",
+      "itemId": "projectInfo",
+      "path": "budget",
+      "severity": "critical",
+      "description": "采购预算及最高限价为 176400 元，超过预算按无效响应",
+      "match": ["176400"]
+    },
+    {
+      "id": "sha-project-duration",
+      "itemId": "projectInfo",
+      "path": "duration",
+      "severity": "high",
+      "description": "服务期限为自合同签订之日起四天三晚（合同模板残留的 2021 年日期不作金标准）",
+      "match": ["四天三晚"]
+    },
+    {
+      "id": "sha-project-location",
+      "itemId": "projectInfo",
+      "path": "location",
+      "severity": "normal",
+      "description": "实施地点为采购人指定地点，目的地为北京",
+      "match": ["采购人指定地点|北京"]
+    },
+    {
+      "id": "sha-buyer-name",
+      "itemId": "buyerInfo",
+      "path": "buyerName",
+      "severity": "high",
+      "description": "采购人为杨陵区教育局",
+      "match": ["杨陵区教育局"]
+    },
+    {
+      "id": "sha-buyer-agency",
+      "itemId": "buyerInfo",
+      "path": "agencyName",
+      "severity": "high",
+      "description": "采购代理机构为陕西邦睿泽项目管理有限公司",
+      "match": ["陕西邦睿泽项目管理有限公司"]
+    },
+    {
+      "id": "sha-buyer-phone",
+      "itemId": "buyerInfo",
+      "path": "contactPhone",
+      "severity": "normal",
+      "description": "项目联系电话为 15291472162 或采购人电话 15191913060",
+      "match": ["15291472162|15191913060"]
+    },
+    {
+      "id": "sha-service-destinations",
+      "itemId": "serviceRequirements",
+      "path": "content",
+      "severity": "normal",
+      "description": "研学目的地包含八达岭长城与天安门广场等北京地标",
+      "match": ["八达岭长城", "天安门广场"]
+    },
+    {
+      "id": "sha-service-meals",
+      "itemId": "serviceRequirements",
+      "path": "requirements",
+      "severity": "normal",
+      "description": "用餐标准为十人一桌、十菜一汤或八菜一汤",
+      "match": ["十人一桌", "十菜一汤|八菜一汤"]
+    },
+    {
+      "id": "sha-service-staff",
+      "itemId": "serviceRequirements",
+      "path": "requirements",
+      "severity": "normal",
+      "description": "配备研学导师与随团队医",
+      "match": ["研学导师", "随团队医"]
+    },
+    {
+      "id": "sha-service-safety",
+      "itemId": "serviceRequirements",
+      "path": "requirements",
+      "severity": "high",
+      "description": "明确安全全责与应急预案要求",
+      "match": ["应急预案", "全责"]
+    },
+    {
+      "id": "sha-procurement-size",
+      "itemId": "procurementList",
+      "path": "items",
+      "severity": "high",
+      "description": "采购标的为 63 人北京研学团队（服务需求处另写 65 人，以采购清单为准）",
+      "match": ["63", "北京"]
+    },
+    {
+      "id": "sha-qual-sme",
+      "itemId": "qualificationReview",
+      "path": "items",
+      "severity": "critical",
+      "description": "本项目专门面向中小企业采购",
+      "match": ["专门面向中小企业"]
+    },
+    {
+      "id": "sha-qual-no-consortium",
+      "itemId": "qualificationReview",
+      "path": "items",
+      "severity": "critical",
+      "description": "本项目不接受联合体磋商",
+      "match": ["不接受联合体"]
+    },
+    {
+      "id": "sha-qual-business-license",
+      "itemId": "qualificationReview",
+      "path": "items",
+      "severity": "high",
+      "description": "要求有效营业执照或统一社会信用代码等主体资格证明",
+      "match": ["营业执照", "统一社会信用代码"]
+    },
+    {
+      "id": "sha-qual-finance",
+      "itemId": "qualificationReview",
+      "path": "items",
+      "severity": "high",
+      "description": "要求 2024 年度财务审计报告或银行资信证明",
+      "match": ["2024年度", "财务审计报告|资信证明"]
+    },
+    {
+      "id": "sha-qual-social",
+      "itemId": "qualificationReview",
+      "path": "items",
+      "severity": "high",
+      "description": "要求近一年内至少 1 个月社会保障资金缴纳证明",
+      "match": ["社会保障资金", "至少1个月"]
+    },
+    {
+      "id": "sha-qual-tax",
+      "itemId": "qualificationReview",
+      "path": "items",
+      "severity": "high",
+      "description": "要求近一年内至少 1 个月纳税或完税证明",
+      "match": ["纳税|完税", "至少1个月"]
+    },
+    {
+      "id": "sha-qual-no-violation",
+      "itemId": "qualificationReview",
+      "path": "items",
+      "severity": "high",
+      "description": "要求前 3 年无重大违法记录书面声明",
+      "match": ["重大违法记录"]
+    },
+    {
+      "id": "sha-qual-credit",
+      "itemId": "qualificationReview",
+      "path": "items",
+      "severity": "high",
+      "description": "要求信用查询，排除失信被执行人与重大税收违法失信主体",
+      "match": ["失信被执行人", "重大税收违法"]
+    },
+    {
+      "id": "sha-compliance-binding",
+      "itemId": "complianceCheck",
+      "path": "items",
+      "severity": "critical",
+      "description": "符合性审查含正副本数量及装订方式",
+      "match": ["副本.{0,12}装订"]
+    },
+    {
+      "id": "sha-compliance-identity",
+      "itemId": "complianceCheck",
+      "path": "items",
+      "severity": "critical",
+      "description": "三处项目名称与项目编号须完全一致",
+      "match": ["项目名称", "项目编号"]
+    },
+    {
+      "id": "sha-compliance-seal",
+      "itemId": "complianceCheck",
+      "path": "items",
+      "severity": "critical",
+      "description": "响应文件签署与盖章符合要求且无遗漏",
+      "match": ["签署", "盖章"]
+    },
+    {
+      "id": "sha-compliance-price",
+      "itemId": "complianceCheck",
+      "path": "items",
+      "severity": "critical",
+      "description": "磋商报价未超过最高限价，且报价唯一",
+      "match": ["最高限价"]
+    },
+    {
+      "id": "sha-compliance-substantive",
+      "itemId": "complianceCheck",
+      "path": "items",
+      "severity": "high",
+      "description": "完全响应技术、服务、商务实质性条款",
+      "match": ["实质性条款|实质性要求"]
+    },
+    {
+      "id": "sha-response-deadline",
+      "itemId": "responseFileRequirements",
+      "path": "deadline",
+      "severity": "critical",
+      "description": "首次响应文件递交截止时间为 2025-07-18 09:00:00",
+      "match": ["2025年0?7月18日0?9时00分|2025[-/]0?7[-/]18T?0?9:00"]
+    },
+    {
+      "id": "sha-response-composition",
+      "itemId": "responseFileRequirements",
+      "path": "items",
+      "severity": "high",
+      "description": "响应文件包含纸质正本一份、副本二份及电子文件一份",
+      "match": ["正本", "副本", "电子"]
+    },
+    {
+      "id": "sha-key-deadline",
+      "itemId": "keyInfo",
+      "path": "deadlines",
+      "severity": "critical",
+      "description": "关键时间节点包含 2025-07-18 09:00 递交截止与磋商时间",
+      "match": ["2025年0?7月18日0?9时00分|2025[-/]0?7[-/]18T?0?9:00"]
+    },
+    {
+      "id": "sha-key-phone",
+      "itemId": "keyInfo",
+      "path": "contacts",
+      "severity": "normal",
+      "description": "关键联系人电话为 15291472162 或 15191913060",
+      "match": ["15291472162|15191913060"]
+    },
+    {
+      "id": "sha-margin-none",
+      "itemId": "marginInfo",
+      "path": "amount",
+      "severity": "critical",
+      "description": "本项目不收取磋商保证金，金额应为无或不要求提供",
+      "match": ["无|不要求提供|不收取|无需|免收"],
+      "notMatch": ["[1-9][0-9,]*元"]
+    },
+    {
+      "id": "sha-eval-method",
+      "itemId": "evaluationBid",
+      "path": "method",
+      "severity": "high",
+      "description": "评审方法为综合评分法",
+      "match": ["综合评分法"]
+    },
+    {
+      "id": "sha-eval-candidates",
+      "itemId": "evaluationBid",
+      "path": "bidderCount",
+      "severity": "normal",
+      "description": "推荐成交候选人数为 3 名",
+      "match": ["3"]
+    },
+    {
+      "id": "sha-tech-safety",
+      "itemId": "techRequirements",
+      "path": "items",
+      "severity": "high",
+      "description": "技术要求包含应急预案与活动前安全培训",
+      "match": ["应急预案", "安全培训"]
+    },
+    {
+      "id": "sha-tech-teacher",
+      "itemId": "techRequirements",
+      "path": "items",
+      "severity": "normal",
+      "description": "要求一名经验丰富的研学导师全程讲解与实施课程",
+      "match": ["研学导师", "全程"]
+    },
+    {
+      "id": "sha-scoring-performance",
+      "itemId": "businessScoring",
+      "path": "items",
+      "severity": "high",
+      "description": "评分项类似项目业绩为 10 分",
+      "match": ["业绩.{0,60}10分"]
+    },
+    {
+      "id": "sha-discard-over-budget",
+      "itemId": "discardedBids",
+      "path": "items",
+      "severity": "critical",
+      "description": "报价超过采购预算或采购限价属于无效响应",
+      "match": ["超过.{0,20}(?:采购预算|采购限价|最高限价)"]
+    },
+    {
+      "id": "sha-discard-signing",
+      "itemId": "discardedBids",
+      "path": "items",
+      "severity": "critical",
+      "description": "未按规定递交、签署、盖章属于无效响应",
+      "match": ["签署", "盖章"]
+    },
+    {
+      "id": "sha-discard-qualification",
+      "itemId": "discardedBids",
+      "path": "items",
+      "severity": "critical",
+      "description": "不具备规定资格条件属于无效响应",
+      "match": ["资格条件"]
+    },
+    {
+      "id": "sha-discard-validity",
+      "itemId": "discardedBids",
+      "path": "items",
+      "severity": "high",
+      "description": "磋商有效期、服务期限或质量等商务条款不满足要求属于无效响应",
+      "match": ["磋商有效期|服务期限"]
+    },
+    {
+      "id": "sha-discard-omission",
+      "itemId": "discardedBids",
+      "path": "items",
+      "severity": "high",
+      "description": "服务内容漏项或数量不符合要求属于无效响应",
+      "match": ["漏项|数量与要求不符"]
+    },
+    {
+      "id": "sha-signing-notice",
+      "itemId": "signingProcess",
+      "path": "steps",
+      "severity": "high",
+      "description": "成交通知书作为签订合同依据，成交供应商须在发出后 25 日内联系采购人签订书面合同",
+      "match": ["成交通知书", "25日"]
+    },
+    {
+      "id": "sha-termination-insufficient",
+      "itemId": "terminationCondition",
+      "path": "conditions",
+      "severity": "high",
+      "description": "符合要求或报价未超预算的供应商不足 3 家时终止磋商",
+      "match": ["不足(?:3|三)家"]
+    },
+    {
+      "id": "sha-termination-illegal",
+      "itemId": "terminationCondition",
+      "path": "conditions",
+      "severity": "high",
+      "description": "出现影响采购公正的违法或违规行为时终止采购",
+      "match": ["违法|违规"]
+    },
+    {
+      "id": "sha-open-time",
+      "itemId": "openBid",
+      "path": "time",
+      "severity": "critical",
+      "description": "磋商开启时间为 2025-07-18 09:00:00",
+      "match": ["2025年0?7月18日0?9时00分|2025[-/]0?7[-/]18T?0?9:00"]
+    },
+    {
+      "id": "sha-open-location",
+      "itemId": "openBid",
+      "path": "location",
+      "severity": "critical",
+      "description": "磋商地点为杨凌示范区农创成果汇大厦 4 楼 401 室",
+      "match": ["杨凌示范区农创成果汇大厦.{0,20}401"]
+    }
+  ]
+}

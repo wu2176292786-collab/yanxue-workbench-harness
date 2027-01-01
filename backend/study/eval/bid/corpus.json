@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "samples": [
+    {
+      "id": "shaanxi-2025-yanxue",
+      "title": "2025年百名政协委员资助家庭困难学生研学旅行服务采购项目（陕西杨陵）",
+      "filename": "shaanxi-2025-yanxue.pdf",
+      "sourceUrl": "https://www.ccgp-shaanxi.gov.cn/gpx-bid-file/ZF_JGBM_000003/zone/2025/1/12/project/gpx-template/8a69c1c797c133a3019831091c0260da.pdf?accessCode=919681bac26df43137d43d73b2e6fb61",
+      "sha256": "6322e2e6f572fbd1fbb57ddff99f475b5d7e9769c5b742936bd93cc4a9994ec5",
+      "bytes": 438441,
+      "goldFile": "shaanxi-2025-yanxue.json",
+      "notes": "陕西杨陵项目。公告与填表说明的项目编号分别写 BRZ-2025-05207 与 BRZ-2025-05407，金标两者都接受；采购清单写 63 人而采购需求处写 65 人（学生 63+教师 2），金标以采购清单为准；合同模板残留 2021 年服务期限，金标以前附表的自合同签订之日起四天三晚为准。代理服务费金额未在文中明确，未纳入金标。"
+    },
+    {
+      "id": "yongzhou-2026-yanxue",
+      "title": "永州市市本级高中学校2026年我的韶山行红色研学服务采购项目（第一次）",
+      "filename": "yongzhou-2026-yanxue.pdf",
+      "sourceUrl": "https://jyj.yzcity.gov.cn/jyj/0201/202603/2dd70aabcb6d4463a6c6781e29247dd9/files/ea40d9110b8e415a922420cb2ba258b4.pdf",
+      "sha256": "313fc7c49dade13d49468970cc86dbede65adb4d76929bfb8952c2f72a214002",
+      "bytes": 468591,
+      "goldFile": "yongzhou-2026-yanxue.json",
+      "notes": "湖南永州第一次采购。公告采购需求表数量写 1 项，第五章采购清单为 2800 人、单价 265 元、预算及最高限价 742000 元，金标以采购清单为准。代理服务费仅写按采购人与招标代理机构签订的代理协议执行，未纳入金标。"
+    },
+    {
+      "id": "yongzhou-2026-yanxue-second",
+      "title": "永州市市本级高中学校2026年我的韶山行红色研学服务采购项目（第二次）",
+      "filename": "yongzhou-2026-yanxue-second.pdf",
+      "sourceUrl": "https://jyj.yzcity.gov.cn/jyj/0201/202604/83759ece59bb43d1834c82701aee9e4e/files/1ccceeada57340d4a3c8038932347da8.pdf",
+      "sha256": "05a219660456ccd7d1b74b248d2bcd87b3fbf17cc77398b2b382d9617ca1fd24",
+      "bytes": 465768,
+      "goldFile": "yongzhou-2026-yanxue-second.json",
+      "notes": "永州同一项目的第二次采购，采购人、委托代理编号 HNDSCG-YZ2026-0302 与核心条款同第一次；截止及开标时间改为 2026-04-27 14:30，服务时间改为 2026 年 5 月至 6 月，项目名称带第二次。与 yongzhou-2026-yanxue 不是独立项目，不能当作两份独立样本估计泛化能力。代理服务费未纳入金标。"
+    }
+  ]
+}

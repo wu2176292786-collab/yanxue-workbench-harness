@@ -1,0 +1,546 @@
+{
+  "sampleId": "yongzhou-2026-yanxue-second",
+  "title": "永州市市本级高中学校2026年我的韶山行红色研学服务采购项目（第二次）",
+  "checks": [
+    {
+      "id": "yz2-overview-summary",
+      "itemId": "projectOverview",
+      "path": "summary",
+      "severity": "normal",
+      "description": "概述点明永州市本级高中学校第二次韶山红色研学服务",
+      "match": [
+        "韶山",
+        "红色研学",
+        "第二次"
+      ]
+    },
+    {
+      "id": "yz2-project-name",
+      "itemId": "projectInfo",
+      "path": "projectName",
+      "severity": "high",
+      "description": "项目名称为我的韶山行红色研学服务采购项目第二次，必须区分于第一次采购",
+      "match": [
+        "我的韶山行",
+        "红色研学",
+        "第二次"
+      ]
+    },
+    {
+      "id": "yz2-project-number",
+      "itemId": "projectInfo",
+      "path": "projectNumber",
+      "severity": "critical",
+      "description": "委托代理编号为 HNDSCG-YZ2026-0302",
+      "match": [
+        "HNDSCG-YZ2026-0302"
+      ]
+    },
+    {
+      "id": "yz2-project-budget",
+      "itemId": "projectInfo",
+      "path": "budget",
+      "severity": "critical",
+      "description": "项目预算及最高限价为 742000 元",
+      "match": [
+        "742000"
+      ]
+    },
+    {
+      "id": "yz2-project-duration",
+      "itemId": "projectInfo",
+      "path": "duration",
+      "severity": "high",
+      "description": "服务时间为 2026 年 5 月至 6 月（具体时间以永州市教育局通知为准）",
+      "match": [
+        "2026年0?5月(?:至|—|~|到|-)0?6月|2026[-/]0?5.{0,12}2026[-/]0?6"
+      ]
+    },
+    {
+      "id": "yz2-project-location",
+      "itemId": "projectInfo",
+      "path": "location",
+      "severity": "normal",
+      "description": "实施地点为韶山或采购人指定地点",
+      "match": [
+        "韶山|指定地点"
+      ]
+    },
+    {
+      "id": "yz2-buyer-name",
+      "itemId": "buyerInfo",
+      "path": "buyerName",
+      "severity": "high",
+      "description": "采购人为永州市教育局",
+      "match": [
+        "永州市教育局"
+      ]
+    },
+    {
+      "id": "yz2-buyer-agency",
+      "itemId": "buyerInfo",
+      "path": "agencyName",
+      "severity": "high",
+      "description": "采购代理机构为湖南鼎晟项目管理有限公司",
+      "match": [
+        "湖南鼎晟项目管理有限公司"
+      ]
+    },
+    {
+      "id": "yz2-buyer-phone",
+      "itemId": "buyerInfo",
+      "path": "contactPhone",
+      "severity": "normal",
+      "description": "联系电话为采购人 15874601229 或代理机构 15116535206、0746-8363158",
+      "match": [
+        "15874601229|15116535206|0746-8363158"
+      ]
+    },
+    {
+      "id": "yz2-service-content",
+      "itemId": "serviceRequirements",
+      "path": "content",
+      "severity": "normal",
+      "description": "研学内容依托毛泽东广场、毛泽东同志纪念馆、毛泽东同志故居、韶山学校等红色地标",
+      "match": [
+        "毛泽东广场",
+        "毛泽东同志纪念馆|毛泽东同志故居|韶山学校"
+      ]
+    },
+    {
+      "id": "yz2-service-insurance",
+      "itemId": "serviceRequirements",
+      "path": "requirements",
+      "severity": "high",
+      "description": "保险要求旅行社责任险不低于 500 万、旅游人身伤亡意外险不低于 50 万每人",
+      "match": [
+        "500万",
+        "50万"
+      ]
+    },
+    {
+      "id": "yz2-service-response",
+      "itemId": "serviceRequirements",
+      "path": "requirements",
+      "severity": "normal",
+      "description": "供应商对学校协商要求须在 12 小时内现场对接响应",
+      "match": [
+        "12小时.{0,30}(?:响应|对接)"
+      ]
+    },
+    {
+      "id": "yz2-service-medical",
+      "itemId": "serviceRequirements",
+      "path": "requirements",
+      "severity": "normal",
+      "description": "每批次随行至少 2 名具备应急救护基本技能的医护人员",
+      "match": [
+        "2名.{0,30}(?:医护|急救)"
+      ]
+    },
+    {
+      "id": "yz2-service-transport",
+      "itemId": "serviceRequirements",
+      "path": "requirements",
+      "severity": "high",
+      "description": "学生乘火车专列赴韶山，接送司机须 5 年以上大型客车驾驶经验",
+      "match": [
+        "专列",
+        "5年.{0,6}驾"
+      ]
+    },
+    {
+      "id": "yz2-procurement-list",
+      "itemId": "procurementList",
+      "path": "items",
+      "severity": "high",
+      "description": "采购清单为我的韶山行红色研学服务，数量 2800 人",
+      "match": [
+        "2800",
+        "韶山"
+      ]
+    },
+    {
+      "id": "yz2-qual-license",
+      "itemId": "qualificationReview",
+      "path": "items",
+      "severity": "critical",
+      "description": "特定资格条件为具有旅游管理部门颁发的旅行社业务经营许可证",
+      "match": [
+        "旅行社业务经营许可证"
+      ]
+    },
+    {
+      "id": "yz2-qual-no-consortium",
+      "itemId": "qualificationReview",
+      "path": "items",
+      "severity": "critical",
+      "description": "本次采购不接受联合体投标",
+      "match": [
+        "不接受联合体"
+      ]
+    },
+    {
+      "id": "yz2-qual-sme",
+      "itemId": "qualificationReview",
+      "path": "items",
+      "severity": "critical",
+      "description": "本项目专门面向中小企业采购",
+      "match": [
+        "专门面向中小企业"
+      ]
+    },
+    {
+      "id": "yz2-qual-credit",
+      "itemId": "qualificationReview",
+      "path": "items",
+      "severity": "high",
+      "description": "列入失信被执行人、重大税收违法失信主体或政府采购严重违法失信名单的拒绝参与",
+      "match": [
+        "失信被执行人",
+        "重大税收违法"
+      ]
+    },
+    {
+      "id": "yz2-qual-civil-liability",
+      "itemId": "qualificationReview",
+      "path": "items",
+      "severity": "high",
+      "description": "供应商须具有独立承担民事责任的能力",
+      "match": [
+        "独立承担民事责任"
+      ]
+    },
+    {
+      "id": "yz2-qual-business-reputation",
+      "itemId": "qualificationReview",
+      "path": "items",
+      "severity": "high",
+      "description": "供应商须具有良好的商业信誉和健全的财务会计制度",
+      "match": [
+        "商业信誉",
+        "财务会计制度"
+      ]
+    },
+    {
+      "id": "yz2-qual-tax-social",
+      "itemId": "qualificationReview",
+      "path": "items",
+      "severity": "high",
+      "description": "供应商须有依法缴纳税收和社会保障资金的良好记录",
+      "match": [
+        "依法缴纳税收.{0,10}社会保障资金"
+      ]
+    },
+    {
+      "id": "yz2-qual-equipment",
+      "itemId": "qualificationReview",
+      "path": "items",
+      "severity": "high",
+      "description": "供应商须具有履行合同所必需的设备和专业技术能力",
+      "match": [
+        "设备和专业技术能力"
+      ]
+    },
+    {
+      "id": "yz2-qual-no-violation",
+      "itemId": "qualificationReview",
+      "path": "items",
+      "severity": "high",
+      "description": "参加政府采购活动前三年内经营活动中没有重大违法记录",
+      "match": [
+        "重大违法记录"
+      ]
+    },
+    {
+      "id": "yz2-qual-commitment",
+      "itemId": "qualificationReview",
+      "path": "items",
+      "severity": "high",
+      "description": "资格审查表要求提供湖南省政府采购供应商资格承诺函",
+      "match": [
+        "资格承诺函"
+      ]
+    },
+    {
+      "id": "yz2-compliance-validity",
+      "itemId": "complianceCheck",
+      "path": "items",
+      "severity": "high",
+      "description": "符合性审查项包含磋商有效期符合磋商文件规定",
+      "match": [
+        "磋商有效期"
+      ]
+    },
+    {
+      "id": "yz2-compliance-substantive",
+      "itemId": "complianceCheck",
+      "path": "items",
+      "severity": "critical",
+      "description": "符合性审查项包含满足磋商文件规定的实质性要求",
+      "match": [
+        "实质性要求|实质性响应"
+      ]
+    },
+    {
+      "id": "yz2-compliance-invalid",
+      "itemId": "complianceCheck",
+      "path": "items",
+      "severity": "critical",
+      "description": "响应文件不存在磋商文件中规定的响应无效情况",
+      "match": [
+        "响应无效"
+      ]
+    },
+    {
+      "id": "yz2-compliance-fair",
+      "itemId": "complianceCheck",
+      "path": "items",
+      "severity": "high",
+      "description": "遵循公平竞争原则，没有恶意串通妨碍其他供应商竞争",
+      "match": [
+        "恶意串通|公平竞争"
+      ]
+    },
+    {
+      "id": "yz2-response-deadline",
+      "itemId": "responseFileRequirements",
+      "path": "deadline",
+      "severity": "critical",
+      "description": "响应文件提交截止及开标时间为 2026-04-27 14:30",
+      "match": [
+        "2026年0?4月27日14时30分|2026[-/]0?4[-/]27T?14:30"
+      ]
+    },
+    {
+      "id": "yz2-response-composition",
+      "itemId": "responseFileRequirements",
+      "path": "items",
+      "severity": "high",
+      "description": "响应文件分纸质正本壹份、副本贰份和电子版壹份",
+      "match": [
+        "正本",
+        "副本",
+        "电子"
+      ]
+    },
+    {
+      "id": "yz2-response-sealing",
+      "itemId": "responseFileRequirements",
+      "path": "items",
+      "severity": "high",
+      "description": "响应文件正本、副本、电子文件分别单独密封包装并加盖公章、签字",
+      "match": [
+        "密封"
+      ]
+    },
+    {
+      "id": "yz2-key-deadline",
+      "itemId": "keyInfo",
+      "path": "deadlines",
+      "severity": "critical",
+      "description": "关键时间节点包含 2026-04-27 14:30 递交截止与开标时间",
+      "match": [
+        "2026年0?4月27日14时30分|2026[-/]0?4[-/]27T?14:30"
+      ]
+    },
+    {
+      "id": "yz2-key-phone",
+      "itemId": "keyInfo",
+      "path": "contacts",
+      "severity": "normal",
+      "description": "关键联系人电话包含 15874601229、15116535206 或 0746-8363158",
+      "match": [
+        "15874601229|15116535206|0746-8363158"
+      ]
+    },
+    {
+      "id": "yz2-margin-none",
+      "itemId": "marginInfo",
+      "path": "amount",
+      "severity": "critical",
+      "description": "磋商保证金不要求提供，金额应为无或不要求提供",
+      "match": [
+        "不要求提供|不要求|不收取|无需|免收|无"
+      ],
+      "notMatch": [
+        "[1-9][0-9,]*元"
+      ]
+    },
+    {
+      "id": "yz2-eval-method",
+      "itemId": "evaluationBid",
+      "path": "method",
+      "severity": "high",
+      "description": "评审方法为综合评分法",
+      "match": [
+        "综合评分法"
+      ]
+    },
+    {
+      "id": "yz2-tech-insurance",
+      "itemId": "techRequirements",
+      "path": "items",
+      "severity": "high",
+      "description": "技术服务标准包含旅行社责任险不低于 500 万和人身伤亡意外险不低于 50 万每人",
+      "match": [
+        "500万",
+        "50万"
+      ]
+    },
+    {
+      "id": "yz2-tech-medical",
+      "itemId": "techRequirements",
+      "path": "items",
+      "severity": "normal",
+      "description": "技术服务标准包含随行医护人员要求",
+      "match": [
+        "医护"
+      ]
+    },
+    {
+      "id": "yz2-scoring-performance",
+      "itemId": "businessScoring",
+      "path": "items",
+      "severity": "high",
+      "description": "商务评分项类似业绩每提供一个计 2 分最多计 10 分",
+      "match": [
+        "类似业绩.{0,80}10分"
+      ]
+    },
+    {
+      "id": "yz2-scoring-insurance",
+      "itemId": "businessScoring",
+      "path": "items",
+      "severity": "high",
+      "description": "商务评分项意外伤害险额和责任保险金额为 10 分",
+      "match": [
+        "(?:意外伤害险|意外险).{0,100}10分"
+      ]
+    },
+    {
+      "id": "yz2-discard-seal",
+      "itemId": "discardedBids",
+      "path": "items",
+      "severity": "critical",
+      "description": "未按磋商文件规定要求密封、签署、盖章的响应无效",
+      "match": [
+        "密封",
+        "签署",
+        "盖章"
+      ]
+    },
+    {
+      "id": "yz2-discard-substantive",
+      "itemId": "discardedBids",
+      "path": "items",
+      "severity": "critical",
+      "description": "不满足磋商须知规定的实质性要求的响应无效",
+      "match": [
+        "实质性要求"
+      ]
+    },
+    {
+      "id": "yz2-discard-over-budget",
+      "itemId": "discardedBids",
+      "path": "items",
+      "severity": "critical",
+      "description": "报价超过采购项目预算的响应无效",
+      "match": [
+        "超过.{0,20}(?:采购项目预算|采购预算|最高限价)"
+      ]
+    },
+    {
+      "id": "yz2-discard-validity",
+      "itemId": "discardedBids",
+      "path": "items",
+      "severity": "high",
+      "description": "磋商有效期不足的响应无效",
+      "match": [
+        "磋商有效期",
+        "不足"
+      ]
+    },
+    {
+      "id": "yz2-discard-scope",
+      "itemId": "discardedBids",
+      "path": "items",
+      "severity": "high",
+      "description": "响应范围小于采购范围、内容缺漏的响应无效",
+      "match": [
+        "缺漏|漏项"
+      ]
+    },
+    {
+      "id": "yz2-discard-low-price",
+      "itemId": "discardedBids",
+      "path": "items",
+      "severity": "high",
+      "description": "报价明显低于其他通过符合性审查供应商且不能证明合理性的按响应无效处理",
+      "match": [
+        "明显低于|异常低价"
+      ]
+    },
+    {
+      "id": "yz2-signing-notice",
+      "itemId": "signingProcess",
+      "path": "steps",
+      "severity": "high",
+      "description": "成交供应商应当在成交通知书发出之日起 30 日内与采购人签订采购合同",
+      "match": [
+        "成交通知书",
+        "30日"
+      ]
+    },
+    {
+      "id": "yz2-termination-insufficient",
+      "itemId": "terminationCondition",
+      "path": "conditions",
+      "severity": "high",
+      "description": "符合要求或报价未超过采购预算的供应商不足 3 家时终止采购活动",
+      "match": [
+        "不足(?:3|三)家"
+      ]
+    },
+    {
+      "id": "yz2-termination-illegal",
+      "itemId": "terminationCondition",
+      "path": "conditions",
+      "severity": "high",
+      "description": "出现影响采购公正的违法、违规行为时终止采购活动",
+      "match": [
+        "违规"
+      ]
+    },
+    {
+      "id": "yz2-termination-no-longer-applicable",
+      "itemId": "terminationCondition",
+      "path": "conditions",
+      "severity": "normal",
+      "description": "因情况变化不再符合竞争性磋商采购方式适用情形时终止采购活动",
+      "match": [
+        "不再符合"
+      ]
+    },
+    {
+      "id": "yz2-open-time",
+      "itemId": "openBid",
+      "path": "time",
+      "severity": "critical",
+      "description": "开标开启时间为 2026-04-27 14:30",
+      "match": [
+        "2026年0?4月27日14时30分|2026[-/]0?4[-/]27T?14:30"
+      ]
+    },
+    {
+      "id": "yz2-open-location",
+      "itemId": "openBid",
+      "path": "location",
+      "severity": "critical",
+      "description": "开标地点为湖南鼎晟项目管理有限公司（永州市冷水滩区滨江明珠四楼）开标室",
+      "match": [
+        "湖南鼎晟项目管理有限公司.{0,40}开标室|滨江明珠四楼.{0,20}开标室"
+      ]
+    }
+  ]
+}
