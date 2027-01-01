@@ -32,7 +32,7 @@ const {
 } = await import('../src/bid/eval/scorer.ts');
 const { runEvaluation, estimateCalls, safeErrorMessage } = await import('../src/bid/eval/run.ts');
 const { BID_ITEM_IDS } = await import('../src/bid/types.ts');
-const { BID_ITEM_BY_ID } = await import('../src/bid/analysis/tasks.ts');
+const { BID_ITEM_BY_ID, PROMPT_VERSION } = await import('../src/bid/analysis/tasks.ts');
 const { parseSource } = await import('../src/bid/parse/parse.ts');
 
 // ---------------------------------------------------------------- helpers
@@ -1205,7 +1205,7 @@ test('CLI 离线 mock 端到端：合成 PDF → 解析 → 18 项 Mock 抽取 �
     const report = JSON.parse(readFileSync(join(outDir, jsonName), 'utf8'));
     assert.equal(report.mode, 'mock');
     assert.equal(report.model, 'mock-bid-llm');
-    assert.equal(report.promptVersion, 'v1');
+    assert.equal(report.promptVersion, PROMPT_VERSION);
     assert.equal(report.totals.samples, 1);
     assert.equal(report.totals.checks, 4);
     assert.equal(report.totals.hits, 2);
