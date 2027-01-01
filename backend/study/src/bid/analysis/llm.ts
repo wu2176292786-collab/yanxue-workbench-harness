@@ -38,10 +38,12 @@ const LIVE_TIMEOUT_MS = 120_000;
 
 export class LiveBidLlm implements BidLlm {
   async complete(req: BidLlmRequest): Promise<BidLlmResult> {
+    // Live models may be reasoning models whose visible answer starts only after
+    // hidden reasoning. A fixed output cap lets reasoning consume the budget and
+    // truncates the JSON, so leave max_tokens to the upstream model's own limit.
     const res = await callTextLlm({
       system: req.system,
       user: req.user,
-      maxTokens: req.maxTokens ?? 4096,
       temperature: req.temperature ?? 0.1,
       timeoutMs: LIVE_TIMEOUT_MS,
     });
