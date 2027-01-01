@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import { BID_ITEM_IDS, type BidItemId } from '../types.ts';
 
-export const PROMPT_VERSION = 'v1';
+export const PROMPT_VERSION = 'v2';
 
 // ---------------------------------------------------------------- schema DSL
 
@@ -165,7 +165,7 @@ const SEEDS: ItemSeed[] = [
       content: { type: 'array', of: 'string' },
       requirements: { type: 'array', of: 'string' },
     },
-    focus: '服务范围概述、服务内容清单（逐条）、服务要求与标准（逐条）。',
+    focus: '服务范围概述、服务内容清单（逐条，保留原文中的具体地点、场馆、课程与数量表述，不要概括掉）、服务要求与标准（逐条）。',
   },
   {
     id: 'procurementList',
@@ -187,7 +187,7 @@ const SEEDS: ItemSeed[] = [
         of: { name: 'string', requirement: 'string', mandatory: 'boolean' },
       },
     },
-    focus: '资格审查项：审查因素名称、具体要求、是否强制（未写明时为 null）。',
+    focus: '资格审查与供应商资格条件：列出资格审查表中的全部审查因素，同时收集公告、前附表与正文中的全部供应商资格要求，包括是否接受联合体、是否专门面向中小企业、信用记录、重大违法记录、依法缴纳税收和社会保障资金等，不要只摘资格审查表；name/requirement 保留原文关键词、具体条件与否定表述。每项写明审查因素名称、具体要求、是否强制（未写明时为 null）。',
   },
   {
     id: 'complianceCheck',
@@ -225,7 +225,9 @@ const SEEDS: ItemSeed[] = [
       deadline: 'string',
       notes: { type: 'array', of: 'string' },
     },
-    focus: '投标保证金金额、缴纳形式、缴纳截止时间、退还与没收等注意事项。',
+    focus: '投标（磋商）保证金金额、缴纳形式、缴纳截止时间、退还与没收等注意事项。文件明确不收取、不要求提供、无需提供或本项目不适用时，amount 必须写「不要求提供」或「无」，不得留 null；只有全文未提及投标（磋商）保证金时才用 null。',
+
+
   },
   {
     id: 'evaluationBid',
@@ -300,7 +302,37 @@ const SEEDS: ItemSeed[] = [
   },
 ];
 
-export const BID_ITEMS: BidItemDef[] = SEEDS.map(buildItem);
+/** 投标/磋商保证金被明确否定时的原文线索（不把履约保证金或“如要求交纳”的通用条款算进来）。 */
+const NO_BID_MARGIN_PATTERNS: readonly RegExp[] = [
+  /(?<!履约)(?:磋商|投标|响应|采购)?保证金[^。；;！？\n]{0,32}(?:不要求提供|不要求提交|不收取|无需提供|无需提交|无需缴纳|无需交纳|不需提供|不需提交|不需缴纳|不需交纳|免收|免缴|不设|不适用)/,
+  /(?:不要求提供|不要求提交|不收取|无需提供|无需提交|无需缴纳|无需交纳|不需提供|不需提交|不需缴纳|不需交纳|免收|免缴|不设|不适用)[^。；;！？\n]{0,24}(?<!履约)(?:磋商|投标|响应|采购)?保证金/,
+  /(?<!履约)(?:磋商|投标|响应|采购)?保证金[”"」』]?\s*[：:]\s*无(?=\s*(?:[，。；;]|$))/,
+];
+
+function notesExplicitlySayNoBidMargin(notes: unknown): boolean {
+  if (!Array.isArray(notes)) return false;
+  return notes.some((note) => typeof note === 'string' && NO_BID_MARGIN_PATTERNS.some((pattern) => pattern.test(note)));
+}
+
+function normalizeMarginInfo(def: BidItemDef): BidItemDef {
+  return {
+    ...def,
+    normalize(raw: unknown): Record<string, unknown> {
+      const out = def.normalize(raw);
+      // 模型常把“不要求提供磋商保证金”的金额、形式、截止时间都留空，同时在 notes 里保留原文。只有三项结构字段都空、
+      // 且同一项的摘录明确否定了投标/磋商保证金时，才把 amount 规范成“不要求提供”；不推测其他缺字段。
+      if (out.amount === null && out.form === null && out.deadline === null && notesExplicitlySayNoBidMargin(out.notes)) {
+        out.amount = '不要求提供';
+      }
+      return out;
+    },
+  };
+}
+
+export const BID_ITEMS: BidItemDef[] = SEEDS.map((seed) => {
+  const def = buildItem(seed);
+  return seed.id === 'marginInfo' ? normalizeMarginInfo(def) : def;
+});
 
 if (BID_ITEMS.length !== BID_ITEM_IDS.length || BID_ITEMS.some((d, i) => d.id !== BID_ITEM_IDS[i])) {
   throw new Error('BID_ITEMS registry order drifted from BID_ITEM_IDS');
