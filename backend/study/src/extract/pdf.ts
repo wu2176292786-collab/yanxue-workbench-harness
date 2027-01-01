@@ -23,9 +23,16 @@
  */
 import { inflateSync } from 'node:zlib';
 
+/** Hard cap on a single inflated PDF stream (decompression-bomb guard; see ADR-0004). */
+export const MAX_PDF_STREAM_BYTES = 64 * 1024 * 1024;
+/** Hard cap on the cumulative inflated bytes across all streams of one document. */
+export const MAX_PDF_TOTAL_INFLATE_BYTES = 256 * 1024 * 1024;
+
 export interface PdfTextResult {
   text: string;
   partial: boolean;
+  /** True when inflation hit the decompression-bomb guard (distinct from a corrupt/partial stream). */
+  limitExceeded?: boolean;
   /** Diagnostic counters — surfaced in logs, not the API contract. */
   stats: { streams: number; inflated: number; cmapEntries: number; unmappedGlyphs: number; textOps: number };
 }
@@ -40,9 +47,11 @@ interface PdfStream {
 }
 
 /** Scan raw bytes for stream objects; decode FlateDecode when flagged. */
-function scanStreams(buf: Buffer): { streams: PdfStream[]; failures: number } {
+function scanStreams(buf: Buffer): { streams: PdfStream[]; failures: number; limitExceeded: boolean } {
   const streams: PdfStream[] = [];
   let failures = 0;
+  let limitExceeded = false;
+  let inflatedTotal = 0;
   const STREAM = Buffer.from('stream', 'ascii');
   const ENDSTREAM = Buffer.from('endstream', 'ascii');
   let pos = 0;
@@ -99,15 +108,22 @@ function scanStreams(buf: Buffer): { streams: PdfStream[]; failures: number } {
     let data = buf.subarray(dataStart, dataEnd);
     if (dictBytes.includes(Buffer.from('FlateDecode', 'ascii'))) {
       try {
-        data = inflateSync(data);
-      } catch {
+        data = inflateSync(data, { maxOutputLength: MAX_PDF_STREAM_BYTES });
+      } catch (err) {
+        if ((err as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') limitExceeded = true;
         failures += 1;
         continue;
+      }
+      inflatedTotal += data.length;
+      if (inflatedTotal > MAX_PDF_TOTAL_INFLATE_BYTES) {
+        limitExceeded = true;
+        failures += 1;
+        break;
       }
     }
     streams.push({ objNum, dictBytes, data: Buffer.from(data) });
   }
-  return { streams, failures };
+  return { streams, failures, limitExceeded };
 }
 
 // ---------------------------------------------------------------- ToUnicode CMaps
@@ -327,13 +343,6 @@ function decodeHexGlyphs(bytes: Buffer, cmap: Map<number, string>): { text: stri
   return decodeAtWidth(bytes, 1, cmap);
 }
 
-function fontCmapHasWideCodes(cmap: Map<number, string>): boolean {
-  let wide = 0;
-  let narrow = 0;
-  for (const k of cmap.keys()) (k > 0xff ? wide++ : narrow++);
-  return wide > narrow;
-}
-
 function decodeUtf16beLoose(bytes: Buffer): string {
   let s = '';
   for (let i = 0; i + 1 < bytes.length; i += 2) {
@@ -470,7 +479,7 @@ export function extractPdfText(buf: Buffer): PdfTextResult {
   if (!buf.subarray(0, 5).equals(Buffer.from('%PDF-', 'latin1'))) {
     return { text: '', partial: true, stats };
   }
-  const { streams, failures } = scanStreams(buf);
+  const { streams, failures, limitExceeded } = scanStreams(buf);
   stats.streams = streams.length;
   stats.inflated = streams.length;
 
@@ -515,12 +524,7 @@ export function extractPdfText(buf: Buffer): PdfTextResult {
       }
       const fontCmap = currentFont ? fontCmaps.get(currentFont) : undefined;
       if (fontCmap) {
-        const width = fontCmapHasWideCodes(fontCmap) ? 2 : 1;
-        // Try the width suggested by the cmap first, then the other — coverage decides.
-        const primary = decodeAtWidth(strTok.bytes, width, fontCmap);
-        const altWidth = width === 2 ? 1 : 2;
-        const alt = strTok.bytes.length % altWidth === 0 || altWidth === 1 ? decodeAtWidth(strTok.bytes, altWidth, fontCmap) : { text: '', mapped: 0, unmapped: 1 };
-        const pick = primary.mapped >= alt.mapped ? primary : alt;
+        const pick = decodeHexGlyphs(strTok.bytes, fontCmap);
         if (pick.mapped > 0) {
           stats.unmappedGlyphs += pick.unmapped;
           return pick.text;
@@ -657,5 +661,5 @@ export function extractPdfText(buf: Buffer): PdfTextResult {
     (sawCidEvidence && stats.unmappedGlyphs > 0) ||
     (stats.textOps > 0 && stats.unmappedGlyphs > stats.textOps);
 
-  return { text, partial, stats };
+  return { text, partial, stats, ...(limitExceeded ? { limitExceeded: true } : {}) };
 }

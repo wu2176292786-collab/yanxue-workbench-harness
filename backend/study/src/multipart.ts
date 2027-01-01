@@ -21,7 +21,12 @@ export interface ParsedMultipart {
   fields: Record<string, string>;
 }
 
-function parseDisposition(value: string): { name: string | null; filename: string | null } {
+export interface ParseMultipartOptions {
+  /** Browser multipart filenames are raw UTF-8 bytes; pass 'utf8' to decode Chinese names. */
+  filenameCharset?: 'latin1' | 'utf8';
+}
+
+function parseDisposition(value: string, filenameCharset: 'latin1' | 'utf8' = 'latin1'): { name: string | null; filename: string | null } {
   let name: string | null = null;
   let filename: string | null = null;
   for (const piece of value.split(';')) {
@@ -33,12 +38,14 @@ function parseDisposition(value: string): { name: string | null; filename: strin
       val = val.slice(1, -1);
     }
     if (key === 'name') name = val;
-    else if (key === 'filename') filename = val;
+    else if (key === 'filename') {
+      filename = filenameCharset === 'utf8' ? Buffer.from(val, 'latin1').toString('utf8') : val;
+    }
   }
   return { name, filename };
 }
 
-export function parseMultipart(body: Buffer, contentType: string): ParsedMultipart {
+export function parseMultipart(body: Buffer, contentType: string, opts: ParseMultipartOptions = {}): ParsedMultipart {
   const match = /boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(contentType);
   if (!match) throw new Error('invalid_multipart: missing boundary');
   const boundary = match[1] ?? match[2]!;
@@ -91,7 +98,7 @@ export function parseMultipart(body: Buffer, contentType: string): ParsedMultipa
     if (!disposition.toLowerCase().startsWith('form-data')) {
       throw new Error('invalid_multipart: part without form-data disposition');
     }
-    const { name, filename } = parseDisposition(disposition);
+    const { name, filename } = parseDisposition(disposition, opts.filenameCharset);
     if (!name) throw new Error('invalid_multipart: part missing field name');
     if (filename !== null) {
       files.push({ fieldName: name, filename, contentType: contentTypePart, data: Buffer.from(data) });

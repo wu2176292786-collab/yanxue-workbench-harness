@@ -17,6 +17,9 @@ importers:
       dsh-study-agui-bridge:
         specifier: link:../../../plugins/study-agui-bridge
         version: link:../../../plugins/study-agui-bridge
+      dsh-study-bid:
+        specifier: link:../../../plugins/study-bid
+        version: link:../../../plugins/study-bid
       dsh-study-context-hub:
         specifier: link:../../../plugins/study-context-hub
         version: link:../../../plugins/study-context-hub

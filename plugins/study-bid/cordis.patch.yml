@@ -1,0 +1,5 @@
+# 研学标书 bundle 层：插入一个空 Host 插件（页面与数据都在研学后端 /study/api/bid/*）。
+# Client 由 package.json 的 dsh.client 自动发现；身份由研学外壳注入当前租户凭据。
+- insert:
+    - id: dsh-study-bid
+      name: dsh-study-bid

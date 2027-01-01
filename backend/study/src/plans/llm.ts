@@ -8,9 +8,15 @@ import { config } from '../config.ts';
 
 export class TextLlmError extends Error {
   readonly kind: 'config' | 'upstream' | 'empty';
-  constructor(message: string, kind: 'config' | 'upstream' | 'empty') {
+  /** HTTP status from the upstream gateway, when the failure was an HTTP response. */
+  readonly status?: number;
+  /** True only for transient failures that a bounded retry may safely repeat. */
+  readonly retryable: boolean;
+  constructor(message: string, kind: 'config' | 'upstream' | 'empty', opts: { status?: number; retryable?: boolean } = {}) {
     super(message);
     this.kind = kind;
+    if (opts.status !== undefined) this.status = opts.status;
+    this.retryable = opts.retryable ?? false;
   }
 }
 
@@ -81,13 +87,15 @@ export async function callTextLlm(opts: {
   } catch (err) {
     // 超时是 AbortController 主动断的，浏览器/Node 给的英文消息（This operation was aborted）不能给用户看。
     if ((err as Error).name === 'AbortError') throw new TextLlmError('文字模型这次想得太久，超时了，请再试一次', 'upstream');
-    throw new TextLlmError(`文本模型服务连接失败：${(err as Error).message}`, 'upstream');
+    // Connection resets and refused sockets are usually transient; the bid adapter retries them a bounded number of times.
+    throw new TextLlmError(`文本模型服务连接失败：${(err as Error).message}`, 'upstream', { retryable: true });
   } finally {
     clearTimeout(timer);
   }
   if (!resp.ok) {
     const text = (await resp.text().catch(() => '')).slice(0, 160);
-    throw new TextLlmError(`文本模型服务返回 ${resp.status}：${text}`, 'upstream');
+    const retryable = resp.status === 408 || resp.status === 425 || resp.status === 429 || resp.status >= 500;
+    throw new TextLlmError(`文本模型服务返回 ${resp.status}：${text}`, 'upstream', { status: resp.status, retryable });
   }
   const data = (await resp.json().catch(() => null)) as {
     choices?: { finish_reason?: string; message?: { content?: string } }[];

@@ -4,6 +4,7 @@
   "dependencies": {
     "dsh-image-gen": "0.12.5",
     "dsh-study-agui-bridge": "link:../../../plugins/study-agui-bridge",
+    "dsh-study-bid": "link:../../../plugins/study-bid",
     "dsh-study-execution-canvas": "link:../../../plugins/study-execution-canvas",
     "dsh-study-agent-guard": "link:../../../plugins/study-agent-guard",
     "dsh-study-rag": "link:../../../plugins/study-rag",
@@ -23,6 +24,7 @@
         "@deepseek-ai/dsh-web-app",
         "dsh-study-material-design",
         "dsh-study-agui-bridge",
+        "dsh-study-bid",
         "dsh-study-manual",
         "dsh-image-gen",
         "dsh-study-execution-canvas",

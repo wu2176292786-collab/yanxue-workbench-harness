@@ -86,6 +86,13 @@ import type { WorkspaceStore } from './workspaces/store.ts';
 import { ensurePersonalWorkspace } from './workspaces/service.ts';
 import { can, type WorkspaceRole } from './workspaces/model.ts';
 import { anonKeyOf } from './anon.ts';
+import { BidHttpError } from './bid/errors.ts';
+import { registerBidRoutes } from './bid/routes.ts';
+import type { BidStore } from './bid/store.ts';
+import type { BidTaskExecutor } from './bid/tasks/types.ts';
+import type { TaskStore } from './bid/tasks/task-store.ts';
+import type { BidLlm } from './bid/analysis/llm.ts';
+import type { AuditStore } from './bid/audit.ts';
 import {
   bearerTokenOf,
   hasScope,
@@ -143,6 +150,12 @@ export interface AppDeps {
   learningWorker?: boolean;
   /** 学习引擎的时钟（测试注入）。 */
   learningNow?: () => number;
+  /** 研学标书域：项目/文件/解析结果、任务记录与执行器；都提供时才注册 /api/bid/*。 */
+  bidStore?: BidStore;
+  bidTaskStore?: TaskStore;
+  bidTaskExecutor?: BidTaskExecutor;
+  bidLlm?: BidLlm;
+  bidAuditStore?: AuditStore;
 }
 
 /** 复盘模型：复用图像工作台的平台文字模型，可用 YX_LEARNING_LLM_* 单独指定（计划 §6）。不经租户虚拟密钥。 */
@@ -249,7 +262,11 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
 
   // ---- error shape: every failure answers { error, message } ---------------
-  app.setErrorHandler((err, _req, reply) => {
+  app.setErrorHandler((err, req, reply) => {
+    if (err instanceof BidHttpError) {
+      void reply.status(err.status).send({ error: err.code, message: err.message, ...err.payload });
+      return;
+    }
     if (err instanceof HttpError || err instanceof AuthError || err instanceof ProjectError) {
       void reply.status(err.status).send({ error: err.code, message: err.message,
         ...(err instanceof UnverifiedRoute ? { candidate: err.candidate } : {}),
@@ -259,6 +276,24 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       return;
     }
     const fastifyErr = err as { statusCode?: number; code?: string; message?: string };
+    // Request-body limit is a size contract, not a content-type error: keep 413 first
+    // (including oversized uploads, which must stay 413 bid_file_too_large).
+    if (fastifyErr.statusCode === 413 || fastifyErr.code === 'FST_ERR_CTP_BODY_TOO_LARGE') {
+      if ((req.url ?? '').startsWith('/api/bid/')) {
+        void reply.status(413).send({ error: 'bid_file_too_large', message: '文件超过大小上限' });
+        return;
+      }
+      void reply.status(413).send({ error: 'body_too_large', message: 'request body exceeds 512KB' });
+      return;
+    }
+    // Upload endpoint: content-type parser failures other than body-size limits
+    // are a non-multipart request → 400 invalid_multipart.
+    const pathname = (req.url ?? '').split('?')[0] ?? '';
+    if (req.method === 'POST' && /^\/api\/bid\/projects\/[^/]+\/files$/.test(pathname)
+      && typeof fastifyErr.code === 'string' && fastifyErr.code.startsWith('FST_ERR_CTP_')) {
+      void reply.status(400).send({ error: 'invalid_multipart', message: '上传请求必须为 multipart/form-data' });
+      return;
+    }
     if (fastifyErr.code === 'FST_ERR_CTP_EMPTY_JSON_BODY') {
       void reply.status(400).send({ error: 'invalid_json', message: 'request body is empty' });
       return;
@@ -267,8 +302,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       void reply.status(400).send({ error: 'invalid_json', message: 'request body is not valid JSON' });
       return;
     }
-    if (fastifyErr.statusCode === 413) {
-      void reply.status(413).send({ error: 'body_too_large', message: 'request body exceeds 512KB' });
+    if (typeof fastifyErr.code === 'string' && fastifyErr.code.startsWith('FST_ERR_CTP_') && (req.url ?? '').startsWith('/api/bid/')) {
+      void reply.status(415).send({ error: 'bid_file_invalid', message: '不支持的请求 Content-Type' });
       return;
     }
     if (fastifyErr.statusCode === 400 && typeof fastifyErr.code === 'string' && fastifyErr.code.startsWith('FST_ERR_VALIDATION')) {
@@ -276,6 +311,11 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       return;
     }
     console.error('[server] unhandled error:', err);
+    // Bid API never echoes raw upstream/storage exception text to clients.
+    if ((req.url ?? '').startsWith('/api/bid/')) {
+      void reply.status(500).send({ error: 'internal_error', message: '服务暂时不可用，请稍后重试' });
+      return;
+    }
     void reply.status(500).send({ error: 'internal_error', message: fastifyErr.message ?? 'internal error' });
   });
 
@@ -1273,12 +1313,25 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     templateStore: deps.templateStore,
   });
 
+  // ---- 研学标书（/api/bid/*）：私有文件只经鉴权后的 /api/bid/files/:id/content 读取 ----
+  if (deps.bidStore && deps.bidTaskStore && deps.bidTaskExecutor) {
+    registerBidRoutes(app, {
+      bidStore: deps.bidStore,
+      taskStore: deps.bidTaskStore,
+      storage,
+      executor: deps.bidTaskExecutor,
+      ...(deps.bidLlm ? { bidLlm: deps.bidLlm } : {}),
+      ...(deps.bidAuditStore ? { auditStore: deps.bidAuditStore } : {}),
+    });
+  }
+
   // ---- static files -------------------------------------------------------------
   app.get('/api/files/*', async (req, reply) => {
     const wildcard = (req.params as Record<string, string>)['*'] ?? '';
     const rel = decodeURIComponent(wildcard);
     const normalized = normalize(rel).replace(/^(\.\.[/\\])+/, '');
-    if (normalized.includes('..')) {
+    const privatePath = normalized.replace(/^\/+/, '');
+    if (normalized.includes('..') || privatePath === 'bid' || privatePath.startsWith('bid/')) {
       void reply.status(404).send({ error: 'file_not_found', message: 'no such file' });
       return;
     }

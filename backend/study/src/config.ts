@@ -67,6 +67,14 @@ export interface LocalConfig {
     /** Dev mode: code 'dev-<openid>' skips the real jscode2session exchange. */
     devMode?: boolean;
   };
+  /** 研学标书域：上传解析与十八项招标解析（默认 Mock 模型）。 */
+  bid?: {
+    maxFileBytes?: number;
+    parseTimeoutMs?: number;
+    maxMarkdownChars?: number;
+    analysisChunkChars?: number;
+    laneConcurrency?: number;
+  };
   /** 多租户凭据（契约 3 §9）；默认 off，保持单机版旧行为。 */
   tenantAuth?: {
     mode?: 'off' | 'optional' | 'required';
@@ -167,6 +175,15 @@ export const config = {
     apiKey: process.env.STUDIO_LLM_API_KEY || local.studio?.apiKey || null,
     baseUrl: process.env.STUDIO_LLM_BASE_URL || local.studio?.baseUrl || process.env.ENHANCE_BASE_URL || local.enhance?.baseUrl || 'https://api.openai.com/v1',
     model: process.env.STUDIO_LLM_MODEL || local.studio?.model || process.env.ENHANCE_MODEL || local.enhance?.model || 'gpt-4o-mini',
+  },
+  bid: {
+    maxFileBytes: Math.max(1, Number(process.env.BID_MAX_FILE_BYTES || local.bid?.maxFileBytes || 33_554_432)),
+    parseTimeoutMs: Math.max(1, Number(process.env.BID_PARSE_TIMEOUT_MS || local.bid?.parseTimeoutMs || 20_000)),
+    maxMarkdownChars: Math.max(1, Number(process.env.BID_MAX_MARKDOWN_CHARS || local.bid?.maxMarkdownChars || 2_000_000)),
+    analysisChunkChars: Math.max(1, Number(process.env.BID_ANALYSIS_CHUNK_CHARS || local.bid?.analysisChunkChars || 24_000)),
+    laneConcurrency: Math.max(1, Number(process.env.BID_LANE_CONCURRENCY || local.bid?.laneConcurrency || 1)),
+    /** Only process environment can enable live calls; config files cannot turn on paid external requests. */
+    llmMode: (process.env.BID_LLM_MODE ?? '').trim().toLowerCase() === 'live' ? ('live' as const) : ('mock' as const),
   },
   wechat: {
     /** WeChat mini-program credentials. Absent → /api/auth/wechat-login answers 503. */
