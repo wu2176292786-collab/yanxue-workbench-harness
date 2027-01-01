@@ -266,6 +266,44 @@ test('composer: real facts are rendered and a complete factual fixture yields no
   }
 });
 
+test('composer: explicit no-deposit margin result is complete without placeholders or a promise to pay', () => {
+  for (const amount of ['无', '不要求提供', '不收取磋商保证金']) {
+    const results = structuredClone(REAL_RESULTS);
+    results.marginInfo = { amount, form: null, deadline: null, notes: [] };
+    const composed = composeDraft(composeInput(makeItems(results)));
+    assert.deepEqual(composed.warnings, [], amount);
+    const section = composed.sections.find((s) => s.id === 'commercial-margin');
+    assert.ok(!section.markdown.includes(DRAFT_PLACEHOLDER), `${amount}: no placeholder for a no-deposit tender`);
+    assert.ok(section.markdown.includes(`| 投标保证金金额 | ${amount} |`), amount);
+    assert.ok(section.markdown.includes('| 缴纳形式 | 不适用（不要求提供投标保证金） |'), amount);
+    assert.ok(section.markdown.includes('| 缴纳截止时间 | 不适用（不要求提供投标保证金） |'), amount);
+    assert.ok(section.markdown.includes('采购文件明确不要求提供投标保证金，本项目无需缴纳投标保证金'), amount);
+    assert.ok(!section.markdown.includes('我方将按采购文件要求缴纳投标保证金'), amount);
+    assert.ok(!section.markdown.includes('缴纳凭证需人工补充'), amount);
+    assert.ok(!section.markdown.includes('**注意事项**'), 'empty notes need no placeholder when no deposit is due');
+  }
+});
+
+test('composer: no-deposit wording keeps extracted notes and does not hide a numeric amount or missing value', () => {
+  const results = structuredClone(REAL_RESULTS);
+  results.marginInfo = { amount: '不要求提供', form: null, deadline: null, notes: ['磋商保证金：无。', '履约保证金：无。'] };
+  const withNotes = composeDraft(composeInput(makeItems(results)));
+  const section = withNotes.sections.find((s) => s.id === 'commercial-margin');
+  assert.ok(section.markdown.includes('- 磋商保证金：无。'));
+  assert.ok(section.markdown.includes('- 履约保证金：无。'));
+  assert.deepEqual(withNotes.warnings, []);
+
+  results.marginInfo = { amount: null, form: null, deadline: null, notes: ['磋商保证金：无。'] };
+  const missing = composeDraft(composeInput(makeItems(results)));
+  assert.ok(missing.warnings.some((w) => w.includes('保证金信息')), 'raw null amount is still a missing fact; normalization happens before composer');
+  assert.ok(missing.sections.find((s) => s.id === 'commercial-margin').markdown.includes('响应说明：我方将按采购文件要求缴纳投标保证金'));
+
+  results.marginInfo = { amount: '5000元', form: null, deadline: null, notes: [] };
+  const numeric = composeDraft(composeInput(makeItems(results)));
+  assert.ok(numeric.warnings.some((w) => w.includes('保证金信息')), 'a numeric deposit with missing form/deadline remains incomplete');
+  assert.ok(numeric.sections.find((s) => s.id === 'commercial-margin').markdown.includes('| 投标保证金金额 | 5000元 |'));
+});
+
 test('composer: Mock placeholder analysis yields the dedicated Mock warning, keeps project name in title, and still covers 18 items', () => {
   const mockResults = Object.fromEntries(BID_ITEM_IDS.map((id) => [id, mockItemResult(id)]));
   const composed = composeDraft(composeInput(makeItems(mockResults), '湿地观鸟研学标书'));

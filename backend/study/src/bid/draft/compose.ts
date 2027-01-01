@@ -80,6 +80,16 @@ export function containsMockMarker(value: unknown): boolean {
 
 // ---------------------------------------------------------------- schema-aware readers
 
+/** amount 仅为“不要求提供/无”等否定结论时返回 true；带货币数字或过长语句不视为明确否定。 */
+function isNoBidGuaranteeAmount(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const text = value.trim().replace(/\s+/g, '');
+  if (text === '' || text.length > 40) return false;
+  if (/[0-9０-９¥￥]/.test(text)) return false;
+  if (/^(?:本项目)?无[。.]?$/.test(text)) return true;
+  return /(?:不要求(?:提供|提交|缴纳)|不收取|无需(?:提供|提交|缴纳|交纳)|不需(?:提供|提交|缴纳|交纳)|免收|免缴|不设|不适用)/.test(text);
+}
+
 /** 字段读取器：读到空值/错类型时记 missing 并返回显式占位符，绝不补造内容。 */
 interface Reader {
   data: Record<string, unknown>;
@@ -285,6 +295,24 @@ const ITEM_BODIES: Record<BidItemId, (r: Reader) => string> = {
   },
 
   marginInfo: (r) => {
+    // 解析/归一后，明确“不收保证金”的项目只有 amount 有值，form、deadline 天然为空。不能把这两项和响应措辞
+    // 当成缺失事实，否则初稿会一边写着“无”，一边要求填写缴纳形式并承诺缴纳保证金。
+    if (isNoBidGuaranteeAmount(r.data.amount)) {
+      const amount = (r.data.amount as string).trim();
+      const notes = Array.isArray(r.data.notes)
+        ? r.data.notes.filter((entry): entry is string => typeof entry === 'string' && entry.trim() !== '').map((entry) => entry.trim())
+        : [];
+      const kv = table(['项目', '内容'], [
+        ['投标保证金金额', amount],
+        ['缴纳形式', '不适用（不要求提供投标保证金）'],
+        ['缴纳截止时间', '不适用（不要求提供投标保证金）'],
+      ]);
+      return [
+        kv, '',
+        ...(notes.length > 0 ? ['**注意事项**', '', bulletList(notes), ''] : []),
+        '响应说明：采购文件明确不要求提供投标保证金，本项目无需缴纳投标保证金。',
+      ].join('\n');
+    }
     const kv = table(['项目', '内容'], [
       ['投标保证金金额', readText(r, 'amount')],
       ['缴纳形式', readText(r, 'form')],
