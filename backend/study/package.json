@@ -12,7 +12,8 @@
     "start": "tsx src/index.ts",
     "start:prod": "node dist/index.js",
     "build": "tsc -p tsconfig.json && node -e \"require('node:fs').copyFileSync('src/image-model-capabilities.json','dist/image-model-capabilities.json'); require('node:fs').mkdirSync('dist/planning/student-a5',{recursive:true}); require('node:fs').copyFileSync('src/planning/student-a5/content.mjs','dist/planning/student-a5/content.mjs')\"",
-    "test": "node --test --test-concurrency=1"
+    "test": "node --test --test-concurrency=1",
+    "bid:eval": "node scripts/bid-eval.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
